@@ -1,0 +1,780 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEditor;
+using UnityEditor.PackageManager;
+using UnityEngine;
+
+namespace MoritzWundke.Monocle.Editor
+{
+    [InitializeOnLoad]
+    public sealed class MonocleWorkspaceSync : AssetPostprocessor
+    {
+        private const string ManagedTagPrefix = "[UPM] ";
+        private const string RepoTagPrefix = "[UPM-Git] ";
+        private const string UnityAttachConfigName = "Attach to Unity Editor";
+        private const string ConfigRelativePath = "ProjectSettings/Monocle.json";
+
+        [Serializable]
+        private sealed class SyncConfig
+        {
+            public bool autoSyncOnSlnGeneration = true;
+            public bool includeEmbeddedPackages = true;
+            public bool mountParentGitRepos = true;
+            public bool injectUnityAttachLaunchConfig = true;
+            public List<string> excludedPackages = new List<string>
+            {
+                "com.moritzwundke.monocle"
+            };
+        }
+
+        static MonocleWorkspaceSync()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
+            };
+        }
+
+        public static string OnGeneratedSlnSolution(string path, string content)
+        {
+            SyncIfAutoEnabled(slnPathOverride: path, slnContentOverride: content);
+            return content;
+        }
+
+        public static void OnGeneratedCSProjectFiles()
+        {
+            SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
+        }
+
+        private static void SyncIfAutoEnabled(string slnPathOverride, string slnContentOverride)
+        {
+            try
+            {
+                string projectRoot = GetProjectRoot();
+                SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: false);
+                if (config.autoSyncOnSlnGeneration)
+                {
+                    SyncWorkspace(silent: true, slnPathOverride: slnPathOverride, slnContentOverride: slnContentOverride);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Monocle] Failed to sync .code-workspace: {ex.Message}");
+            }
+        }
+
+        [MenuItem("Assets/Monocle/Sync Workspace Now", priority = 1050)]
+        public static void SyncWorkspaceMenu()
+        {
+            SyncWorkspace(silent: false, slnPathOverride: null, slnContentOverride: null);
+        }
+
+        [MenuItem("Assets/Monocle/Create or Edit Config", priority = 1051)]
+        public static void CreateOrEditConfigMenu()
+        {
+            string projectRoot = GetProjectRoot();
+            LoadOrCreateConfig(projectRoot, createIfMissing: true);
+            string fullConfigPath = Path.Combine(projectRoot, ConfigRelativePath);
+            EditorUtility.OpenWithDefaultApp(fullConfigPath);
+        }
+
+        [MenuItem("Assets/Monocle/Diagnose Solution & C# Dev Kit", priority = 1052)]
+        public static void DiagnoseSlnMenu()
+        {
+            string projectRoot = GetProjectRoot();
+            string slnPath = ResolveSolutionFilePath(projectRoot);
+            string slnFileName = Path.GetFileName(slnPath);
+
+            var report = new StringBuilder();
+            report.AppendLine("[Monocle] C# Dev Kit & Solution Diagnostic Report:");
+
+            // 1. Check Visual Studio Editor package (required for VS Code C# Dev Kit in Unity 2022+/6)
+            UnityEditor.PackageManager.PackageInfo[] allPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+            UnityEditor.PackageManager.PackageInfo vsPkg = allPackages.FirstOrDefault(p => p.name == "com.unity.ide.visualstudio");
+            UnityEditor.PackageManager.PackageInfo oldVsCodePkg = allPackages.FirstOrDefault(p => p.name == "com.unity.ide.vscode");
+
+            if (oldVsCodePkg != null)
+            {
+                report.AppendLine($"  - WARNING: Deprecated 'com.unity.ide.vscode' ({oldVsCodePkg.version}) is installed. Remove it and use 'com.unity.ide.visualstudio' (2.0.22+) for C# Dev Kit.");
+            }
+
+            if (vsPkg == null)
+            {
+                report.AppendLine("  - ERROR: 'com.unity.ide.visualstudio' is NOT installed. Install it via Package Manager so Unity generates modern SDK-style .csproj files.");
+            }
+            else
+            {
+                report.AppendLine($"  - OK: 'com.unity.ide.visualstudio' v{vsPkg.version} detected.");
+            }
+
+            // 2. Check solution file (.slnx or .sln) existence and whether local/embedded packages have .csproj entries
+            if (!File.Exists(slnPath))
+            {
+                report.AppendLine($"  - ERROR: Solution file '{slnFileName}' not found. Go to Edit > Preferences > External Tools and click 'Regenerate project files'.");
+            }
+            else
+            {
+                report.AppendLine($"  - OK: Solution file '{slnFileName}' detected.");
+                string slnText = File.ReadAllText(slnPath, Encoding.UTF8);
+                var targetPkgs = allPackages.Where(p => p.source == PackageSource.Local || p.source == PackageSource.Embedded).ToList();
+                int missingCount = 0;
+
+                foreach (var pkg in targetPkgs)
+                {
+                    string[] asmdefs = Directory.Exists(pkg.resolvedPath)
+                        ? Directory.GetFiles(pkg.resolvedPath, "*.asmdef", SearchOption.AllDirectories)
+                        : Array.Empty<string>();
+
+                    if (asmdefs.Length == 0)
+                    {
+                        report.AppendLine($"  - INFO: {pkg.source} package '{pkg.name}' has no .asmdef files (Unity will not generate a .csproj for code-less packages).");
+                        continue;
+                    }
+
+                    bool foundInSln = asmdefs.Any(a => IsAsmdefInSolution(a, slnText));
+
+                    if (!foundInSln)
+                    {
+                        missingCount++;
+                        report.AppendLine($"  - MISSING IN SOLUTION: {pkg.source} package '{pkg.name}' has .asmdef files, but no matching .csproj is in '{slnFileName}'.");
+                    }
+                    else
+                    {
+                        report.AppendLine($"  - OK: {pkg.source} package '{pkg.name}' is linked in '{slnFileName}'.");
+                    }
+                }
+
+                if (missingCount > 0)
+                {
+                    report.AppendLine("  -> FIX: Open Edit > Preferences > External Tools, check 'Embedded packages' and 'Local packages' under 'Generate .csproj files for', and click 'Regenerate project files'.");
+                }
+            }
+
+            Debug.Log(report.ToString());
+        }
+
+        public static void SyncWorkspace(bool silent, string slnPathOverride, string slnContentOverride)
+        {
+            string projectRoot = GetProjectRoot();
+            string projectName = Path.GetFileName(projectRoot);
+            string workspacePath = Path.Combine(projectRoot, $"{projectName}.code-workspace");
+
+            SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: !silent);
+            Dictionary<string, object> rootObj = LoadExistingWorkspace(workspacePath);
+
+            // 1. Build folder list: Unity Host + preserved user folders + synced UPM packages + optional Git roots
+            var finalFolders = new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object>
+                {
+                    ["name"] = $"{projectName} (Unity)",
+                    ["path"] = "."
+                }
+            };
+
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "." };
+
+            if (rootObj.TryGetValue("folders", out object existingFoldersObj) && existingFoldersObj is List<object> existingFolders)
+            {
+                foreach (object item in existingFolders)
+                {
+                    if (item is not Dictionary<string, object> folderDict) continue;
+                    string pathVal = folderDict.TryGetValue("path", out object p) ? p?.ToString() ?? "" : "";
+                    string nameVal = folderDict.TryGetValue("name", out object n) ? n?.ToString() ?? "" : "";
+
+                    if (string.IsNullOrWhiteSpace(pathVal) || pathVal == ".") continue;
+
+                    if (nameVal.StartsWith(ManagedTagPrefix, StringComparison.Ordinal) ||
+                        nameVal.StartsWith(RepoTagPrefix, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    string normRel = ToWorkspaceRelativePath(projectRoot, Path.GetFullPath(Path.Combine(projectRoot, pathVal)));
+                    if (seenPaths.Add(normRel))
+                    {
+                        folderDict["path"] = normRel;
+                        finalFolders.Add(folderDict);
+                    }
+                }
+            }
+
+            // 2. Discover local (and optionally embedded) packages and apply exclusion rules
+            var gitRootsToMount = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            UnityEditor.PackageManager.PackageInfo[] packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+            Array.Sort(packages, (a, b) => string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase));
+
+            string slnPath = !string.IsNullOrEmpty(slnPathOverride) ? slnPathOverride : ResolveSolutionFilePath(projectRoot);
+            string slnFileName = Path.GetFileName(slnPath);
+            string slnText = slnContentOverride;
+            if (slnText == null && File.Exists(slnPath))
+            {
+                slnText = File.ReadAllText(slnPath, Encoding.UTF8);
+            }
+
+            int missingCsprojWarnings = 0;
+
+            foreach (UnityEditor.PackageManager.PackageInfo pkg in packages)
+            {
+                bool isLocal = pkg.source == PackageSource.Local;
+                bool isEmbedded = config.includeEmbeddedPackages && pkg.source == PackageSource.Embedded;
+                if (!isLocal && !isEmbedded) continue;
+                if (IsPackageExcluded(pkg.name, config.excludedPackages)) continue;
+
+                string resolvedFullPath = NormalizePath(pkg.resolvedPath);
+                if (!Directory.Exists(resolvedFullPath)) continue;
+
+                // Warn if package has .asmdef files but is missing from solution
+                if (!string.IsNullOrEmpty(slnText))
+                {
+                    string[] asmdefs = Directory.GetFiles(resolvedFullPath, "*.asmdef", SearchOption.AllDirectories);
+                    if (asmdefs.Length > 0 && !asmdefs.Any(a => IsAsmdefInSolution(a, slnText)))
+                    {
+                        missingCsprojWarnings++;
+                    }
+                }
+
+                string pkgRelPath = ToWorkspaceRelativePath(projectRoot, resolvedFullPath);
+                if (seenPaths.Add(pkgRelPath))
+                {
+                    finalFolders.Add(new Dictionary<string, object>
+                    {
+                        ["name"] = $"{ManagedTagPrefix}{pkg.displayName} ({pkg.name})",
+                        ["path"] = pkgRelPath
+                    });
+                }
+
+                if (config.mountParentGitRepos)
+                {
+                    string gitRoot = FindGitRepositoryRoot(resolvedFullPath);
+                    if (!string.IsNullOrEmpty(gitRoot) &&
+                        !string.Equals(gitRoot, resolvedFullPath, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(gitRoot, projectRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string repoRelPath = ToWorkspaceRelativePath(projectRoot, gitRoot);
+                        if (!gitRootsToMount.ContainsKey(repoRelPath))
+                        {
+                            gitRootsToMount[repoRelPath] = Path.GetFileName(gitRoot);
+                        }
+                    }
+                }
+            }
+
+            foreach (KeyValuePair<string, string> kvp in gitRootsToMount)
+            {
+                if (seenPaths.Add(kvp.Key))
+                {
+                    finalFolders.Add(new Dictionary<string, object>
+                    {
+                        ["name"] = $"{RepoTagPrefix}{kvp.Value}",
+                        ["path"] = kvp.Key
+                    });
+                }
+            }
+
+            rootObj["folders"] = finalFolders.Cast<object>().ToList();
+
+            // 3. Preserve custom settings while ensuring C# Dev Kit points to the Unity solution (.slnx or .sln)
+            if (!rootObj.TryGetValue("settings", out object settingsObj) || settingsObj is not Dictionary<string, object> settings)
+            {
+                settings = new Dictionary<string, object>();
+                rootObj["settings"] = settings;
+            }
+
+            settings["dotnet.defaultSolution"] = slnFileName;
+            if (!settings.ContainsKey("git.autoRepositoryDetection"))
+            {
+                settings["git.autoRepositoryDetection"] = "subFolders";
+            }
+
+            // 4. Inject Unity Attach debugger configuration if enabled and not already present
+            if (config.injectUnityAttachLaunchConfig)
+            {
+                EnsureUnityLaunchConfig(rootObj);
+            }
+
+            // 5. Write file only if content changed
+            string serialized = MiniJson.Serialize(rootObj, pretty: true) + "\n";
+            bool changed = !File.Exists(workspacePath) || File.ReadAllText(workspacePath, Encoding.UTF8) != serialized;
+            if (changed)
+            {
+                File.WriteAllText(workspacePath, serialized, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            }
+
+            if (!silent)
+            {
+                Debug.Log(changed
+                    ? $"[Monocle] Updated {Path.GetFileName(workspacePath)} ({finalFolders.Count} folders, solution: {slnFileName})."
+                    : $"[Monocle] {Path.GetFileName(workspacePath)} is already up to date.");
+            }
+
+            if (missingCsprojWarnings > 0)
+            {
+                Debug.LogWarning($"[Monocle] {missingCsprojWarnings} package(s) have .asmdef files missing from '{slnFileName}'. Enable 'Embedded packages' and 'Local packages' in Edit > Preferences > External Tools and regenerate project files.");
+            }
+        }
+
+        private static string ResolveSolutionFilePath(string projectRoot)
+        {
+            string projectName = Path.GetFileName(projectRoot);
+            string slnxPath = Path.Combine(projectRoot, $"{projectName}.slnx");
+            if (File.Exists(slnxPath)) return slnxPath;
+
+            string slnPath = Path.Combine(projectRoot, $"{projectName}.sln");
+            if (File.Exists(slnPath)) return slnPath;
+
+            return slnxPath;
+        }
+
+        private static bool IsAsmdefInSolution(string asmdefPath, string slnText)
+        {
+            string asmName = GetAssemblyNameFromAsmdef(asmdefPath);
+            return slnText.IndexOf($"\"{asmName}.csproj\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   slnText.IndexOf($"\"{asmName}\"", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static string GetAssemblyNameFromAsmdef(string asmdefPath)
+        {
+            try
+            {
+                string raw = StripJsonComments(File.ReadAllText(asmdefPath, Encoding.UTF8));
+                if (MiniJson.Deserialize(raw) is Dictionary<string, object> dict &&
+                    dict.TryGetValue("name", out object nameObj) &&
+                    nameObj is string nameStr &&
+                    !string.IsNullOrWhiteSpace(nameStr))
+                {
+                    return nameStr.Trim();
+                }
+            }
+            catch
+            {
+                // Fall back to filename
+            }
+            return Path.GetFileNameWithoutExtension(asmdefPath);
+        }
+
+        private static void EnsureUnityLaunchConfig(Dictionary<string, object> rootObj)
+        {
+            if (!rootObj.TryGetValue("launch", out object launchObj) || launchObj is not Dictionary<string, object> launch)
+            {
+                launch = new Dictionary<string, object>
+                {
+                    ["version"] = "0.2.0",
+                    ["configurations"] = new List<object>()
+                };
+                rootObj["launch"] = launch;
+            }
+
+            if (!launch.TryGetValue("configurations", out object configsObj) || configsObj is not List<object> configs)
+            {
+                configs = new List<object>();
+                launch["configurations"] = configs;
+            }
+
+            bool alreadyHasUnityAttach = configs.OfType<Dictionary<string, object>>().Any(c =>
+                (c.TryGetValue("type", out object t) && string.Equals(t?.ToString(), "vstuc", StringComparison.OrdinalIgnoreCase)) ||
+                (c.TryGetValue("name", out object n) && string.Equals(n?.ToString(), UnityAttachConfigName, StringComparison.OrdinalIgnoreCase)));
+
+            if (!alreadyHasUnityAttach)
+            {
+                configs.Insert(0, new Dictionary<string, object>
+                {
+                    ["name"] = UnityAttachConfigName,
+                    ["type"] = "vstuc",
+                    ["request"] = "attach"
+                });
+            }
+        }
+
+        private static bool IsPackageExcluded(string packageName, List<string> excludedPatterns)
+        {
+            if (excludedPatterns == null || excludedPatterns.Count == 0) return false;
+            foreach (string pattern in excludedPatterns)
+            {
+                if (string.IsNullOrWhiteSpace(pattern)) continue;
+                string trimmed = pattern.Trim();
+                if (trimmed.EndsWith("*", StringComparison.Ordinal))
+                {
+                    string prefix = trimmed.Substring(0, trimmed.Length - 1);
+                    if (packageName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                else if (string.Equals(packageName, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static SyncConfig LoadOrCreateConfig(string projectRoot, bool createIfMissing)
+        {
+            string fullPath = Path.Combine(projectRoot, ConfigRelativePath);
+            if (File.Exists(fullPath))
+            {
+                try
+                {
+                    string json = StripJsonComments(File.ReadAllText(fullPath, Encoding.UTF8));
+                    SyncConfig loaded = JsonUtility.FromJson<SyncConfig>(json);
+                    if (loaded != null) return loaded;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[Monocle] Invalid JSON in {ConfigRelativePath}, using defaults: {ex.Message}");
+                }
+            }
+
+            var defaultConfig = new SyncConfig();
+            if (createIfMissing)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+                File.WriteAllText(fullPath, JsonUtility.ToJson(defaultConfig, prettyPrint: true) + "\n", new UTF8Encoding(false));
+            }
+            return defaultConfig;
+        }
+
+        private static Dictionary<string, object> LoadExistingWorkspace(string workspacePath)
+        {
+            if (!File.Exists(workspacePath)) return new Dictionary<string, object>();
+
+            try
+            {
+                string raw = StripJsonComments(File.ReadAllText(workspacePath, Encoding.UTF8));
+                if (MiniJson.Deserialize(raw) is Dictionary<string, object> parsed) return parsed;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Monocle] Existing .code-workspace could not be parsed; backing up to .bak ({ex.Message})");
+                File.Copy(workspacePath, workspacePath + ".bak", overwrite: true);
+            }
+
+            return new Dictionary<string, object>();
+        }
+
+        private static string FindGitRepositoryRoot(string startDirectory)
+        {
+            DirectoryInfo current = new DirectoryInfo(startDirectory);
+            while (current != null)
+            {
+                string dotGit = Path.Combine(current.FullName, ".git");
+                if (Directory.Exists(dotGit) || File.Exists(dotGit))
+                {
+                    return NormalizePath(current.FullName);
+                }
+                current = current.Parent;
+            }
+            return null;
+        }
+
+        private static string GetProjectRoot() => NormalizePath(Directory.GetParent(Application.dataPath)!.FullName);
+
+        private static string ToWorkspaceRelativePath(string projectRoot, string targetFullPath)
+        {
+            string rel = Path.GetRelativePath(projectRoot, targetFullPath).Replace('\\', '/');
+            return string.IsNullOrEmpty(rel) ? "." : rel;
+        }
+
+        private static string NormalizePath(string path) =>
+            Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        private static string StripJsonComments(string jsonc)
+        {
+            var sb = new StringBuilder(jsonc.Length);
+            bool inString = false, inLineComment = false, inBlockComment = false;
+
+            for (int i = 0; i < jsonc.Length; i++)
+            {
+                char c = jsonc[i];
+                char next = i + 1 < jsonc.Length ? jsonc[i + 1] : '\0';
+
+                if (inLineComment)
+                {
+                    if (c == '\n' || c == '\r') { inLineComment = false; sb.Append(c); }
+                    continue;
+                }
+                if (inBlockComment)
+                {
+                    if (c == '*' && next == '/') { inBlockComment = false; i++; }
+                    continue;
+                }
+                if (inString)
+                {
+                    sb.Append(c);
+                    if (c == '\\' && next != '\0') { sb.Append(next); i++; }
+                    else if (c == '"') inString = false;
+                    continue;
+                }
+                if (c == '"') { inString = true; sb.Append(c); }
+                else if (c == '/' && next == '/') { inLineComment = true; i++; }
+                else if (c == '/' && next == '*') { inBlockComment = true; i++; }
+                else sb.Append(c);
+            }
+
+            string noComments = sb.ToString();
+            var clean = new StringBuilder(noComments.Length);
+            inString = false;
+            for (int i = 0; i < noComments.Length; i++)
+            {
+                char c = noComments[i];
+                char next = i + 1 < noComments.Length ? noComments[i + 1] : '\0';
+                if (inString)
+                {
+                    clean.Append(c);
+                    if (c == '\\' && next != '\0') { clean.Append(next); i++; }
+                    else if (c == '"') inString = false;
+                    continue;
+                }
+                if (c == '"') { inString = true; clean.Append(c); continue; }
+                if (c == ',')
+                {
+                    int lookahead = i + 1;
+                    while (lookahead < noComments.Length && char.IsWhiteSpace(noComments[lookahead])) lookahead++;
+                    if (lookahead < noComments.Length && (noComments[lookahead] == '}' || noComments[lookahead] == ']')) continue;
+                }
+                clean.Append(c);
+            }
+            return clean.ToString();
+        }
+
+        private static class MiniJson
+        {
+            public static object Deserialize(string json) => string.IsNullOrEmpty(json) ? null : Parser.Parse(json);
+            public static string Serialize(object obj, bool pretty) => Serializer.Serialize(obj, pretty);
+
+            private sealed class Parser : IDisposable
+            {
+                private StringReader _json;
+                private Parser(string jsonString) => _json = new StringReader(jsonString);
+                public static object Parse(string jsonString) { using var i = new Parser(jsonString); return i.ParseValue(); }
+                public void Dispose() { _json?.Dispose(); _json = null; }
+
+                private Dictionary<string, object> ParseObject()
+                {
+                    var table = new Dictionary<string, object>();
+                    _json.Read();
+                    while (true)
+                    {
+                        switch (NextToken)
+                        {
+                            case Token.None: return null;
+                            case Token.Comma: continue;
+                            case Token.CurlyClose: return table;
+                            default:
+                                string name = ParseString();
+                                if (name == null || NextToken != Token.Colon) return null;
+                                _json.Read();
+                                table[name] = ParseValue();
+                                break;
+                        }
+                    }
+                }
+
+                private List<object> ParseArray()
+                {
+                    var array = new List<object>();
+                    _json.Read();
+                    while (true)
+                    {
+                        Token t = NextToken;
+                        switch (t)
+                        {
+                            case Token.None: return null;
+                            case Token.Comma: continue;
+                            case Token.SquaredClose: return array;
+                            default: array.Add(ParseByToken(t)); break;
+                        }
+                    }
+                }
+
+                private object ParseValue() => ParseByToken(NextToken);
+
+                private object ParseByToken(Token token) => token switch
+                {
+                    Token.String => ParseString(),
+                    Token.Number => ParseNumber(),
+                    Token.CurlyOpen => ParseObject(),
+                    Token.SquaredOpen => ParseArray(),
+                    Token.True => true,
+                    Token.False => false,
+                    _ => null
+                };
+
+                private string ParseString()
+                {
+                    var s = new StringBuilder();
+                    _json.Read();
+                    while (_json.Peek() != -1)
+                    {
+                        char c = NextChar;
+                        if (c == '"') break;
+                        if (c == '\\')
+                        {
+                            if (_json.Peek() == -1) break;
+                            c = NextChar;
+                            switch (c)
+                            {
+                                case '"': case '\\': case '/': s.Append(c); break;
+                                case 'b': s.Append('\b'); break;
+                                case 'f': s.Append('\f'); break;
+                                case 'n': s.Append('\n'); break;
+                                case 'r': s.Append('\r'); break;
+                                case 't': s.Append('\t'); break;
+                                case 'u':
+                                    var hex = new char[4];
+                                    for (int i = 0; i < 4; i++) hex[i] = NextChar;
+                                    s.Append((char)Convert.ToInt32(new string(hex), 16));
+                                    break;
+                            }
+                        }
+                        else s.Append(c);
+                    }
+                    return s.ToString();
+                }
+
+                private object ParseNumber()
+                {
+                    string num = NextWord;
+                    if (num.IndexOf('.') == -1 && num.IndexOf('e') == -1 && num.IndexOf('E') == -1 &&
+                        long.TryParse(num, NumberStyles.Any, CultureInfo.InvariantCulture, out long l)) return l;
+                    double.TryParse(num, NumberStyles.Any, CultureInfo.InvariantCulture, out double d);
+                    return d;
+                }
+
+                private void EatWhitespace()
+                {
+                    while (_json.Peek() != -1 && char.IsWhiteSpace(PeekChar)) _json.Read();
+                }
+
+                private char PeekChar => Convert.ToChar(_json.Peek());
+                private char NextChar => Convert.ToChar(_json.Read());
+
+                private string NextWord
+                {
+                    get
+                    {
+                        var w = new StringBuilder();
+                        while (_json.Peek() != -1 && !IsWordBreak(PeekChar)) w.Append(NextChar);
+                        return w.ToString();
+                    }
+                }
+
+                private Token NextToken
+                {
+                    get
+                    {
+                        EatWhitespace();
+                        if (_json.Peek() == -1) return Token.None;
+                        switch (PeekChar)
+                        {
+                            case '{': return Token.CurlyOpen;
+                            case '}': _json.Read(); return Token.CurlyClose;
+                            case '[': return Token.SquaredOpen;
+                            case ']': _json.Read(); return Token.SquaredClose;
+                            case ',': _json.Read(); return Token.Comma;
+                            case '"': return Token.String;
+                            case ':': return Token.Colon;
+                            case '-': case >= '0' and <= '9': return Token.Number;
+                        }
+                        return NextWord switch
+                        {
+                            "false" => Token.False,
+                            "true" => Token.True,
+                            "null" => Token.Null,
+                            _ => Token.None
+                        };
+                    }
+                }
+
+                private static bool IsWordBreak(char c) => char.IsWhiteSpace(c) || "{}[],:\"".IndexOf(c) != -1;
+                private enum Token { None, CurlyOpen, CurlyClose, SquaredOpen, SquaredClose, Colon, Comma, String, Number, True, False, Null }
+            }
+
+            private sealed class Serializer
+            {
+                private readonly StringBuilder _b = new StringBuilder();
+                private readonly bool _pretty;
+                private Serializer(bool pretty) => _pretty = pretty;
+                public static string Serialize(object obj, bool pretty) { var s = new Serializer(pretty); s.SerializeValue(obj, 0); return s._b.ToString(); }
+
+                private void SerializeValue(object value, int indent)
+                {
+                    switch (value)
+                    {
+                        case null: _b.Append("null"); break;
+                        case string str: SerializeString(str); break;
+                        case bool b: _b.Append(b ? "true" : "false"); break;
+                        case IList<object> list: SerializeArray(list, indent); break;
+                        case IDictionary<string, object> dict: SerializeObject(dict, indent); break;
+                        default:
+                            if (value is float f) _b.Append(f.ToString("R", CultureInfo.InvariantCulture));
+                            else if (value is int or uint or long or sbyte or byte or short or ushort or ulong) _b.Append(value);
+                            else if (value is double or decimal) _b.Append(Convert.ToDouble(value).ToString("R", CultureInfo.InvariantCulture));
+                            else SerializeString(value.ToString());
+                            break;
+                    }
+                }
+
+                private void SerializeObject(IDictionary<string, object> obj, int indent)
+                {
+                    bool first = true;
+                    _b.Append('{');
+                    foreach (var kvp in obj)
+                    {
+                        if (!first) _b.Append(',');
+                        Indent(indent + 1);
+                        SerializeString(kvp.Key);
+                        _b.Append(_pretty ? ": " : ":");
+                        SerializeValue(kvp.Value, indent + 1);
+                        first = false;
+                    }
+                    if (!first) Indent(indent);
+                    _b.Append('}');
+                }
+
+                private void SerializeArray(IList<object> arr, int indent)
+                {
+                    bool first = true;
+                    _b.Append('[');
+                    foreach (object item in arr)
+                    {
+                        if (!first) _b.Append(',');
+                        Indent(indent + 1);
+                        SerializeValue(item, indent + 1);
+                        first = false;
+                    }
+                    if (!first) Indent(indent);
+                    _b.Append(']');
+                }
+
+                private void SerializeString(string str)
+                {
+                    _b.Append('"');
+                    foreach (char c in str)
+                    {
+                        switch (c)
+                        {
+                            case '"': _b.Append("\\\""); break;
+                            case '\\': _b.Append("\\\\"); break;
+                            case '\b': _b.Append("\\b"); break;
+                            case '\f': _b.Append("\\f"); break;
+                            case '\n': _b.Append("\\n"); break;
+                            case '\r': _b.Append("\\r"); break;
+                            case '\t': _b.Append("\\t"); break;
+                            default:
+                                int cp = Convert.ToInt32(c);
+                                if (cp >= 32 && cp <= 126) _b.Append(c);
+                                else _b.Append("\\u" + cp.ToString("x4"));
+                                break;
+                        }
+                    }
+                    _b.Append('"');
+                }
+
+                private void Indent(int level) { if (_pretty) { _b.Append('\n'); _b.Append(' ', level * 2); } }
+            }
+        }
+    }
+}

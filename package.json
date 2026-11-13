@@ -1,0 +1,23 @@
+{
+  "name": "com.moritzwundke.monocle",
+  "version": "0.0.1",
+  "displayName": "Monocle",
+  "description": "Syncs local and embedded UPM packages (including Git monorepo subfolders), Unity debugger launch configs, and .csproj generation diagnostics into a VS Code .code-workspace file.",
+  "unity": "2021.3",
+  "keywords": [
+    "monocle",
+    "vscode",
+    "workspace",
+    "upm",
+    "ide",
+    "debugger"
+  ],
+  "author": {
+    "name": "Moritz Wundke",
+    "url": "https://github.com/moritz-wundke"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/moritz-wundke/monocle.git"
+  }
+}

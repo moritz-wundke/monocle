@@ -1,0 +1,50 @@
+{
+  "name": "monocle-vscode",
+  "displayName": "Monocle",
+  "description": "Automatically switches single-folder Unity projects to their Monocle .code-workspace file and watches Packages/manifest.json for changes.",
+  "version": "0.0.1",
+  "publisher": "moritzwundke",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/moritz-wundke/monocle.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "workspaceContains:*.code-workspace",
+    "workspaceContains:ProjectSettings/ProjectVersion.txt"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Monocle (Unity Workspace Sync)",
+      "properties": {
+        "monocle.autoSwitch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open the matching .code-workspace file when Unity opens the project root folder."
+        },
+        "monocle.watchManifest": {
+          "type": "boolean",
+          "default": true,
+          "description": "Watch Packages/manifest.json and alert when local packages change outside Unity."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "monocle.switchNow",
+        "title": "Monocle: Switch to Unity .code-workspace"
+      },
+      {
+        "command": "monocle.resetCSharpCache",
+        "title": "Monocle: Reset C# Dev Kit & Roslyn Workspace Cache"
+      }
+    ]
+  }
+}
