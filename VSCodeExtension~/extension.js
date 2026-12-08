@@ -157,7 +157,7 @@ async function activate(context) {
     vscode.commands.registerCommand('monocle.filterEditableOnlyOn', () => setEditableFilter(true)),
     vscode.commands.registerCommand('monocle.filterEditableOnlyOff', () => setEditableFilter(false)),
     vscode.commands.registerCommand('monocle.switchLayoutBySource', () => setLayoutMode('source')),
-    vscode.commands.registerCommand('monocle.switchLayoutRider', () => setLayoutMode('rider')),
+    vscode.commands.registerCommand('monocle.switchLayoutHierarchy', () => setLayoutMode('hierarchy')),
 
     vscode.commands.registerCommand('monocle.toggleShowMetaFiles', async () => {
       const next = !treeProvider.getShowMetaFiles();

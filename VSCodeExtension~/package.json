@@ -1,7 +1,7 @@
 {
   "name": "monocle-vscode",
   "displayName": "Monocle",
-  "description": "Rider-style UPM Packages explorer (UPM Vision) with read-only awareness, headless Git monorepo registration, and automatic Unity .code-workspace sync.",
+  "description": "Unified UPM Packages explorer (UPM Vision) with read-only awareness, headless Git monorepo registration, and automatic Unity .code-workspace sync.",
   "version": "0.1.0",
   "publisher": "moritzwundke",
   "license": "MIT",
@@ -54,14 +54,14 @@
         "monocle.upmView.defaultLayout": {
           "type": "string",
           "enum": [
-            "rider",
+            "hierarchy",
             "source"
           ],
           "enumDescriptions": [
-            "Rider Unity Explorer style: Direct packages at top, with collapsible Implicit Packages and Modules groups.",
+            "Hierarchy view: Direct packages at top, with collapsible Implicit Packages and Modules groups.",
             "Group packages into Editable, Registry, Git & Tarball, Built-in, and Modules."
           ],
-          "default": "rider",
+          "default": "hierarchy",
           "description": "Default grouping layout for the UPM Packages view."
         },
         "monocle.upmView.showMetaFiles": {
@@ -107,8 +107,8 @@
         "icon": "$(list-tree)"
       },
       {
-        "command": "monocle.switchLayoutRider",
-        "title": "Layout: Rider View (Direct / Implicit / Modules)",
+        "command": "monocle.switchLayoutHierarchy",
+        "title": "Layout: Dependency Hierarchy (Direct / Implicit / Modules)",
         "icon": "$(layers)"
       },
       {
@@ -217,7 +217,7 @@
           "when": "false"
         },
         {
-          "command": "monocle.switchLayoutRider",
+          "command": "monocle.switchLayoutHierarchy",
           "when": "false"
         },
         {
@@ -322,11 +322,11 @@
         },
         {
           "command": "monocle.switchLayoutBySource",
-          "when": "view == monocle.upmPackagesView && monocle.layoutMode == 'rider'",
+          "when": "view == monocle.upmPackagesView && monocle.layoutMode == 'hierarchy'",
           "group": "navigation@2"
         },
         {
-          "command": "monocle.switchLayoutRider",
+          "command": "monocle.switchLayoutHierarchy",
           "when": "view == monocle.upmPackagesView && monocle.layoutMode == 'source'",
           "group": "navigation@2"
         },

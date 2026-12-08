@@ -65,8 +65,8 @@ class UpmTreeProvider {
     this._packagesByName = new Map();
 
     this._editableOnly = false;
-    /** @type {'rider' | 'source'} */
-    this._layoutMode = 'rider';
+    /** @type {'hierarchy' | 'source'} */
+    this._layoutMode = 'hierarchy';
     this._showMetaFiles = false;
   }
 
@@ -102,10 +102,10 @@ class UpmTreeProvider {
   }
 
   /**
-   * @param {'rider' | 'source'} mode
+   * @param {'hierarchy' | 'source'} mode
    */
   setLayoutMode(mode) {
-    this._layoutMode = mode === 'source' ? 'source' : 'rider';
+    this._layoutMode = mode === 'source' ? 'source' : 'hierarchy';
     this.refresh();
   }
 
@@ -202,7 +202,7 @@ class UpmTreeProvider {
   }
 
   // ---------------------------------------------------------------------------
-  // Root Grouping Logic (Rider Mode vs Source Mode)
+  // Root Grouping Logic (Hierarchy Mode vs Source Mode)
   // ---------------------------------------------------------------------------
 
   _computeRootModel() {
@@ -274,11 +274,11 @@ class UpmTreeProvider {
       return { rootNodes, groupByPkgName };
     }
 
-    // Default: Rider Layout
+    // Default: Hierarchy Layout
     // - Direct dependencies (and all Editable Local/Embedded packages) at top level
     // - Implicit / Transitive non-module packages in a collapsible group
     // - Unity Built-in Modules in a collapsible 'Modules' group
-    const directPkgs = sortPackagesRiderOrder(
+    const directPkgs = sortPackagesPriorityOrder(
       visiblePackages.filter((p) => !p.isModule && (p.isDirectDependency || !p.isReadOnly))
     );
     const implicitPkgs = sortPackagesAlphabetical(
