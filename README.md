@@ -1,26 +1,27 @@
 # Monocle (`com.moritzwundke.monocle`)
 
-**Unified VS Code Multi-Root Workspace & Git Sync for Unity Local Packages.**
+**UPM Vision, Read-Only Package Protection & Multi-Root Workspace Sync for Unity in VS Code.**
 
-When developing UPM packages linked via `file:` in `Packages/manifest.json`, VS Code's File Explorer and Source Control views only display the host Unity project folder—hiding local packages located outside the project root.
+Monocle bridges Unity's project generation (`com.unity.ide.visualstudio`) and VS Code with two companion components: the Unity Editor package (`com.moritzwundke.monocle`) and the VS Code extension (`monocle-vscode`).
 
-**Monocle** automatically bridges Unity's project generation (`com.unity.ide.visualstudio`) and VS Code Multi-Root Workspaces (`.code-workspace`):
+## Key Features
 
-- **Automatic Workspace Sync:** Hooks into Unity's `.slnx` / `.sln` and `.csproj` generation pipeline (`AssetPostprocessor`) to generate and update `<ProjectName>.code-workspace`.
-- **External `file:` & Embedded UPM Packages:** Mounts every local UPM package into the VS Code File Explorer so you can browse, edit, and search across all package code seamlessly.
-- **Git Monorepo & Subfolder Discovery:** Automatically detects if a local package lives inside a parent Git repository (or submodule/worktree) and mounts the `.git` root so VS Code's Source Control tab tracks branches, diffs, and commits for every package.
-- **Non-Destructive Merging:** Preserves your custom `.code-workspace` settings, manual folders, and launch configurations across Unity project regenerations.
-- **Unity 6 `.slnx` & C# Dev Kit Ready:** Automatically configures `"dotnet.defaultSolution"` (supporting both `.slnx` and `.sln`), injects the `"Attach to Unity Editor"` (`vstuc`) debug configuration, and includes a built-in diagnostic tool (**Assets > Monocle > Diagnose Solution & C# Dev Kit**).
-- **Direct Workspace Launch:** Works seamlessly with Unity's **Assets > Open C# Project** to open the `.code-workspace` directly.
+- **UPM Vision (`UPM Packages` View):** Browse *every* UPM package in your Unity project—`Local`, `Embedded`, `Registry`, `Git`, `LocalTarball`, `Implicit` transitive packages, and `Built-in Modules`—complete with expandable `Dependencies` subtrees, `.meta` hiding, `*~` unindexed folder badges (`Samples~`, `Documentation~`), `Find in Package...`, and Unity-aware file rename/delete (automatically moving/deleting companion `.meta` files).
+- **Read-Only vs. Editable Protection:** Clearly marks UPM-managed packages (`Registry`, `BuiltIn`, `Git`, `LocalTarball`) with lock icons and `RO` badges, locks `Library/PackageCache` and Unity Editor `BuiltInPackages` natively in VS Code tabs via `files.readonlyInclude`, and lets you fork cached packages into `Packages/` in one click (**Embed Copy into `Packages/`**).
+- **Zero-Duplication Git Monorepo Support:** Writable packages living inside parent Git monorepos appear **only once** as UPM packages (no duplicate `[UPM-Git]` workspace folders). Monocle opens parent `.git` roots headless via VS Code's `vscode.git` API so Source Control, gutter diffs, blame, and package-scoped Git actions (*Stage Package Changes*, *Checkout*, *Open Terminal at Git Root*) work seamlessly.
+- **Automatic `.code-workspace` & Unity 6 `.slnx` Sync:** Mounts external `file:` local packages for Quick Open (`Ctrl+P`) and global search, configures `"dotnet.defaultSolution"` for C# Dev Kit, injects the `"Attach to Unity Editor"` (`vstuc`) launch configuration, and includes **Assets > Monocle > Diagnose Solution & C# Dev Kit**.
 
 ## Installation
 
-### Via UPM Git URL
-Add the following to your Unity project's `Packages/manifest.json`:
+### 1. Unity Package (via UPM Git URL)
+Add to your Unity project's `Packages/manifest.json`:
 
 ```json
 "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git"
 ```
+
+### 2. Companion VS Code Extension
+Install the `monocle-vscode` extension located in `VSCodeExtension~/`.
 
 ### Configuration
 Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectSettings/Monocle.json`:
@@ -28,8 +29,9 @@ Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectS
 ```json
 {
   "autoSyncOnSlnGeneration": true,
-  "includeEmbeddedPackages": true,
-  "mountParentGitRepos": true,
+  "mountEmbeddedInWorkspace": false,
+  "registerGitRepositories": true,
+  "enforceReadOnlyPackages": true,
   "injectUnityAttachLaunchConfig": true,
   "excludedPackages": [
     "com.moritzwundke.monocle"

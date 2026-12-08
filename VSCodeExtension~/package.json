@@ -1,8 +1,8 @@
 {
   "name": "monocle-vscode",
   "displayName": "Monocle",
-  "description": "Automatically switches single-folder Unity projects to their Monocle .code-workspace file and watches Packages/manifest.json for changes.",
-  "version": "0.0.1",
+  "description": "Rider-style UPM Packages explorer (UPM Vision) with read-only awareness, headless Git monorepo registration, and automatic Unity .code-workspace sync.",
+  "version": "0.1.0",
   "publisher": "moritzwundke",
   "license": "MIT",
   "repository": {
@@ -13,16 +13,28 @@
     "vscode": "^1.85.0"
   },
   "categories": [
-    "Other"
+    "Other",
+    "SCM Providers"
   ],
   "activationEvents": [
     "workspaceContains:*.code-workspace",
-    "workspaceContains:ProjectSettings/ProjectVersion.txt"
+    "workspaceContains:ProjectSettings/ProjectVersion.txt",
+    "workspaceContains:Packages/manifest.json"
   ],
   "main": "./extension.js",
   "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "id": "monocle.upmPackagesView",
+          "name": "UPM Packages",
+          "contextualTitle": "UPM Vision",
+          "when": "monocle.isUnityWorkspace"
+        }
+      ]
+    },
     "configuration": {
-      "title": "Monocle (Unity Workspace Sync)",
+      "title": "Monocle (Unity Workspace & UPM Vision)",
       "properties": {
         "monocle.autoSwitch": {
           "type": "boolean",
@@ -32,7 +44,35 @@
         "monocle.watchManifest": {
           "type": "boolean",
           "default": true,
-          "description": "Watch Packages/manifest.json and alert when local packages change outside Unity."
+          "description": "Watch Packages/manifest.json and alert when packages change outside Unity."
+        },
+        "monocle.registerGitRepositories": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open parent Git repositories of writable UPM packages in VS Code Source Control without adding duplicate workspace folders."
+        },
+        "monocle.upmView.defaultLayout": {
+          "type": "string",
+          "enum": [
+            "rider",
+            "source"
+          ],
+          "enumDescriptions": [
+            "Rider Unity Explorer style: Direct packages at top, with collapsible Implicit Packages and Modules groups.",
+            "Group packages into Editable, Registry, Git & Tarball, Built-in, and Modules."
+          ],
+          "default": "rider",
+          "description": "Default grouping layout for the UPM Packages view."
+        },
+        "monocle.upmView.showMetaFiles": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show Unity .meta files inside the UPM Packages tree view."
+        },
+        "monocle.upmView.autoRevealActiveFile": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically select and reveal the active editor file inside UPM Packages when the view is visible."
         }
       }
     },
@@ -44,7 +84,380 @@
       {
         "command": "monocle.resetCSharpCache",
         "title": "Monocle: Reset C# Dev Kit & Roslyn Workspace Cache"
+      },
+      {
+        "command": "monocle.refreshUpmPackages",
+        "title": "Refresh UPM Packages",
+        "category": "Monocle",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "monocle.filterEditableOnlyOn",
+        "title": "Filter: Show Editable Packages Only",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "monocle.filterEditableOnlyOff",
+        "title": "Filter: Show All UPM Packages (Including Read-Only)",
+        "icon": "$(filter-filled)"
+      },
+      {
+        "command": "monocle.switchLayoutBySource",
+        "title": "Layout: Group Packages by Source",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "monocle.switchLayoutRider",
+        "title": "Layout: Rider View (Direct / Implicit / Modules)",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "monocle.toggleShowMetaFiles",
+        "title": "Toggle Unity .meta Files in UPM View",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.revealActiveFileInUpm",
+        "title": "Reveal Active File in UPM Packages",
+        "category": "Monocle",
+        "icon": "$(compass)"
+      },
+      {
+        "command": "monocle.navigateToDependency",
+        "title": "Reveal Dependency Package",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "monocle.findInPackage",
+        "title": "Find in Package...",
+        "icon": "$(search)"
+      },
+      {
+        "command": "monocle.openPackageJson",
+        "title": "Open package.json"
+      },
+      {
+        "command": "monocle.revealInOS",
+        "title": "Reveal in File Manager"
+      },
+      {
+        "command": "monocle.openTerminalAtPackage",
+        "title": "Open in Integrated Terminal"
+      },
+      {
+        "command": "monocle.copyPackageName",
+        "title": "Copy Package Name"
+      },
+      {
+        "command": "monocle.copyPath",
+        "title": "Copy Path"
+      },
+      {
+        "command": "monocle.embedPackage",
+        "title": "Embed Copy into Packages/ (Make Editable)"
+      },
+      {
+        "command": "monocle.newFileInPackage",
+        "title": "New File..."
+      },
+      {
+        "command": "monocle.newFolderInPackage",
+        "title": "New Folder..."
+      },
+      {
+        "command": "monocle.renameInPackage",
+        "title": "Rename..."
+      },
+      {
+        "command": "monocle.deleteInPackage",
+        "title": "Delete"
+      },
+      {
+        "command": "monocle.gitFocusScm",
+        "title": "Git: Show in Source Control",
+        "icon": "$(source-control)"
+      },
+      {
+        "command": "monocle.gitStagePackage",
+        "title": "Git: Stage Package Changes"
+      },
+      {
+        "command": "monocle.gitUnstagePackage",
+        "title": "Git: Unstage Package Changes"
+      },
+      {
+        "command": "monocle.gitOpenTerminalAtRepoRoot",
+        "title": "Git: Open Terminal at Repository Root"
+      },
+      {
+        "command": "monocle.gitCheckoutBranch",
+        "title": "Git: Checkout Branch..."
+      },
+      {
+        "command": "monocle.gitPullRepo",
+        "title": "Git: Pull Repository"
+      },
+      {
+        "command": "monocle.gitPushRepo",
+        "title": "Git: Push Repository"
       }
-    ]
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "monocle.filterEditableOnlyOn",
+          "when": "false"
+        },
+        {
+          "command": "monocle.filterEditableOnlyOff",
+          "when": "false"
+        },
+        {
+          "command": "monocle.switchLayoutBySource",
+          "when": "false"
+        },
+        {
+          "command": "monocle.switchLayoutRider",
+          "when": "false"
+        },
+        {
+          "command": "monocle.navigateToDependency",
+          "when": "false"
+        },
+        {
+          "command": "monocle.findInPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.openPackageJson",
+          "when": "false"
+        },
+        {
+          "command": "monocle.revealInOS",
+          "when": "false"
+        },
+        {
+          "command": "monocle.openTerminalAtPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.copyPackageName",
+          "when": "false"
+        },
+        {
+          "command": "monocle.copyPath",
+          "when": "false"
+        },
+        {
+          "command": "monocle.embedPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newFileInPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newFolderInPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.renameInPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.deleteInPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.gitFocusScm",
+          "when": "false"
+        },
+        {
+          "command": "monocle.gitStagePackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.gitUnstagePackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.gitOpenTerminalAtRepoRoot",
+          "when": "false"
+        },
+        {
+          "command": "monocle.gitCheckoutBranch",
+          "when": "false"
+        },
+        {
+          "command": "monocle.gitPullRepo",
+          "when": "false"
+        },
+        {
+          "command": "monocle.gitPushRepo",
+          "when": "false"
+        },
+        {
+          "command": "monocle.refreshUpmPackages",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.revealActiveFileInUpm",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.toggleShowMetaFiles",
+          "when": "monocle.isUnityWorkspace"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "monocle.filterEditableOnlyOn",
+          "when": "view == monocle.upmPackagesView && !monocle.editableOnly",
+          "group": "navigation@1"
+        },
+        {
+          "command": "monocle.filterEditableOnlyOff",
+          "when": "view == monocle.upmPackagesView && monocle.editableOnly",
+          "group": "navigation@1"
+        },
+        {
+          "command": "monocle.switchLayoutBySource",
+          "when": "view == monocle.upmPackagesView && monocle.layoutMode == 'rider'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "monocle.switchLayoutRider",
+          "when": "view == monocle.upmPackagesView && monocle.layoutMode == 'source'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "monocle.refreshUpmPackages",
+          "when": "view == monocle.upmPackagesView",
+          "group": "navigation@3"
+        },
+        {
+          "command": "monocle.revealActiveFileInUpm",
+          "when": "view == monocle.upmPackagesView",
+          "group": "1_view@1"
+        },
+        {
+          "command": "monocle.toggleShowMetaFiles",
+          "when": "view == monocle.upmPackagesView",
+          "group": "1_view@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "monocle.findInPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\./",
+          "group": "inline@1"
+        },
+        {
+          "command": "monocle.gitFocusScm",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "monocle.navigateToDependency",
+          "when": "view == monocle.upmPackagesView && viewItem == upmDependencyRef",
+          "group": "inline@1"
+        },
+        {
+          "command": "monocle.newFileInPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\.writable\\./",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "monocle.newFolderInPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\.writable\\./",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "monocle.renameInPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Folder|File)\\.writable\\b/",
+          "group": "1_edit@3"
+        },
+        {
+          "command": "monocle.deleteInPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Folder|File)\\.writable\\b/",
+          "group": "1_edit@4"
+        },
+        {
+          "command": "monocle.openPackageJson",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\./",
+          "group": "2_upm@1"
+        },
+        {
+          "command": "monocle.findInPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\./",
+          "group": "2_upm@2"
+        },
+        {
+          "command": "monocle.embedPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\.readonly\\.embeddable\\./",
+          "group": "2_upm@3"
+        },
+        {
+          "command": "monocle.navigateToDependency",
+          "when": "view == monocle.upmPackagesView && viewItem == upmDependencyRef",
+          "group": "2_upm@1"
+        },
+        {
+          "command": "monocle.gitFocusScm",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "3_git@1"
+        },
+        {
+          "command": "monocle.gitStagePackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "3_git@2"
+        },
+        {
+          "command": "monocle.gitUnstagePackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "3_git@3"
+        },
+        {
+          "command": "monocle.gitCheckoutBranch",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "3_git@4"
+        },
+        {
+          "command": "monocle.gitPullRepo",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "3_git@5"
+        },
+        {
+          "command": "monocle.gitPushRepo",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "3_git@6"
+        },
+        {
+          "command": "monocle.gitOpenTerminalAtRepoRoot",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "group": "3_git@7"
+        },
+        {
+          "command": "monocle.openTerminalAtPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\./",
+          "group": "4_nav@1"
+        },
+        {
+          "command": "monocle.revealInOS",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\./",
+          "group": "4_nav@2"
+        },
+        {
+          "command": "monocle.copyPackageName",
+          "when": "view == monocle.upmPackagesView && (viewItem =~ /^upmPackage\\./ || viewItem == upmDependencyRef)",
+          "group": "5_copy@1"
+        },
+        {
+          "command": "monocle.copyPath",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\./",
+          "group": "5_copy@2"
+        }
+      ]
+    }
   }
 }

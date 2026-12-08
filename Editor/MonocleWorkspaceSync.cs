@@ -14,16 +14,18 @@ namespace MoritzWundke.Monocle.Editor
     public sealed class MonocleWorkspaceSync : AssetPostprocessor
     {
         private const string ManagedTagPrefix = "[UPM] ";
-        private const string RepoTagPrefix = "[UPM-Git] ";
+        private const string LegacyRepoTagPrefix = "[UPM-Git] ";
         private const string UnityAttachConfigName = "Attach to Unity Editor";
         private const string ConfigRelativePath = "ProjectSettings/Monocle.json";
+        private const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
 
         [Serializable]
         private sealed class SyncConfig
         {
             public bool autoSyncOnSlnGeneration = true;
-            public bool includeEmbeddedPackages = true;
-            public bool mountParentGitRepos = true;
+            public bool mountEmbeddedInWorkspace = false;
+            public bool registerGitRepositories = true;
+            public bool enforceReadOnlyPackages = true;
             public bool injectUnityAttachLaunchConfig = true;
             public List<string> excludedPackages = new List<string>
             {
@@ -162,11 +164,21 @@ namespace MoritzWundke.Monocle.Editor
             string projectRoot = GetProjectRoot();
             string projectName = Path.GetFileName(projectRoot);
             string workspacePath = Path.Combine(projectRoot, $"{projectName}.code-workspace");
+            string upmIndexPath = Path.Combine(projectRoot, UpmIndexRelativePath);
+
+            string packageCacheRoot = NormalizePath(Path.Combine(projectRoot, "Library", "PackageCache"));
+            string editorContentsRoot = !string.IsNullOrEmpty(EditorApplication.applicationContentsPath)
+                ? NormalizePath(EditorApplication.applicationContentsPath)
+                : string.Empty;
+            string builtInPackagesRoot = !string.IsNullOrEmpty(editorContentsRoot)
+                ? NormalizePath(Path.Combine(editorContentsRoot, "Resources", "PackageManager", "BuiltInPackages"))
+                : string.Empty;
 
             SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: !silent);
             Dictionary<string, object> rootObj = LoadExistingWorkspace(workspacePath);
 
-            // 1. Build folder list: Unity Host + preserved user folders + synced UPM packages + optional Git roots
+            // 1. Build folder list: Unity Host + preserved user folders + synced external Local (and optional Embedded) UPM packages
+            // Legacy [UPM-Git] entries are intentionally stripped and replaced by headless Git repository registration.
             var finalFolders = new List<Dictionary<string, object>>
             {
                 new Dictionary<string, object>
@@ -189,7 +201,7 @@ namespace MoritzWundke.Monocle.Editor
                     if (string.IsNullOrWhiteSpace(pathVal) || pathVal == ".") continue;
 
                     if (nameVal.StartsWith(ManagedTagPrefix, StringComparison.Ordinal) ||
-                        nameVal.StartsWith(RepoTagPrefix, StringComparison.Ordinal))
+                        nameVal.StartsWith(LegacyRepoTagPrefix, StringComparison.Ordinal))
                     {
                         continue;
                     }
@@ -203,10 +215,13 @@ namespace MoritzWundke.Monocle.Editor
                 }
             }
 
-            // 2. Discover local (and optionally embedded) packages and apply exclusion rules
-            var gitRootsToMount = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // 2. Discover ALL UPM packages for UPM Vision index, and mount writable Local (plus optional Embedded) packages in .code-workspace
             UnityEditor.PackageManager.PackageInfo[] packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
-            Array.Sort(packages, (a, b) => string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase));
+            Array.Sort(packages, (a, b) =>
+            {
+                int cmp = string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase);
+                return cmp != 0 ? cmp : string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
+            });
 
             string slnPath = !string.IsNullOrEmpty(slnPathOverride) ? slnPathOverride : ResolveSolutionFilePath(projectRoot);
             string slnFileName = Path.GetFileName(slnPath);
@@ -217,68 +232,127 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             int missingCsprojWarnings = 0;
+            var gitReposToRegister = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var externalReadOnlyRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var writableExternalRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var indexPackageEntries = new List<object>(packages.Length);
+
+            if (!string.IsNullOrEmpty(builtInPackagesRoot) && Directory.Exists(builtInPackagesRoot))
+            {
+                externalReadOnlyRoots.Add(builtInPackagesRoot);
+            }
 
             foreach (UnityEditor.PackageManager.PackageInfo pkg in packages)
             {
-                bool isLocal = pkg.source == PackageSource.Local;
-                bool isEmbedded = config.includeEmbeddedPackages && pkg.source == PackageSource.Embedded;
-                if (!isLocal && !isEmbedded) continue;
-                if (IsPackageExcluded(pkg.name, config.excludedPackages)) continue;
-
+                if (string.IsNullOrEmpty(pkg.resolvedPath)) continue;
                 string resolvedFullPath = NormalizePath(pkg.resolvedPath);
                 if (!Directory.Exists(resolvedFullPath)) continue;
 
-                // Warn if package has .asmdef files but is missing from solution
-                if (!string.IsNullOrEmpty(slnText))
-                {
-                    string[] asmdefs = Directory.GetFiles(resolvedFullPath, "*.asmdef", SearchOption.AllDirectories);
-                    if (asmdefs.Length > 0 && !asmdefs.Any(a => IsAsmdefInSolution(a, slnText)))
-                    {
-                        missingCsprojWarnings++;
-                    }
-                }
+                bool isReadOnly = IsPackageReadOnly(pkg, resolvedFullPath, packageCacheRoot, editorContentsRoot);
+                bool isModule = string.Equals(pkg.type, "module", StringComparison.OrdinalIgnoreCase) ||
+                                pkg.name.StartsWith("com.unity.modules.", StringComparison.OrdinalIgnoreCase);
 
-                string pkgRelPath = ToWorkspaceRelativePath(projectRoot, resolvedFullPath);
-                if (seenPaths.Add(pkgRelPath))
-                {
-                    finalFolders.Add(new Dictionary<string, object>
-                    {
-                        ["name"] = $"{ManagedTagPrefix}{pkg.displayName} ({pkg.name})",
-                        ["path"] = pkgRelPath
-                    });
-                }
+                bool hasAsmdef = false;
+                bool isInSolution = true;
+                string gitRepoRoot = null;
+                string gitRepoRelativePath = null;
 
-                if (config.mountParentGitRepos)
+                if (!isReadOnly)
                 {
-                    string gitRoot = FindGitRepositoryRoot(resolvedFullPath);
-                    if (!string.IsNullOrEmpty(gitRoot) &&
-                        !string.Equals(gitRoot, resolvedFullPath, StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(gitRoot, projectRoot, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(slnText))
                     {
-                        string repoRelPath = ToWorkspaceRelativePath(projectRoot, gitRoot);
-                        if (!gitRootsToMount.ContainsKey(repoRelPath))
+                        string[] asmdefs = Directory.GetFiles(resolvedFullPath, "*.asmdef", SearchOption.AllDirectories);
+                        hasAsmdef = asmdefs.Length > 0;
+                        if (hasAsmdef)
                         {
-                            gitRootsToMount[repoRelPath] = Path.GetFileName(gitRoot);
+                            isInSolution = asmdefs.Any(a => IsAsmdefInSolution(a, slnText));
+                            if (!isInSolution && !IsPackageExcluded(pkg.name, config.excludedPackages))
+                            {
+                                missingCsprojWarnings++;
+                            }
                         }
                     }
-                }
-            }
 
-            foreach (KeyValuePair<string, string> kvp in gitRootsToMount)
-            {
-                if (seenPaths.Add(kvp.Key))
-                {
-                    finalFolders.Add(new Dictionary<string, object>
+                    gitRepoRoot = FindGitRepositoryRoot(resolvedFullPath);
+                    if (!string.IsNullOrEmpty(gitRepoRoot))
                     {
-                        ["name"] = $"{RepoTagPrefix}{kvp.Value}",
-                        ["path"] = kvp.Key
-                    });
+                        gitRepoRelativePath = ToWorkspaceRelativePath(gitRepoRoot, resolvedFullPath);
+                        if (config.registerGitRepositories)
+                        {
+                            gitReposToRegister.Add(gitRepoRoot);
+                        }
+                    }
+
+                    if (!IsPathInside(resolvedFullPath, projectRoot))
+                    {
+                        writableExternalRoots.Add(resolvedFullPath);
+                    }
+                }
+                else if (!IsPathInside(resolvedFullPath, packageCacheRoot))
+                {
+                    string parentDir = Directory.GetParent(resolvedFullPath)?.FullName;
+                    externalReadOnlyRoots.Add(!string.IsNullOrEmpty(parentDir) ? NormalizePath(parentDir) : resolvedFullPath);
+                }
+
+                // Serialize dependencies for expandable Dependencies node in UPM Vision
+                var depList = new List<object>();
+                if (pkg.dependencies != null)
+                {
+                    foreach (DependencyInfo dep in pkg.dependencies)
+                    {
+                        depList.Add(new Dictionary<string, object>
+                        {
+                            ["name"] = dep.name ?? string.Empty,
+                            ["version"] = dep.version ?? string.Empty
+                        });
+                    }
+                }
+
+                string displayName = !string.IsNullOrWhiteSpace(pkg.displayName) ? pkg.displayName : pkg.name;
+                indexPackageEntries.Add(new Dictionary<string, object>
+                {
+                    ["name"] = pkg.name,
+                    ["displayName"] = displayName,
+                    ["version"] = pkg.version ?? string.Empty,
+                    ["source"] = pkg.source.ToString(),
+                    ["resolvedPath"] = resolvedFullPath,
+                    ["assetPath"] = pkg.assetPath ?? $"Packages/{pkg.name}",
+                    ["description"] = pkg.description ?? string.Empty,
+                    ["isDirectDependency"] = pkg.isDirectDependency,
+                    ["isModule"] = isModule,
+                    ["isReadOnly"] = isReadOnly,
+                    ["hasAsmdef"] = hasAsmdef,
+                    ["isInSolution"] = isInSolution,
+                    ["gitRepoRoot"] = gitRepoRoot,
+                    ["gitRepoRelativePath"] = gitRepoRelativePath,
+                    ["upmGitHash"] = pkg.git?.hash,
+                    ["upmGitRevision"] = pkg.git?.revision,
+                    ["dependencies"] = depList
+                });
+
+                // Decide whether to mount as a top-level folder in .code-workspace
+                bool shouldMountInWorkspace =
+                    (pkg.source == PackageSource.Local || (config.mountEmbeddedInWorkspace && pkg.source == PackageSource.Embedded)) &&
+                    !isReadOnly &&
+                    !IsPackageExcluded(pkg.name, config.excludedPackages);
+
+                if (shouldMountInWorkspace)
+                {
+                    string pkgRelPath = ToWorkspaceRelativePath(projectRoot, resolvedFullPath);
+                    if (seenPaths.Add(pkgRelPath))
+                    {
+                        finalFolders.Add(new Dictionary<string, object>
+                        {
+                            ["name"] = $"{ManagedTagPrefix}{displayName} ({pkg.name})",
+                            ["path"] = pkgRelPath
+                        });
+                    }
                 }
             }
 
             rootObj["folders"] = finalFolders.Cast<object>().ToList();
 
-            // 3. Preserve custom settings while ensuring C# Dev Kit points to the Unity solution (.slnx or .sln)
+            // 3. Preserve custom settings while configuring C# Dev Kit, parent Git discovery, and read-only UPM protection
             if (!rootObj.TryGetValue("settings", out object settingsObj) || settingsObj is not Dictionary<string, object> settings)
             {
                 settings = new Dictionary<string, object>();
@@ -290,6 +364,14 @@ namespace MoritzWundke.Monocle.Editor
             {
                 settings["git.autoRepositoryDetection"] = "subFolders";
             }
+            if (config.registerGitRepositories && !settings.ContainsKey("git.openRepositoryInParentFolders"))
+            {
+                settings["git.openRepositoryInParentFolders"] = "always";
+            }
+            if (config.enforceReadOnlyPackages)
+            {
+                ConfigureReadOnlySettings(settings, externalReadOnlyRoots, writableExternalRoots);
+            }
 
             // 4. Inject Unity Attach debugger configuration if enabled and not already present
             if (config.injectUnityAttachLaunchConfig)
@@ -297,24 +379,125 @@ namespace MoritzWundke.Monocle.Editor
                 EnsureUnityLaunchConfig(rootObj);
             }
 
-            // 5. Write file only if content changed
-            string serialized = MiniJson.Serialize(rootObj, pretty: true) + "\n";
-            bool changed = !File.Exists(workspacePath) || File.ReadAllText(workspacePath, Encoding.UTF8) != serialized;
-            if (changed)
+            // 5. Write .code-workspace and Library/Monocle/upm-packages.json only when content changed
+            string serializedWorkspace = MiniJson.Serialize(rootObj, pretty: true) + "\n";
+            bool workspaceChanged = !File.Exists(workspacePath) || File.ReadAllText(workspacePath, Encoding.UTF8) != serializedWorkspace;
+            if (workspaceChanged)
             {
-                File.WriteAllText(workspacePath, serialized, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                File.WriteAllText(workspacePath, serializedWorkspace, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            }
+
+            var sortedGitRepos = gitReposToRegister.OrderBy(r => r, StringComparer.OrdinalIgnoreCase).Cast<object>().ToList();
+            var indexRootObj = new Dictionary<string, object>
+            {
+                ["schemaVersion"] = 1,
+                ["projectName"] = projectName,
+                ["projectRoot"] = projectRoot,
+                ["unityVersion"] = Application.unityVersion,
+                ["solutionFile"] = slnFileName,
+                ["editorBuiltInPackagesPath"] = Directory.Exists(builtInPackagesRoot) ? builtInPackagesRoot : null,
+                ["gitRepositories"] = sortedGitRepos,
+                ["packages"] = indexPackageEntries
+            };
+
+            string serializedIndex = MiniJson.Serialize(indexRootObj, pretty: true) + "\n";
+            bool indexChanged = !File.Exists(upmIndexPath) || File.ReadAllText(upmIndexPath, Encoding.UTF8) != serializedIndex;
+            if (indexChanged)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(upmIndexPath)!);
+                File.WriteAllText(upmIndexPath, serializedIndex, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             }
 
             if (!silent)
             {
-                Debug.Log(changed
-                    ? $"[Monocle] Updated {Path.GetFileName(workspacePath)} ({finalFolders.Count} folders, solution: {slnFileName})."
-                    : $"[Monocle] {Path.GetFileName(workspacePath)} is already up to date.");
+                Debug.Log(workspaceChanged || indexChanged
+                    ? $"[Monocle] Synced {Path.GetFileName(workspacePath)} ({finalFolders.Count} workspace folders) and UPM index ({indexPackageEntries.Count} packages, {sortedGitRepos.Count} git repos, solution: {slnFileName})."
+                    : $"[Monocle] {Path.GetFileName(workspacePath)} and UPM index ({indexPackageEntries.Count} packages) are already up to date.");
             }
 
             if (missingCsprojWarnings > 0)
             {
-                Debug.LogWarning($"[Monocle] {missingCsprojWarnings} package(s) have .asmdef files missing from '{slnFileName}'. Enable 'Embedded packages' and 'Local packages' in Edit > Preferences > External Tools and regenerate project files.");
+                Debug.LogWarning($"[Monocle] {missingCsprojWarnings} writable package(s) have .asmdef files missing from '{slnFileName}'. Enable 'Embedded packages' and 'Local packages' in Edit > Preferences > External Tools and regenerate project files.");
+            }
+        }
+
+        private static bool IsPackageReadOnly(
+            UnityEditor.PackageManager.PackageInfo pkg,
+            string resolvedFullPath,
+            string packageCacheRoot,
+            string editorContentsRoot)
+        {
+            if (pkg.source != PackageSource.Embedded && pkg.source != PackageSource.Local)
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(packageCacheRoot) && IsPathInside(resolvedFullPath, packageCacheRoot))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(editorContentsRoot) && IsPathInside(resolvedFullPath, editorContentsRoot))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsPathInside(string candidatePath, string parentDirPath)
+        {
+            if (string.IsNullOrEmpty(candidatePath) || string.IsNullOrEmpty(parentDirPath)) return false;
+            string normCandidate = NormalizePath(candidatePath);
+            string normParent = NormalizePath(parentDirPath);
+            if (string.Equals(normCandidate, normParent, StringComparison.OrdinalIgnoreCase)) return true;
+
+            string prefix = normParent + Path.DirectorySeparatorChar;
+            return normCandidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void ConfigureReadOnlySettings(
+            Dictionary<string, object> settings,
+            IEnumerable<string> externalReadOnlyRoots,
+            IEnumerable<string> writableExternalRoots)
+        {
+            if (!settings.TryGetValue("files.readonlyInclude", out object includeObj) ||
+                includeObj is not Dictionary<string, object> readonlyInclude)
+            {
+                readonlyInclude = new Dictionary<string, object>();
+                settings["files.readonlyInclude"] = readonlyInclude;
+            }
+
+            // Prune stale Unity Editor BuiltInPackages globs from older Unity versions
+            var staleKeys = readonlyInclude.Keys
+                .Where(k => k.IndexOf("/Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0)
+                .ToList();
+            foreach (string stale in staleKeys)
+            {
+                readonlyInclude.Remove(stale);
+            }
+
+            readonlyInclude["**/Library/PackageCache/**"] = true;
+            foreach (string extRoot in externalReadOnlyRoots)
+            {
+                if (string.IsNullOrWhiteSpace(extRoot)) continue;
+                string glob = extRoot.Replace('\\', '/').TrimEnd('/') + "/**";
+                readonlyInclude[glob] = true;
+            }
+
+            if (!settings.TryGetValue("files.readonlyExclude", out object excludeObj) ||
+                excludeObj is not Dictionary<string, object> readonlyExclude)
+            {
+                readonlyExclude = new Dictionary<string, object>();
+                settings["files.readonlyExclude"] = readonlyExclude;
+            }
+
+            readonlyExclude["**/Packages/**"] = true;
+            foreach (string writableRoot in writableExternalRoots)
+            {
+                if (string.IsNullOrWhiteSpace(writableRoot)) continue;
+                string glob = writableRoot.Replace('\\', '/').TrimEnd('/') + "/**";
+                readonlyExclude[glob] = true;
             }
         }
 
