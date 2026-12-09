@@ -1,7 +1,7 @@
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
-const { isPathInside } = require('./upmIndexLoader');
+const { pathsEqual, isPathInside } = require('./upmIndexLoader');
 
 function makeTreeWritableSync(targetPath) {
   let stat;
@@ -245,7 +245,7 @@ async function renameInPackage(node, onRefresh) {
       if (!val || !val.trim()) return 'Name cannot be empty.';
       if (val.includes('/') || val.includes('\\')) return 'Enter a name without path separators.';
       const candidate = path.join(parentDir, val.trim());
-      if (candidate !== node.fsPath && fs.existsSync(candidate)) {
+      if (!pathsEqual(candidate, node.fsPath) && fs.existsSync(candidate)) {
         return 'A file or folder with that name already exists.';
       }
       return null;
@@ -254,19 +254,20 @@ async function renameInPackage(node, onRefresh) {
 
   if (!newName || newName.trim() === oldName) return;
   const newPath = path.join(parentDir, newName.trim());
+  const isCaseOnlyRename = pathsEqual(newPath, node.fsPath);
 
   try {
     await vscode.workspace.fs.rename(vscode.Uri.file(node.fsPath), vscode.Uri.file(newPath), {
-      overwrite: false
+      overwrite: isCaseOnlyRename
     });
 
     // Move companion Unity .meta file if present so asset GUID references don't break
-    if (!oldName.endsWith('.meta')) {
+    if (!oldName.toLowerCase().endsWith('.meta')) {
       const oldMeta = `${node.fsPath}.meta`;
       const newMeta = `${newPath}.meta`;
-      if (fs.existsSync(oldMeta) && !fs.existsSync(newMeta)) {
+      if (fs.existsSync(oldMeta) && (isCaseOnlyRename || !fs.existsSync(newMeta))) {
         await vscode.workspace.fs.rename(vscode.Uri.file(oldMeta), vscode.Uri.file(newMeta), {
-          overwrite: false
+          overwrite: isCaseOnlyRename
         });
       }
     }

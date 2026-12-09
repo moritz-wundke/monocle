@@ -2,6 +2,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const {
+  IS_CASE_INSENSITIVE_FS,
   normalizeFsPath,
   pathsEqual,
   isPathInside
@@ -699,10 +700,23 @@ class UpmTreeProvider {
     let currentPath = owningPkg.resolvedPath;
 
     for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      if (!this._showMetaFiles && seg.endsWith('.meta')) {
+      let seg = segments[i];
+      if (!this._showMetaFiles && seg.toLowerCase().endsWith('.meta')) {
         return null;
       }
+
+      // Match exact on-disk entry casing on Windows & macOS so TreeItem IDs match getChildren()
+      if (IS_CASE_INSENSITIVE_FS) {
+        try {
+          const entries = fs.readdirSync(currentPath);
+          const match = entries.find((e) => e.toLowerCase() === seg.toLowerCase());
+          if (!match) return null;
+          seg = match;
+        } catch {
+          return null;
+        }
+      }
+
       currentPath = path.join(currentPath, seg);
       if (!fs.existsSync(currentPath)) return null;
 

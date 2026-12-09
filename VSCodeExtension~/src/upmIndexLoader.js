@@ -99,30 +99,39 @@ function readJsonSafe(filePath) {
   }
 }
 
+const IS_CASE_INSENSITIVE_FS =
+  process.platform === 'win32' || process.platform === 'darwin';
+
 function normalizeFsPath(p) {
   if (!p) return '';
-  const resolved = path.resolve(p);
-  return process.platform === 'win32' ? resolved : resolved;
+  let resolved = path.resolve(p);
+  if (process.platform === 'win32' && /^[a-z]:/.test(resolved)) {
+    resolved = resolved[0].toUpperCase() + resolved.slice(1);
+  }
+  const root = path.parse(resolved).root;
+  if (resolved.length > root.length) {
+    resolved = resolved.replace(/[\\/]+$/, '');
+  }
+  return resolved;
+}
+
+function toPathKey(p) {
+  const norm = normalizeFsPath(p);
+  return IS_CASE_INSENSITIVE_FS ? norm.toLowerCase() : norm;
 }
 
 function pathsEqual(a, b) {
   if (!a || !b) return false;
-  const na = normalizeFsPath(a);
-  const nb = normalizeFsPath(b);
-  return process.platform === 'win32'
-    ? na.toLowerCase() === nb.toLowerCase()
-    : na === nb;
+  return toPathKey(a) === toPathKey(b);
 }
 
 function isPathInside(candidate, parentDir) {
   if (!candidate || !parentDir) return false;
-  const nc = normalizeFsPath(candidate);
-  const np = normalizeFsPath(parentDir);
-  if (pathsEqual(nc, np)) return true;
-  const prefix = np.endsWith(path.sep) ? np : np + path.sep;
-  return process.platform === 'win32'
-    ? nc.toLowerCase().startsWith(prefix.toLowerCase())
-    : nc.startsWith(prefix);
+  const kc = toPathKey(candidate);
+  const kp = toPathKey(parentDir);
+  if (kc === kp) return true;
+  const prefix = kp.endsWith(path.sep) ? kp : kp + path.sep;
+  return kc.startsWith(prefix);
 }
 
 /**
@@ -358,12 +367,12 @@ function loadFallbackUpmIndex(projectRoot) {
     let resolvedPath = null;
 
     if (source === 'Local' && typeof lockEntry.version === 'string' && lockEntry.version.startsWith('file:')) {
-      const relTarget = lockEntry.version.slice('file:'.length);
+      const relTarget = lockEntry.version.slice('file:'.length).replace(/\\/g, '/');
       resolvedPath = path.resolve(packagesDir, relTarget);
     } else if (source === 'Embedded') {
       const relTarget =
         typeof lockEntry.version === 'string' && lockEntry.version.startsWith('file:')
-          ? lockEntry.version.slice('file:'.length)
+          ? lockEntry.version.slice('file:'.length).replace(/\\/g, '/')
           : pkgName;
       resolvedPath = path.resolve(packagesDir, relTarget);
     } else if (cachedOnDisk.has(pkgName)) {
@@ -391,7 +400,7 @@ function loadFallbackUpmIndex(projectRoot) {
   for (const [pkgName, rawSpec] of Object.entries(manifestDeps)) {
     if (packagesByName.has(pkgName)) continue;
     if (typeof rawSpec === 'string' && rawSpec.startsWith('file:')) {
-      const targetPath = path.resolve(packagesDir, rawSpec.slice('file:'.length));
+      const targetPath = path.resolve(packagesDir, rawSpec.slice('file:'.length).replace(/\\/g, '/'));
       if (fs.existsSync(targetPath)) {
         const isEmbedded = isPathInside(targetPath, packagesDir);
         packagesByName.set(
@@ -415,10 +424,10 @@ function loadFallbackUpmIndex(projectRoot) {
     return cmp !== 0 ? cmp : a.name.localeCompare(b.name);
   });
 
-  const gitRepos = new Set();
+  const gitReposByKey = new Map();
   for (const pkg of packages) {
     if (!pkg.isReadOnly && pkg.gitRepoRoot) {
-      gitRepos.add(pkg.gitRepoRoot);
+      gitReposByKey.set(toPathKey(pkg.gitRepoRoot), pkg.gitRepoRoot);
     }
   }
 
@@ -428,7 +437,7 @@ function loadFallbackUpmIndex(projectRoot) {
     projectName: path.basename(projectRoot),
     projectRoot: normalizeFsPath(projectRoot),
     solutionFile: resolveSolutionFileName(projectRoot),
-    gitRepositories: Array.from(gitRepos).sort(),
+    gitRepositories: Array.from(gitReposByKey.values()).sort(),
     packages
   };
 }
@@ -445,16 +454,25 @@ function loadUpmIndex(projectRoot) {
   const packageCacheRoot = normalizeFsPath(path.join(normRoot, 'Library', 'PackageCache'));
   const unityIndex = readJsonSafe(indexPath);
 
-  if (!unityIndex || !Array.isArray(unityIndex.packages)) {
+  // Fall back to disk scan if upm-packages.json is missing or was generated on another OS/mount path
+  if (
+    !unityIndex ||
+    !Array.isArray(unityIndex.packages) ||
+    (unityIndex.projectRoot && !pathsEqual(unityIndex.projectRoot, normRoot))
+  ) {
     return loadFallbackUpmIndex(normRoot);
   }
 
   const embeddedOnDisk = scanEmbeddedPackagesOnDisk(normRoot);
-  const gitRepos = new Set(
-    Array.isArray(unityIndex.gitRepositories)
-      ? unityIndex.gitRepositories.filter(Boolean).map(normalizeFsPath)
-      : []
-  );
+  const gitReposByKey = new Map();
+  if (Array.isArray(unityIndex.gitRepositories)) {
+    for (const rawRepo of unityIndex.gitRepositories) {
+      if (rawRepo && fs.existsSync(rawRepo)) {
+        const normRepo = normalizeFsPath(rawRepo);
+        gitReposByKey.set(toPathKey(normRepo), normRepo);
+      }
+    }
+  }
 
   const seenNames = new Set();
   const packages = [];
@@ -478,7 +496,9 @@ function loadUpmIndex(projectRoot) {
       if (Array.isArray(rawPkg.dependencies) && overlaid.dependencies.length === 0) {
         overlaid.dependencies = rawPkg.dependencies;
       }
-      if (overlaid.gitRepoRoot) gitRepos.add(overlaid.gitRepoRoot);
+      if (overlaid.gitRepoRoot) {
+        gitReposByKey.set(toPathKey(overlaid.gitRepoRoot), overlaid.gitRepoRoot);
+      }
       seenNames.add(name);
       packages.push(overlaid);
       continue;
@@ -488,7 +508,10 @@ function loadUpmIndex(projectRoot) {
 
     const resolvedPath = normalizeFsPath(rawPkg.resolvedPath);
     const isReadOnly = Boolean(rawPkg.isReadOnly);
-    let gitRepoRoot = rawPkg.gitRepoRoot ? normalizeFsPath(rawPkg.gitRepoRoot) : null;
+    let gitRepoRoot =
+      rawPkg.gitRepoRoot && fs.existsSync(rawPkg.gitRepoRoot)
+        ? normalizeFsPath(rawPkg.gitRepoRoot)
+        : null;
     let gitRepoRelativePath = rawPkg.gitRepoRelativePath || null;
 
     if (!isReadOnly && !gitRepoRoot) {
@@ -498,7 +521,7 @@ function loadUpmIndex(projectRoot) {
       }
     }
     if (!isReadOnly && gitRepoRoot) {
-      gitRepos.add(gitRepoRoot);
+      gitReposByKey.set(toPathKey(gitRepoRoot), gitRepoRoot);
     }
 
     seenNames.add(name);
@@ -535,7 +558,9 @@ function loadUpmIndex(projectRoot) {
       projectRoot: normRoot,
       packageCacheRoot
     });
-    if (entry.gitRepoRoot) gitRepos.add(entry.gitRepoRoot);
+    if (entry.gitRepoRoot) {
+      gitReposByKey.set(toPathKey(entry.gitRepoRoot), entry.gitRepoRoot);
+    }
     packages.push(entry);
   }
 
@@ -552,16 +577,18 @@ function loadUpmIndex(projectRoot) {
     unityVersion: unityIndex.unityVersion || null,
     solutionFile: unityIndex.solutionFile || resolveSolutionFileName(normRoot),
     editorBuiltInPackagesPath: unityIndex.editorBuiltInPackagesPath || null,
-    gitRepositories: Array.from(gitRepos).sort(),
+    gitRepositories: Array.from(gitReposByKey.values()).sort(),
     packages
   };
 }
 
 module.exports = {
   UPM_INDEX_REL_PATH,
+  IS_CASE_INSENSITIVE_FS,
   stripJsonComments,
   readJsonSafe,
   normalizeFsPath,
+  toPathKey,
   pathsEqual,
   isPathInside,
   findGitRepoRoot,

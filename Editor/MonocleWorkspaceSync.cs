@@ -230,7 +230,7 @@ namespace MoritzWundke.Monocle.Editor
                 }
             };
 
-            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "." };
+            var seenPaths = new HashSet<string>(PathStringComparer) { "." };
 
             if (rootObj.TryGetValue("folders", out object existingFoldersObj) && existingFoldersObj is List<object> existingFolders)
             {
@@ -248,7 +248,10 @@ namespace MoritzWundke.Monocle.Editor
                         continue;
                     }
 
-                    string normRel = ToWorkspaceRelativePath(projectRoot, Path.GetFullPath(Path.Combine(projectRoot, pathVal)));
+                    string osAdjustedPath = pathVal
+                        .Replace('\\', Path.DirectorySeparatorChar)
+                        .Replace('/', Path.DirectorySeparatorChar);
+                    string normRel = ToWorkspaceRelativePath(projectRoot, Path.GetFullPath(Path.Combine(projectRoot, osAdjustedPath)));
                     if (seenPaths.Add(normRel))
                     {
                         folderDict["path"] = normRel;
@@ -274,15 +277,8 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             int missingCsprojWarnings = 0;
-            var gitReposToRegister = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var externalReadOnlyRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var writableExternalRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var gitReposToRegister = new HashSet<string>(PathStringComparer);
             var indexPackageEntries = new List<object>(packages.Length);
-
-            if (!string.IsNullOrEmpty(builtInPackagesRoot) && Directory.Exists(builtInPackagesRoot))
-            {
-                externalReadOnlyRoots.Add(builtInPackagesRoot);
-            }
 
             foreach (UnityEditor.PackageManager.PackageInfo pkg in packages)
             {
@@ -324,16 +320,6 @@ namespace MoritzWundke.Monocle.Editor
                             gitReposToRegister.Add(gitRepoRoot);
                         }
                     }
-
-                    if (!IsPathInside(resolvedFullPath, projectRoot))
-                    {
-                        writableExternalRoots.Add(resolvedFullPath);
-                    }
-                }
-                else if (!IsPathInside(resolvedFullPath, packageCacheRoot))
-                {
-                    string parentDir = Directory.GetParent(resolvedFullPath)?.FullName;
-                    externalReadOnlyRoots.Add(!string.IsNullOrEmpty(parentDir) ? NormalizePath(parentDir) : resolvedFullPath);
                 }
 
                 // Serialize dependencies for expandable Dependencies node in UPM Vision
@@ -430,7 +416,7 @@ namespace MoritzWundke.Monocle.Editor
             }
             if (config.enforceReadOnlyPackages)
             {
-                ConfigureReadOnlySettings(settings, externalReadOnlyRoots, writableExternalRoots);
+                ConfigureReadOnlySettings(settings);
             }
 
             // 4. Inject Unity Attach debugger configuration if enabled and not already present
@@ -505,21 +491,31 @@ namespace MoritzWundke.Monocle.Editor
             return false;
         }
 
+        private static bool IsWindows => Application.platform == RuntimePlatform.WindowsEditor;
+        private static bool IsMacOS => Application.platform == RuntimePlatform.OSXEditor;
+        private static bool IsCaseInsensitiveOS => IsWindows || IsMacOS;
+
+        private static StringComparison PathStringComparison =>
+            IsCaseInsensitiveOS ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        private static StringComparer PathStringComparer =>
+            IsCaseInsensitiveOS ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
         private static bool IsPathInside(string candidatePath, string parentDirPath)
         {
             if (string.IsNullOrEmpty(candidatePath) || string.IsNullOrEmpty(parentDirPath)) return false;
             string normCandidate = NormalizePath(candidatePath);
             string normParent = NormalizePath(parentDirPath);
-            if (string.Equals(normCandidate, normParent, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(normCandidate, normParent, PathStringComparison)) return true;
 
-            string prefix = normParent + Path.DirectorySeparatorChar;
-            return normCandidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+            string prefix = normParent.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) ||
+                            normParent.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                ? normParent
+                : normParent + Path.DirectorySeparatorChar;
+            return normCandidate.StartsWith(prefix, PathStringComparison);
         }
 
-        private static void ConfigureReadOnlySettings(
-            Dictionary<string, object> settings,
-            IEnumerable<string> externalReadOnlyRoots,
-            IEnumerable<string> writableExternalRoots)
+        private static void ConfigureReadOnlySettings(Dictionary<string, object> settings)
         {
             if (!settings.TryGetValue("files.readonlyInclude", out object includeObj) ||
                 includeObj is not Dictionary<string, object> readonlyInclude)
@@ -528,22 +524,18 @@ namespace MoritzWundke.Monocle.Editor
                 settings["files.readonlyInclude"] = readonlyInclude;
             }
 
-            // Prune stale Unity Editor BuiltInPackages globs from older Unity versions
-            var staleKeys = readonlyInclude.Keys
-                .Where(k => k.IndexOf("/Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0)
+            // Prune machine-specific BuiltInPackages paths from previous syncs in favor of the OS-portable glob
+            var staleIncludeKeys = readonlyInclude.Keys
+                .Where(k => !string.Equals(k, "**/Resources/PackageManager/BuiltInPackages/**", StringComparison.Ordinal) &&
+                            k.IndexOf("/Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToList();
-            foreach (string stale in staleKeys)
+            foreach (string stale in staleIncludeKeys)
             {
                 readonlyInclude.Remove(stale);
             }
 
             readonlyInclude["**/Library/PackageCache/**"] = true;
-            foreach (string extRoot in externalReadOnlyRoots)
-            {
-                if (string.IsNullOrWhiteSpace(extRoot)) continue;
-                string glob = extRoot.Replace('\\', '/').TrimEnd('/') + "/**";
-                readonlyInclude[glob] = true;
-            }
+            readonlyInclude["**/Resources/PackageManager/BuiltInPackages/**"] = true;
 
             if (!settings.TryGetValue("files.readonlyExclude", out object excludeObj) ||
                 excludeObj is not Dictionary<string, object> readonlyExclude)
@@ -553,12 +545,6 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             readonlyExclude["**/Packages/**"] = true;
-            foreach (string writableRoot in writableExternalRoots)
-            {
-                if (string.IsNullOrWhiteSpace(writableRoot)) continue;
-                string glob = writableRoot.Replace('\\', '/').TrimEnd('/') + "/**";
-                readonlyExclude[glob] = true;
-            }
         }
 
         private static string ResolveSolutionFilePath(string projectRoot)
@@ -805,20 +791,40 @@ namespace MoritzWundke.Monocle.Editor
         private static List<string> TryInstallVsixIntoEditors(string vsixPath)
         {
             var installed = new List<string>();
+            var triedBinaries = new HashSet<string>(PathStringComparer);
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-            var candidates = new (string label, string[] binaries)[]
+            // 1. Check Unity's currently configured External Script Editor first (External Tools preference)
+            string configuredEditor = EditorPrefs.GetString("kScriptsDefaultApp", string.Empty);
+            string configuredCli = ResolveEditorCliFromAppPath(configuredEditor);
+            if (!string.IsNullOrEmpty(configuredCli) && triedBinaries.Add(configuredCli))
             {
-                ("Antigravity", new[] { "antigravity-ide", "/usr/bin/antigravity-ide", "antigravity" }),
-                ("VS Code", new[] { "code", "/usr/bin/code", "/usr/local/bin/code" }),
-                ("Cursor", new[] { "cursor", Path.Combine(home, ".local", "bin", "cursor") })
-            };
+                if (TryRunCliInstall(configuredCli, vsixPath))
+                {
+                    installed.Add(Path.GetFileNameWithoutExtension(configuredEditor));
+                }
+            }
+
+            // 2. Check standard OS-specific CLI locations for Antigravity, VS Code, and Cursor
+            var candidates = GetPlatformEditorCliCandidates(home);
 
             foreach (var (label, binaries) in candidates)
             {
+                if (installed.Any(i => i.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    continue;
+                }
+
                 foreach (string bin in binaries)
                 {
-                    if (bin.IndexOf(Path.DirectorySeparatorChar) >= 0 && !File.Exists(bin)) continue;
+                    if (string.IsNullOrWhiteSpace(bin) || !triedBinaries.Add(bin)) continue;
+                    bool isRootedOrRelativePath =
+                        Path.IsPathRooted(bin) ||
+                        bin.IndexOf(Path.DirectorySeparatorChar) >= 0 ||
+                        bin.IndexOf(Path.AltDirectorySeparatorChar) >= 0;
+
+                    if (isRootedOrRelativePath && !File.Exists(bin)) continue;
+
                     if (TryRunCliInstall(bin, vsixPath))
                     {
                         installed.Add(label);
@@ -830,19 +836,180 @@ namespace MoritzWundke.Monocle.Editor
             return installed;
         }
 
+        private static string ResolveEditorCliFromAppPath(string editorAppPath)
+        {
+            if (string.IsNullOrWhiteSpace(editorAppPath)) return null;
+            string trimmed = editorAppPath.Trim().Trim('"');
+
+            if (IsMacOS && trimmed.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && Directory.Exists(trimmed))
+            {
+                string binDir = Path.Combine(trimmed, "Contents", "Resources", "app", "bin");
+                if (Directory.Exists(binDir))
+                {
+                    foreach (string cliName in new[] { "antigravity", "antigravity-ide", "code", "code-insiders", "cursor", "codium" })
+                    {
+                        string candidate = Path.Combine(binDir, cliName);
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                }
+            }
+            else if (IsWindows && File.Exists(trimmed))
+            {
+                string exeDir = Path.GetDirectoryName(trimmed) ?? string.Empty;
+                foreach (string relCandidate in new[]
+                {
+                    Path.Combine(exeDir, "bin", "antigravity.cmd"),
+                    Path.Combine(exeDir, "bin", "antigravity-ide.cmd"),
+                    Path.Combine(exeDir, "bin", "code.cmd"),
+                    Path.Combine(exeDir, "bin", "code-insiders.cmd"),
+                    Path.Combine(exeDir, "resources", "app", "bin", "cursor.cmd"),
+                    Path.Combine(exeDir, "bin", "cursor.cmd"),
+                    Path.Combine(exeDir, "bin", "codium.cmd")
+                })
+                {
+                    if (File.Exists(relCandidate)) return relCandidate;
+                }
+            }
+            else if (!IsWindows && !IsMacOS && File.Exists(trimmed))
+            {
+                return trimmed;
+            }
+
+            return null;
+        }
+
+        private static (string label, string[] binaries)[] GetPlatformEditorCliCandidates(string home)
+        {
+            if (IsWindows)
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+                return new (string, string[])[]
+                {
+                    ("Antigravity", new[]
+                    {
+                        Path.Combine(localAppData, "Programs", "Antigravity", "bin", "antigravity.cmd"),
+                        Path.Combine(localAppData, "Programs", "Antigravity", "bin", "antigravity-ide.cmd"),
+                        Path.Combine(progFiles, "Antigravity", "bin", "antigravity.cmd"),
+                        Path.Combine(progFiles, "Antigravity", "bin", "antigravity-ide.cmd"),
+                        "antigravity.cmd",
+                        "antigravity-ide.cmd"
+                    }),
+                    ("VS Code", new[]
+                    {
+                        Path.Combine(localAppData, "Programs", "Microsoft VS Code", "bin", "code.cmd"),
+                        Path.Combine(progFiles, "Microsoft VS Code", "bin", "code.cmd"),
+                        Path.Combine(progFilesX86, "Microsoft VS Code", "bin", "code.cmd"),
+                        Path.Combine(localAppData, "Programs", "Microsoft VS Code Insiders", "bin", "code-insiders.cmd"),
+                        "code.cmd"
+                    }),
+                    ("Cursor", new[]
+                    {
+                        Path.Combine(localAppData, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd"),
+                        Path.Combine(localAppData, "Programs", "Cursor", "resources", "app", "bin", "cursor.cmd"),
+                        "cursor.cmd"
+                    })
+                };
+            }
+
+            if (IsMacOS)
+            {
+                string userApps = Path.Combine(home, "Applications");
+                return new (string, string[])[]
+                {
+                    ("Antigravity", new[]
+                    {
+                        "/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity",
+                        "/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity-ide",
+                        Path.Combine(userApps, "Antigravity.app", "Contents", "Resources", "app", "bin", "antigravity"),
+                        "/opt/homebrew/bin/antigravity",
+                        "/usr/local/bin/antigravity",
+                        "antigravity",
+                        "antigravity-ide"
+                    }),
+                    ("VS Code", new[]
+                    {
+                        "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+                        Path.Combine(userApps, "Visual Studio Code.app", "Contents", "Resources", "app", "bin", "code"),
+                        "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code-insiders",
+                        "/opt/homebrew/bin/code",
+                        "/usr/local/bin/code",
+                        "code"
+                    }),
+                    ("Cursor", new[]
+                    {
+                        "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+                        Path.Combine(userApps, "Cursor.app", "Contents", "Resources", "app", "bin", "cursor"),
+                        "/opt/homebrew/bin/cursor",
+                        "/usr/local/bin/cursor",
+                        "cursor"
+                    })
+                };
+            }
+
+            // Linux
+            return new (string, string[])[]
+            {
+                ("Antigravity", new[]
+                {
+                    "/usr/bin/antigravity-ide",
+                    "/opt/antigravity-ide/bin/antigravity-ide",
+                    "/usr/local/bin/antigravity-ide",
+                    "antigravity-ide",
+                    "/usr/bin/antigravity",
+                    "antigravity"
+                }),
+                ("VS Code", new[]
+                {
+                    "/usr/bin/code",
+                    "/usr/local/bin/code",
+                    "/snap/bin/code",
+                    "code"
+                }),
+                ("Cursor", new[]
+                {
+                    "/usr/bin/cursor",
+                    Path.Combine(home, ".local", "bin", "cursor"),
+                    "cursor"
+                })
+            };
+        }
+
         private static bool TryRunCliInstall(string binary, string vsixPath)
         {
             try
             {
-                var psi = new ProcessStartInfo
+                ProcessStartInfo psi;
+                if (IsWindows &&
+                    (binary.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                     binary.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
                 {
-                    FileName = binary,
-                    Arguments = $"--install-extension \"{vsixPath}\" --force",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
+                    // On Windows, .cmd/.bat launchers must run through cmd.exe when UseShellExecute is false
+                    psi = new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = $"/d /s /c \"\"{binary}\" --install-extension \"{vsixPath}\" --force\"",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                }
+                else
+                {
+                    psi = new ProcessStartInfo
+                    {
+                        FileName = binary,
+                        Arguments = $"--install-extension \"{vsixPath}\" --force",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                }
+
                 using Process proc = Process.Start(psi);
                 if (proc == null) return false;
                 if (!proc.WaitForExit(15000))
@@ -866,8 +1033,16 @@ namespace MoritzWundke.Monocle.Editor
             return string.IsNullOrEmpty(rel) ? "." : rel;
         }
 
-        private static string NormalizePath(string path) =>
-            Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        private static string NormalizePath(string path)
+        {
+            string full = Path.GetFullPath(path);
+            string root = Path.GetPathRoot(full) ?? string.Empty;
+            if (full.Length <= root.Length)
+            {
+                return full;
+            }
+            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
 
         private static string StripJsonComments(string jsonc)
         {

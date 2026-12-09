@@ -1,17 +1,27 @@
 const vscode = require('vscode');
 const path = require('path');
 const { execFile } = require('child_process');
-const { normalizeFsPath, pathsEqual, isPathInside } = require('./upmIndexLoader');
+const {
+  normalizeFsPath,
+  toPathKey,
+  pathsEqual,
+  isPathInside
+} = require('./upmIndexLoader');
 
-function execGit(repoRoot, args) {
+function execGit(gitBinary, repoRoot, args) {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', repoRoot, ...args], { maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) {
-        reject(new Error((stderr || err.message || 'Git command failed').trim()));
-        return;
+    execFile(
+      gitBinary || 'git',
+      ['-c', 'core.quotepath=false', '-C', repoRoot, ...args],
+      { maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error((stderr || err.message || 'Git command failed').trim()));
+          return;
+        }
+        resolve(stdout);
       }
-      resolve(stdout);
-    });
+    );
   });
 }
 
@@ -23,8 +33,38 @@ function unquoteGitPath(raw) {
   return trimmed;
 }
 
+function parseBranchHeader(header) {
+  let branch = 'HEAD';
+  let ahead = 0;
+  let behind = 0;
+
+  const noCommitsMatch = /^No commits yet on (.+)$/.exec(header);
+  if (noCommitsMatch) {
+    return { branch: noCommitsMatch[1].trim(), ahead: 0, behind: 0 };
+  }
+  if (header.startsWith('HEAD ')) {
+    return { branch: 'HEAD', ahead: 0, behind: 0 };
+  }
+
+  const bracketIdx = header.indexOf(' [');
+  const branchPart = bracketIdx >= 0 ? header.slice(0, bracketIdx) : header;
+  const dotsIdx = branchPart.indexOf('...');
+  branch = (dotsIdx >= 0 ? branchPart.slice(0, dotsIdx) : branchPart).trim() || 'HEAD';
+
+  if (bracketIdx >= 0) {
+    const meta = header.slice(bracketIdx);
+    const aheadMatch = /ahead (\d+)/.exec(meta);
+    const behindMatch = /behind (\d+)/.exec(meta);
+    if (aheadMatch) ahead = Number(aheadMatch[1]) || 0;
+    if (behindMatch) behind = Number(behindMatch[1]) || 0;
+  }
+
+  return { branch, ahead, behind };
+}
+
 /**
- * Parse `git status --porcelain=v1 -b -uall` output into branch + file change lists.
+ * Parse `git status --porcelain=v1 -b` output (supports both `-z` NUL-delimited and newline-delimited).
+ * Cross-platform safe for spaces, Unicode (macOS NFD / UTF-8), and Windows drive paths.
  * @param {string} repoRoot
  * @param {string} stdout
  */
@@ -36,34 +76,19 @@ function parsePorcelainStatus(repoRoot, stdout) {
   const stagedFiles = [];
   const mergeFiles = [];
 
-  const lines = String(stdout || '').split(/\r?\n/);
-  for (const line of lines) {
+  const text = String(stdout || '');
+  const isNulDelimited = text.includes('\0');
+  const tokens = isNulDelimited ? text.split('\0') : text.split(/\r?\n/);
+
+  for (let i = 0; i < tokens.length; i++) {
+    const line = tokens[i];
     if (!line) continue;
 
     if (line.startsWith('## ')) {
-      const header = line.slice(3).trim();
-      const noCommitsMatch = /^No commits yet on (.+)$/.exec(header);
-      if (noCommitsMatch) {
-        branch = noCommitsMatch[1].trim();
-        continue;
-      }
-      if (header.startsWith('HEAD ')) {
-        branch = 'HEAD';
-        continue;
-      }
-
-      const bracketIdx = header.indexOf(' [');
-      const branchPart = bracketIdx >= 0 ? header.slice(0, bracketIdx) : header;
-      const dotsIdx = branchPart.indexOf('...');
-      branch = (dotsIdx >= 0 ? branchPart.slice(0, dotsIdx) : branchPart).trim() || 'HEAD';
-
-      if (bracketIdx >= 0) {
-        const meta = header.slice(bracketIdx);
-        const aheadMatch = /ahead (\d+)/.exec(meta);
-        const behindMatch = /behind (\d+)/.exec(meta);
-        if (aheadMatch) ahead = Number(aheadMatch[1]) || 0;
-        if (behindMatch) behind = Number(behindMatch[1]) || 0;
-      }
+      const parsedHeader = parseBranchHeader(line.slice(3).trim());
+      branch = parsedHeader.branch;
+      ahead = parsedHeader.ahead;
+      behind = parsedHeader.behind;
       continue;
     }
 
@@ -71,12 +96,23 @@ function parsePorcelainStatus(repoRoot, stdout) {
     const x = line[0];
     const y = line[1];
     let relPath = line.slice(3);
-    const arrowIdx = relPath.indexOf(' -> ');
-    if (arrowIdx >= 0) {
-      relPath = relPath.slice(arrowIdx + 4);
+
+    if (isNulDelimited) {
+      // In -z mode, rename/copy emits `XY dest\0orig\0`; skip the trailing orig token
+      if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+        i++;
+      }
+    } else {
+      const arrowIdx = relPath.indexOf(' -> ');
+      if (arrowIdx >= 0) {
+        relPath = relPath.slice(arrowIdx + 4);
+      }
+      relPath = unquoteGitPath(relPath);
     }
-    relPath = unquoteGitPath(relPath);
-    const absPath = normalizeFsPath(path.join(repoRoot, relPath));
+
+    // Git outputs forward slashes on all platforms; path.join converts to native OS separators
+    const nativeRel = relPath.split('/').join(path.sep);
+    const absPath = normalizeFsPath(path.join(repoRoot, nativeRel));
 
     const isUnmerged =
       x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D');
@@ -115,19 +151,26 @@ class GitBridge {
 
     /** @type {any | null} */
     this._gitApi = null;
-    /** @type {Set<string>} */
-    this._desiredRepoRoots = new Set();
-    /** @type {Set<string>} */
+    /** @type {Map<string, string>} pathKey -> normalized fsPath */
+    this._desiredRepoRoots = new Map();
+    /** @type {Set<string>} pathKey */
     this._openingNow = new Set();
-    /** @type {Map<string, vscode.Disposable>} */
+    /** @type {Map<string, vscode.Disposable>} pathKey -> disposable */
     this._repoWatchers = new Map();
-    /** @type {Map<string, ReturnType<typeof parsePorcelainStatus>>} */
+    /** @type {Map<string, ReturnType<typeof parsePorcelainStatus>>} pathKey -> status */
     this._cliStatusCache = new Map();
-    /** @type {Set<string>} */
+    /** @type {Set<string>} pathKey */
     this._cliRefreshing = new Set();
     /** @type {vscode.Disposable[]} */
     this._disposables = [];
     this._debounceTimer = null;
+  }
+
+  _getGitExecutable() {
+    if (this._gitApi && this._gitApi.git && typeof this._gitApi.git.path === 'string' && this._gitApi.git.path) {
+      return this._gitApi.git.path;
+    }
+    return 'git';
   }
 
   async initialize() {
@@ -149,7 +192,7 @@ class GitBridge {
           this._scheduleEmit();
         }),
         this._gitApi.onDidCloseRepository((repo) => {
-          const key = normalizeFsPath(repo.rootUri.fsPath);
+          const key = toPathKey(repo.rootUri.fsPath);
           const disp = this._repoWatchers.get(key);
           if (disp) {
             disp.dispose();
@@ -184,11 +227,13 @@ class GitBridge {
    * @param {string[]} repoRoots
    */
   async syncRepositories(repoRoots) {
-    this._desiredRepoRoots = new Set((repoRoots || []).filter(Boolean).map(normalizeFsPath));
-    await Promise.all([
-      this._openPendingRepositories(),
-      this._refreshAllCliStatuses()
-    ]);
+    this._desiredRepoRoots.clear();
+    for (const raw of repoRoots || []) {
+      if (!raw) continue;
+      const norm = normalizeFsPath(raw);
+      this._desiredRepoRoots.set(toPathKey(norm), norm);
+    }
+    await Promise.all([this._openPendingRepositories(), this._refreshAllCliStatuses()]);
   }
 
   /**
@@ -201,7 +246,7 @@ class GitBridge {
 
     let bestRoot = null;
     let bestLen = -1;
-    for (const repoRoot of this._desiredRepoRoots) {
+    for (const repoRoot of this._desiredRepoRoots.values()) {
       if (isPathInside(normPath, repoRoot) && repoRoot.length > bestLen) {
         bestRoot = repoRoot;
         bestLen = repoRoot.length;
@@ -224,24 +269,33 @@ class GitBridge {
 
   async _refreshAllCliStatuses() {
     const tasks = [];
-    for (const repoRoot of this._desiredRepoRoots) {
+    for (const repoRoot of this._desiredRepoRoots.values()) {
       tasks.push(this._refreshCliStatusForRepo(repoRoot));
     }
     await Promise.all(tasks);
   }
 
   async _refreshCliStatusForRepo(repoRoot) {
-    if (!repoRoot || this._cliRefreshing.has(repoRoot)) return;
-    this._cliRefreshing.add(repoRoot);
+    if (!repoRoot) return;
+    const key = toPathKey(repoRoot);
+    if (this._cliRefreshing.has(key)) return;
+
+    this._cliRefreshing.add(key);
     try {
-      const stdout = await execGit(repoRoot, ['status', '--porcelain=v1', '-b', '-uall']);
+      const stdout = await execGit(this._getGitExecutable(), repoRoot, [
+        'status',
+        '--porcelain=v1',
+        '-b',
+        '-z',
+        '-uall'
+      ]);
       const parsed = parsePorcelainStatus(repoRoot, stdout);
-      this._cliStatusCache.set(repoRoot, parsed);
+      this._cliStatusCache.set(key, parsed);
       this._scheduleEmit();
     } catch {
       // Non-git path or git binary unavailable
     } finally {
-      this._cliRefreshing.delete(repoRoot);
+      this._cliRefreshing.delete(key);
     }
   }
 
@@ -251,17 +305,15 @@ class GitBridge {
     const config = vscode.workspace.getConfiguration('monocle');
     if (!config.get('registerGitRepositories', true)) return;
 
-    // Wait for vscode.git initial scan so openRepository calls are not dropped during uninitialized startup
     if (this._gitApi.state && this._gitApi.state !== 'initialized') {
       return;
     }
 
-    for (const repoRoot of this._desiredRepoRoots) {
-      // IMPORTANT: Use exact match so nested/submodule repos inside a parent git repo are still opened!
+    for (const [key, repoRoot] of this._desiredRepoRoots.entries()) {
       if (this._hasExactRepository(repoRoot)) continue;
-      if (this._openingNow.has(repoRoot)) continue;
+      if (this._openingNow.has(key)) continue;
 
-      this._openingNow.add(repoRoot);
+      this._openingNow.add(key);
       try {
         const repo = await this._gitApi.openRepository(vscode.Uri.file(repoRoot));
         if (repo) {
@@ -270,7 +322,7 @@ class GitBridge {
       } catch {
         // Ignore non-git or inaccessible paths
       } finally {
-        this._openingNow.delete(repoRoot);
+        this._openingNow.delete(key);
       }
     }
     this._scheduleEmit();
@@ -278,11 +330,12 @@ class GitBridge {
 
   _watchRepository(repo) {
     if (!repo || !repo.rootUri || !repo.state) return;
-    const key = normalizeFsPath(repo.rootUri.fsPath);
+    const normRoot = normalizeFsPath(repo.rootUri.fsPath);
+    const key = toPathKey(normRoot);
     if (this._repoWatchers.has(key)) return;
 
     const sub = repo.state.onDidChange(() => {
-      this._refreshCliStatusForRepo(key);
+      this._refreshCliStatusForRepo(normRoot);
       this._scheduleEmit();
     });
     this._repoWatchers.set(key, sub);
@@ -299,10 +352,9 @@ class GitBridge {
     if (!this._gitApi || !Array.isArray(this._gitApi.repositories) || !repoRootPath) {
       return null;
     }
-    const normTarget = normalizeFsPath(repoRootPath);
     for (const repo of this._gitApi.repositories) {
       if (!repo || !repo.rootUri) continue;
-      if (pathsEqual(repo.rootUri.fsPath, normTarget)) {
+      if (pathsEqual(repo.rootUri.fsPath, repoRootPath)) {
         return repo;
       }
     }
@@ -314,35 +366,8 @@ class GitBridge {
   }
 
   /**
-   * Find an active vscode.git Repository matching exact root or closest ancestor of targetPath.
-   * @param {string} targetPath
-   */
-  _findRepository(targetPath) {
-    if (!this._gitApi || !Array.isArray(this._gitApi.repositories) || !targetPath) {
-      return null;
-    }
-
-    const exact = this._findExactRepository(targetPath);
-    if (exact) return exact;
-
-    const normTarget = normalizeFsPath(targetPath);
-    let bestRepo = null;
-    let bestLen = -1;
-
-    for (const repo of this._gitApi.repositories) {
-      if (!repo || !repo.rootUri) continue;
-      const repoRoot = normalizeFsPath(repo.rootUri.fsPath);
-      if (isPathInside(normTarget, repoRoot) && repoRoot.length > bestLen) {
-        bestRepo = repo;
-        bestLen = repoRoot.length;
-      }
-    }
-    return bestRepo;
-  }
-
-  /**
    * Compute Git branch and change counts scoped specifically to a UPM package's resolvedPath.
-   * Uses vscode.git when loaded for the exact repo root, and falls back to direct CLI status otherwise.
+   * Uses case-aware path keys so Windows (C:\ vs c:\), macOS (APFS), and Linux all match reliably.
    * @param {any} pkg
    */
   getPackageGitStatus(pkg) {
@@ -351,8 +376,9 @@ class GitBridge {
     }
 
     const expectedRoot = normalizeFsPath(pkg.gitRepoRoot);
+    const repoKey = toPathKey(expectedRoot);
     const repo = this._findExactRepository(expectedRoot);
-    const cliStatus = this._cliStatusCache.get(expectedRoot) || null;
+    const cliStatus = this._cliStatusCache.get(repoKey) || null;
     const isMonorepoSubfolder = !pathsEqual(expectedRoot, pkg.resolvedPath);
 
     if (repo && repo.state && repo.state.HEAD) {
@@ -367,16 +393,15 @@ class GitBridge {
 
       const inPkg = (change) => change && change.uri && isPathInside(change.uri.fsPath, pkg.resolvedPath);
 
-      const changedFilesInPkg = new Set();
-      for (const c of workingTree) if (inPkg(c)) changedFilesInPkg.add(normalizeFsPath(c.uri.fsPath));
-      for (const c of indexChanges) if (inPkg(c)) changedFilesInPkg.add(normalizeFsPath(c.uri.fsPath));
-      for (const c of mergeChanges) if (inPkg(c)) changedFilesInPkg.add(normalizeFsPath(c.uri.fsPath));
+      const changedKeysInPkg = new Set();
+      for (const c of workingTree) if (inPkg(c)) changedKeysInPkg.add(toPathKey(c.uri.fsPath));
+      for (const c of indexChanges) if (inPkg(c)) changedKeysInPkg.add(toPathKey(c.uri.fsPath));
+      for (const c of mergeChanges) if (inPkg(c)) changedKeysInPkg.add(toPathKey(c.uri.fsPath));
 
-      // Also union any newly detected CLI changes if vscode.git's watcher hasn't caught up yet
       if (cliStatus) {
-        for (const f of cliStatus.workingFiles) if (isPathInside(f, pkg.resolvedPath)) changedFilesInPkg.add(f);
-        for (const f of cliStatus.stagedFiles) if (isPathInside(f, pkg.resolvedPath)) changedFilesInPkg.add(f);
-        for (const f of cliStatus.mergeFiles) if (isPathInside(f, pkg.resolvedPath)) changedFilesInPkg.add(f);
+        for (const f of cliStatus.workingFiles) if (isPathInside(f, pkg.resolvedPath)) changedKeysInPkg.add(toPathKey(f));
+        for (const f of cliStatus.stagedFiles) if (isPathInside(f, pkg.resolvedPath)) changedKeysInPkg.add(toPathKey(f));
+        for (const f of cliStatus.mergeFiles) if (isPathInside(f, pkg.resolvedPath)) changedKeysInPkg.add(toPathKey(f));
       }
 
       const workingCount = workingTree.filter(inPkg).length;
@@ -401,7 +426,7 @@ class GitBridge {
         workingCount,
         stagedCount,
         mergeCount,
-        totalPackageChanges: changedFilesInPkg.size,
+        totalPackageChanges: changedKeysInPkg.size,
         totalRepoChanges
       };
     }
@@ -412,7 +437,9 @@ class GitBridge {
       const stagedInPkg = cliStatus.stagedFiles.filter(inPkgPath);
       const mergeInPkg = cliStatus.mergeFiles.filter(inPkgPath);
 
-      const uniqueFiles = new Set([...workingInPkg, ...stagedInPkg, ...mergeInPkg]);
+      const uniqueKeys = new Set(
+        [...workingInPkg, ...stagedInPkg, ...mergeInPkg].map(toPathKey)
+      );
       const totalRepoChanges =
         cliStatus.workingFiles.length + cliStatus.stagedFiles.length + cliStatus.mergeFiles.length;
 
@@ -428,7 +455,7 @@ class GitBridge {
         workingCount: workingInPkg.length,
         stagedCount: stagedInPkg.length,
         mergeCount: mergeInPkg.length,
-        totalPackageChanges: uniqueFiles.size,
+        totalPackageChanges: uniqueKeys.size,
         totalRepoChanges
       };
     }
@@ -459,7 +486,7 @@ class GitBridge {
   async stagePackageChanges(pkg) {
     if (!pkg || !pkg.gitRepoRoot) return;
     try {
-      await execGit(pkg.gitRepoRoot, ['add', '--', pkg.resolvedPath]);
+      await execGit(this._getGitExecutable(), pkg.gitRepoRoot, ['add', '--', pkg.resolvedPath]);
       await this._refreshCliStatusForRepo(normalizeFsPath(pkg.gitRepoRoot));
       const repo = this._findExactRepository(pkg.gitRepoRoot);
       if (repo && typeof repo.status === 'function') {
@@ -475,7 +502,7 @@ class GitBridge {
   async unstagePackageChanges(pkg) {
     if (!pkg || !pkg.gitRepoRoot) return;
     try {
-      await execGit(pkg.gitRepoRoot, ['reset', 'HEAD', '--', pkg.resolvedPath]);
+      await execGit(this._getGitExecutable(), pkg.gitRepoRoot, ['reset', 'HEAD', '--', pkg.resolvedPath]);
       await this._refreshCliStatusForRepo(normalizeFsPath(pkg.gitRepoRoot));
       const repo = this._findExactRepository(pkg.gitRepoRoot);
       if (repo && typeof repo.status === 'function') {
