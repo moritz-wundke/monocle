@@ -464,6 +464,17 @@ function loadUpmIndex(projectRoot) {
   }
 
   const embeddedOnDisk = scanEmbeddedPackagesOnDisk(normRoot);
+  const manifest = readJsonSafe(path.join(normRoot, 'Packages', 'manifest.json')) || null;
+  const manifestDeps = (manifest && manifest.dependencies) || null;
+  const directNames = manifestDeps ? new Set(Object.keys(manifestDeps)) : null;
+
+  const lockJson = readJsonSafe(path.join(normRoot, 'Packages', 'packages-lock.json')) || null;
+  const lockDeps = (lockJson && lockJson.dependencies) || null;
+  const hasLockData = Boolean(lockDeps && Object.keys(lockDeps).length > 0);
+
+  // Live fallback snapshot reconciles newly installed/removed packages before Unity finishes domain reload
+  const liveFallback = loadFallbackUpmIndex(normRoot);
+
   const gitReposByKey = new Map();
   if (Array.isArray(unityIndex.gitRepositories)) {
     for (const rawRepo of unityIndex.gitRepositories) {
@@ -480,6 +491,17 @@ function loadUpmIndex(projectRoot) {
   for (const rawPkg of unityIndex.packages) {
     if (!rawPkg || !rawPkg.name) continue;
     const name = String(rawPkg.name);
+
+    // Prune non-BuiltIn packages that were uninstalled from packages-lock.json & manifest.json
+    if (
+      hasLockData &&
+      rawPkg.source !== 'BuiltIn' &&
+      !lockDeps[name] &&
+      !(directNames && directNames.has(name)) &&
+      !embeddedOnDisk.has(name)
+    ) {
+      continue;
+    }
 
     // If user embedded a copy into Packages/<name> while Unity wasn't focused yet, reflect immediately
     if (embeddedOnDisk.has(name) && rawPkg.source !== 'Embedded') {
@@ -524,6 +546,10 @@ function loadUpmIndex(projectRoot) {
       gitReposByKey.set(toPathKey(gitRepoRoot), gitRepoRoot);
     }
 
+    const isDirect = directNames
+      ? directNames.has(name) || rawPkg.source === 'Embedded'
+      : Boolean(rawPkg.isDirectDependency);
+
     seenNames.add(name);
     packages.push({
       name,
@@ -533,7 +559,7 @@ function loadUpmIndex(projectRoot) {
       resolvedPath,
       assetPath: rawPkg.assetPath || `Packages/${name}`,
       description: rawPkg.description || '',
-      isDirectDependency: Boolean(rawPkg.isDirectDependency),
+      isDirectDependency: isDirect,
       isModule: Boolean(rawPkg.isModule),
       isReadOnly,
       hasAsmdef: Boolean(rawPkg.hasAsmdef),
@@ -546,22 +572,14 @@ function loadUpmIndex(projectRoot) {
     });
   }
 
-  // Include any newly created embedded package folder not yet registered in upm-packages.json
-  for (const [pkgName, info] of embeddedOnDisk.entries()) {
-    if (seenNames.has(pkgName)) continue;
-    const entry = buildPackageEntryFromDisk({
-      name: pkgName,
-      source: 'Embedded',
-      resolvedPath: info.dirPath,
-      isDirectDependency: true,
-      lockEntry: null,
-      projectRoot: normRoot,
-      packageCacheRoot
-    });
-    if (entry.gitRepoRoot) {
-      gitReposByKey.set(toPathKey(entry.gitRepoRoot), entry.gitRepoRoot);
+  // Reconcile any newly installed packages from packages-lock.json / manifest.json / Packages/ not yet in upm-packages.json
+  for (const livePkg of liveFallback.packages) {
+    if (seenNames.has(livePkg.name)) continue;
+    seenNames.add(livePkg.name);
+    if (!livePkg.isReadOnly && livePkg.gitRepoRoot) {
+      gitReposByKey.set(toPathKey(livePkg.gitRepoRoot), livePkg.gitRepoRoot);
     }
-    packages.push(entry);
+    packages.push(livePkg);
   }
 
   packages.sort((a, b) => {
@@ -582,6 +600,32 @@ function loadUpmIndex(projectRoot) {
   };
 }
 
+/**
+ * Compute a fast mtime+size signature of Unity's UPM files so watchers/focus checks detect changes
+ * even inside directories excluded from VS Code's workspace watcher (such as Library/).
+ * @param {string | null} projectRoot
+ * @returns {string}
+ */
+function getUpmStateSignature(projectRoot) {
+  if (!projectRoot) return '';
+  const candidates = [
+    path.join(projectRoot, UPM_INDEX_REL_PATH),
+    path.join(projectRoot, 'Packages', 'manifest.json'),
+    path.join(projectRoot, 'Packages', 'packages-lock.json')
+  ];
+
+  const parts = [];
+  for (const filePath of candidates) {
+    try {
+      const st = fs.statSync(filePath);
+      parts.push(`${Math.trunc(st.mtimeMs)}:${st.size}`);
+    } catch {
+      parts.push('missing');
+    }
+  }
+  return parts.join('|');
+}
+
 module.exports = {
   UPM_INDEX_REL_PATH,
   IS_CASE_INSENSITIVE_FS,
@@ -593,5 +637,6 @@ module.exports = {
   isPathInside,
   findGitRepoRoot,
   locateUnityProjectRoot,
-  loadUpmIndex
+  loadUpmIndex,
+  getUpmStateSignature
 };

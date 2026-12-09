@@ -38,10 +38,24 @@ namespace MoritzWundke.Monocle.Editor
 
         static MonocleWorkspaceSync()
         {
+            Events.registeredPackages += OnRegisteredPackages;
             EditorApplication.delayCall += () =>
             {
                 SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
             };
+        }
+
+        private static void OnRegisteredPackages(PackageRegistrationEventArgs args)
+        {
+            if ((args.added != null && args.added.Count > 0) ||
+                (args.removed != null && args.removed.Count > 0) ||
+                (args.changedTo != null && args.changedTo.Count > 0))
+            {
+                EditorApplication.delayCall += () =>
+                {
+                    SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
+                };
+            }
         }
 
         public static string OnGeneratedSlnSolution(string path, string content)

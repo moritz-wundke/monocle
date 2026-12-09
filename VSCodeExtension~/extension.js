@@ -2,7 +2,11 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 
-const { locateUnityProjectRoot, loadUpmIndex } = require('./src/upmIndexLoader');
+const {
+  locateUnityProjectRoot,
+  loadUpmIndex,
+  getUpmStateSignature
+} = require('./src/upmIndexLoader');
 const { GitBridge } = require('./src/gitBridge');
 const { UpmDecorationProvider } = require('./src/upmDecorations');
 const { UpmTreeProvider } = require('./src/upmTreeProvider');
@@ -58,6 +62,7 @@ async function activate(context) {
   );
 
   let currentUnityRoot = detectUnityRootFromWorkspace();
+  let lastUpmSignature = '';
 
   const updateViewSummary = (indexData) => {
     if (!indexData || !Array.isArray(indexData.packages)) {
@@ -79,18 +84,28 @@ async function activate(context) {
     await vscode.commands.executeCommand('setContext', 'monocle.isUnityWorkspace', isUnity);
 
     if (!currentUnityRoot) {
+      lastUpmSignature = '';
       treeProvider.setIndex(null);
       decorationProvider.refreshAll();
       updateViewSummary(null);
       return;
     }
 
+    lastUpmSignature = getUpmStateSignature(currentUnityRoot);
     const indexData = loadUpmIndex(currentUnityRoot);
     treeProvider.setIndex(indexData);
     decorationProvider.refreshAll();
     updateViewSummary(indexData);
 
     await gitBridge.syncRepositories(indexData.gitRepositories || []);
+  };
+
+  const checkAndReloadIfChanged = () => {
+    const root = detectUnityRootFromWorkspace();
+    const nextSig = getUpmStateSignature(root);
+    if (root !== currentUnityRoot || nextSig !== lastUpmSignature) {
+      reloadUpmModel();
+    }
   };
 
   // Refresh tree descriptions & badges whenever Git repository status changes
@@ -297,7 +312,7 @@ async function activate(context) {
   // 5. Initialize Git bridge, load initial UPM index, and watch UPM files
   await gitBridge.initialize();
   await reloadUpmModel();
-  setupUpmWatchers(context, reloadUpmModel);
+  setupUpmWatchers(context, () => currentUnityRoot, reloadUpmModel, checkAndReloadIfChanged);
 }
 
 function detectUnityRootFromWorkspace() {
@@ -353,31 +368,124 @@ async function trySwitchToWorkspace(manualTrigger) {
   return true;
 }
 
-function setupUpmWatchers(context, reloadUpmModel) {
+function setupUpmWatchers(context, getUnityRoot, reloadUpmModel, checkAndReloadIfChanged) {
   let reloadTimer = null;
-  const scheduleReload = () => {
+  const scheduleReload = (delayMs = 250) => {
     if (reloadTimer) clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => {
       reloadUpmModel();
-    }, 300);
+    }, delayMs);
   };
 
-  // Watch Unity's generated UPM index, packages-lock.json, and embedded package.json files
-  const indexWatcher = vscode.workspace.createFileSystemWatcher('**/Library/Monocle/upm-packages.json');
+  // 1. Workspace watchers for non-excluded files (.slnx/.sln, packages-lock.json, embedded package.json, manifest.json)
   const lockWatcher = vscode.workspace.createFileSystemWatcher('**/Packages/packages-lock.json');
   const embeddedPkgWatcher = vscode.workspace.createFileSystemWatcher('**/Packages/*/package.json');
+  const slnxWatcher = vscode.workspace.createFileSystemWatcher('**/*.slnx');
+  const slnWatcher = vscode.workspace.createFileSystemWatcher('**/*.sln');
   const manifestWatcher = vscode.workspace.createFileSystemWatcher('**/Packages/manifest.json');
 
-  for (const w of [indexWatcher, lockWatcher, embeddedPkgWatcher]) {
-    w.onDidChange(scheduleReload, null, context.subscriptions);
-    w.onDidCreate(scheduleReload, null, context.subscriptions);
-    w.onDidDelete(scheduleReload, null, context.subscriptions);
+  for (const w of [lockWatcher, embeddedPkgWatcher, slnxWatcher, slnWatcher]) {
+    w.onDidChange(() => scheduleReload(), null, context.subscriptions);
+    w.onDidCreate(() => scheduleReload(), null, context.subscriptions);
+    w.onDidDelete(() => scheduleReload(), null, context.subscriptions);
     context.subscriptions.push(w);
   }
 
+  // 2. Native OS directory watcher for Library/Monocle (bypasses VS Code's files.exclude on "Library/")
+  let nativeMonocleWatcher = null;
+  let nativeLibraryWatcher = null;
+
+  const closeNativeWatchers = () => {
+    if (nativeMonocleWatcher) {
+      try { nativeMonocleWatcher.close(); } catch {}
+      nativeMonocleWatcher = null;
+    }
+    if (nativeLibraryWatcher) {
+      try { nativeLibraryWatcher.close(); } catch {}
+      nativeLibraryWatcher = null;
+    }
+  };
+
+  const ensureNativeLibraryWatcher = () => {
+    const unityRoot = getUnityRoot();
+    if (!unityRoot) {
+      closeNativeWatchers();
+      return;
+    }
+
+    const monocleDir = path.join(unityRoot, 'Library', 'Monocle');
+    const libraryDir = path.join(unityRoot, 'Library');
+
+    if (fs.existsSync(monocleDir)) {
+      if (nativeLibraryWatcher) {
+        try { nativeLibraryWatcher.close(); } catch {}
+        nativeLibraryWatcher = null;
+      }
+      if (!nativeMonocleWatcher) {
+        try {
+          nativeMonocleWatcher = fs.watch(monocleDir, (_eventType, filename) => {
+            if (!filename || String(filename).includes('upm-packages.json')) {
+              scheduleReload(150);
+            }
+          });
+          nativeMonocleWatcher.on('error', () => {
+            closeNativeWatchers();
+          });
+        } catch {
+          nativeMonocleWatcher = null;
+        }
+      }
+    } else if (fs.existsSync(libraryDir) && !nativeLibraryWatcher) {
+      try {
+        nativeLibraryWatcher = fs.watch(libraryDir, (_eventType, filename) => {
+          if (!filename || String(filename) === 'Monocle') {
+            ensureNativeLibraryWatcher();
+            scheduleReload(150);
+          }
+        });
+        nativeLibraryWatcher.on('error', () => {
+          closeNativeWatchers();
+        });
+      } catch {
+        nativeLibraryWatcher = null;
+      }
+    }
+  };
+
+  ensureNativeLibraryWatcher();
+
+  // 3. Window focus check + lightweight statSync mtime signature poll (handles dual-monitor installs, macOS/Windows/Linux, & WSL)
+  if (typeof vscode.window.onDidChangeWindowState === 'function') {
+    context.subscriptions.push(
+      vscode.window.onDidChangeWindowState((state) => {
+        if (state && state.focused) {
+          ensureNativeLibraryWatcher();
+          checkAndReloadIfChanged();
+        }
+      })
+    );
+  }
+
+  const pollInterval = setInterval(() => {
+    ensureNativeLibraryWatcher();
+    checkAndReloadIfChanged();
+  }, 2500);
+  if (typeof pollInterval.unref === 'function') {
+    pollInterval.unref();
+  }
+
+  context.subscriptions.push({
+    dispose: () => {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      clearInterval(pollInterval);
+      closeNativeWatchers();
+    }
+  });
+
+  // 4. Smart manifest.json watcher: reload immediately, and only prompt "Focus Unity" if edited outside Unity
   let manifestNotifyTimer = null;
   const onManifestChanged = (uri) => {
-    scheduleReload();
+    scheduleReload(200);
 
     const watchManifestAlert = vscode.workspace
       .getConfiguration('monocle')
@@ -386,8 +494,27 @@ function setupUpmWatchers(context, reloadUpmModel) {
 
     if (manifestNotifyTimer) clearTimeout(manifestNotifyTimer);
     manifestNotifyTimer = setTimeout(async () => {
+      // If Unity Package Manager itself updated manifest.json, packages-lock.json is updated alongside it
+      const unityRoot = getUnityRoot();
+      if (unityRoot) {
+        try {
+          const manifestPath = path.join(unityRoot, 'Packages', 'manifest.json');
+          const lockPath = path.join(unityRoot, 'Packages', 'packages-lock.json');
+          if (fs.existsSync(manifestPath) && fs.existsSync(lockPath)) {
+            const manifestMtime = fs.statSync(manifestPath).mtimeMs;
+            const lockMtime = fs.statSync(lockPath).mtimeMs;
+            if (manifestMtime - lockMtime <= 1500) {
+              // Unity already resolved this change; don't show a redundant prompt
+              return;
+            }
+          }
+        } catch {
+          // Proceed with notification on stat failure
+        }
+      }
+
       const choice = await vscode.window.showInformationMessage(
-        'Monocle: Packages/manifest.json changed. Focus Unity to resolve packages and update .slnx / UPM index.',
+        'Monocle: Packages/manifest.json was modified outside Unity. Focus Unity to resolve packages and regenerate .csproj files.',
         'Open manifest.json',
         'Dismiss'
       );
@@ -395,7 +522,7 @@ function setupUpmWatchers(context, reloadUpmModel) {
         const doc = await vscode.workspace.openTextDocument(uri);
         await vscode.window.showTextDocument(doc);
       }
-    }, 600);
+    }, 900);
   };
 
   manifestWatcher.onDidChange(onManifestChanged, null, context.subscriptions);
