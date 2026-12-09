@@ -21,7 +21,7 @@ Add to your Unity project's `Packages/manifest.json`:
 ```
 
 ### 2. Companion VS Code Extension
-Install the `monocle-vscode` extension located in `VSCodeExtension~/`.
+In Unity, run **Assets > Monocle > Install or Update VS Code Extension** (automatically packages `VSCodeExtension~` into a `.vsix` and installs it into VS Code / Antigravity / Cursor).
 
 ### Configuration
 Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectSettings/Monocle.json`:
@@ -29,7 +29,7 @@ Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectS
 ```json
 {
   "autoSyncOnSlnGeneration": true,
-  "mountEmbeddedInWorkspace": false,
+  "includeEmbeddedPackages": true,
   "registerGitRepositories": true,
   "enforceReadOnlyPackages": true,
   "injectUnityAttachLaunchConfig": true,

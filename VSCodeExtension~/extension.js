@@ -266,6 +266,31 @@ async function activate(context) {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       reloadUpmModel();
+    }),
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (doc && doc.uri && doc.uri.scheme === 'file') {
+        gitBridge.notifyFileActivity(doc.uri.fsPath);
+      }
+    }),
+    vscode.workspace.onDidCreateFiles((e) => {
+      for (const uri of e.files || []) {
+        if (uri.scheme === 'file') gitBridge.notifyFileActivity(uri.fsPath);
+      }
+      treeProvider.refresh();
+    }),
+    vscode.workspace.onDidDeleteFiles((e) => {
+      for (const uri of e.files || []) {
+        if (uri.scheme === 'file') gitBridge.notifyFileActivity(uri.fsPath);
+      }
+      treeProvider.refresh();
+    }),
+    vscode.workspace.onDidRenameFiles((e) => {
+      for (const item of e.files || []) {
+        if (item.newUri && item.newUri.scheme === 'file') {
+          gitBridge.notifyFileActivity(item.newUri.fsPath);
+        }
+      }
+      treeProvider.refresh();
     })
   );
 

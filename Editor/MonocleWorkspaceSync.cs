@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 namespace MoritzWundke.Monocle.Editor
 {
@@ -23,7 +26,7 @@ namespace MoritzWundke.Monocle.Editor
         private sealed class SyncConfig
         {
             public bool autoSyncOnSlnGeneration = true;
-            public bool mountEmbeddedInWorkspace = false;
+            public bool includeEmbeddedPackages = true;
             public bool registerGitRepositories = true;
             public bool enforceReadOnlyPackages = true;
             public bool injectUnityAttachLaunchConfig = true;
@@ -82,6 +85,45 @@ namespace MoritzWundke.Monocle.Editor
             LoadOrCreateConfig(projectRoot, createIfMissing: true);
             string fullConfigPath = Path.Combine(projectRoot, ConfigRelativePath);
             EditorUtility.OpenWithDefaultApp(fullConfigPath);
+        }
+
+        [MenuItem("Assets/Monocle/Install or Update VS Code Extension", priority = 1053)]
+        public static void InstallVsCodeExtensionMenu()
+        {
+            try
+            {
+                string projectRoot = GetProjectRoot();
+                UnityEditor.PackageManager.PackageInfo monoclePkg = UnityEditor.PackageManager.PackageInfo
+                    .GetAllRegisteredPackages()
+                    .FirstOrDefault(p => p.name == "com.moritzwundke.monocle");
+
+                string extSourceDir = monoclePkg != null && !string.IsNullOrEmpty(monoclePkg.resolvedPath)
+                    ? Path.Combine(monoclePkg.resolvedPath, "VSCodeExtension~")
+                    : Path.Combine(projectRoot, "Packages", "com.moritzwundke.monocle", "VSCodeExtension~");
+
+                if (!Directory.Exists(extSourceDir))
+                {
+                    Debug.LogWarning($"[Monocle] Could not find VSCodeExtension~ directory at '{extSourceDir}'.");
+                    return;
+                }
+
+                string vsixPath = BuildVsixArchive(projectRoot, extSourceDir, out string extVersion);
+                var installedTargets = TryInstallVsixIntoEditors(vsixPath);
+
+                if (installedTargets.Count > 0)
+                {
+                    Debug.Log($"[Monocle] Installed monocle-vscode v{extVersion} into: {string.Join(", ", installedTargets)}. Run 'Developer: Reload Window' in your editor to activate.");
+                }
+                else
+                {
+                    EditorUtility.RevealInFinder(vsixPath);
+                    Debug.Log($"[Monocle] Built '{vsixPath}' (v{extVersion}). In VS Code / Antigravity, run 'Extensions: Install from VSIX...' and select this file.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Monocle] Failed to package/install VS Code extension: {ex.Message}");
+            }
         }
 
         [MenuItem("Assets/Monocle/Diagnose Solution & C# Dev Kit", priority = 1052)]
@@ -332,7 +374,7 @@ namespace MoritzWundke.Monocle.Editor
 
                 // Decide whether to mount as a top-level folder in .code-workspace
                 bool shouldMountInWorkspace =
-                    (pkg.source == PackageSource.Local || (config.mountEmbeddedInWorkspace && pkg.source == PackageSource.Embedded)) &&
+                    (pkg.source == PackageSource.Local || (config.includeEmbeddedPackages && pkg.source == PackageSource.Embedded)) &&
                     !isReadOnly &&
                     !IsPackageExcluded(pkg.name, config.excludedPackages);
 
@@ -352,7 +394,7 @@ namespace MoritzWundke.Monocle.Editor
 
             rootObj["folders"] = finalFolders.Cast<object>().ToList();
 
-            // 3. Preserve custom settings while configuring C# Dev Kit, parent Git discovery, and read-only UPM protection
+            // 3. Preserve custom settings while configuring C# Dev Kit, Git discovery (depth 2 + open editors + parent repos), and read-only UPM protection
             if (!rootObj.TryGetValue("settings", out object settingsObj) || settingsObj is not Dictionary<string, object> settings)
             {
                 settings = new Dictionary<string, object>();
@@ -360,9 +402,27 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             settings["dotnet.defaultSolution"] = slnFileName;
-            if (!settings.ContainsKey("git.autoRepositoryDetection"))
+
+            // Upgrade legacy "subFolders" setting to true so VS Code scans both subfolders and parent folders of open editors
+            if (!settings.TryGetValue("git.autoRepositoryDetection", out object autoDetectVal) ||
+                string.Equals(autoDetectVal?.ToString(), "subFolders", StringComparison.OrdinalIgnoreCase))
             {
-                settings["git.autoRepositoryDetection"] = "subFolders";
+                settings["git.autoRepositoryDetection"] = true;
+            }
+            if (!settings.ContainsKey("git.repositoryScanMaxDepth"))
+            {
+                settings["git.repositoryScanMaxDepth"] = 2L;
+            }
+            if (!settings.ContainsKey("git.repositoryScanIgnoredFolders"))
+            {
+                settings["git.repositoryScanIgnoredFolders"] = new List<object>
+                {
+                    "node_modules",
+                    "Library",
+                    "Temp",
+                    "Logs",
+                    "obj"
+                };
             }
             if (config.registerGitRepositories && !settings.ContainsKey("git.openRepositoryInParentFolders"))
             {
@@ -650,6 +710,152 @@ namespace MoritzWundke.Monocle.Editor
                 current = current.Parent;
             }
             return null;
+        }
+
+        private static string BuildVsixArchive(string projectRoot, string extSourceDir, out string extVersion)
+        {
+            string pkgJsonPath = Path.Combine(extSourceDir, "package.json");
+            string name = "monocle-vscode";
+            string publisher = "moritzwundke";
+            string displayName = "Monocle";
+            string description = "UPM Vision & Workspace Sync for Unity";
+            extVersion = "0.1.0";
+
+            if (File.Exists(pkgJsonPath) &&
+                MiniJson.Deserialize(StripJsonComments(File.ReadAllText(pkgJsonPath, Encoding.UTF8))) is Dictionary<string, object> pkg)
+            {
+                if (pkg.TryGetValue("name", out object n) && n is string ns && !string.IsNullOrWhiteSpace(ns)) name = ns;
+                if (pkg.TryGetValue("publisher", out object p) && p is string ps && !string.IsNullOrWhiteSpace(ps)) publisher = ps;
+                if (pkg.TryGetValue("displayName", out object dn) && dn is string dns && !string.IsNullOrWhiteSpace(dns)) displayName = dns;
+                if (pkg.TryGetValue("description", out object desc) && desc is string ds && !string.IsNullOrWhiteSpace(ds)) description = ds;
+                if (pkg.TryGetValue("version", out object v) && v is string vs && !string.IsNullOrWhiteSpace(vs)) extVersion = vs;
+            }
+
+            string tempDir = Path.Combine(projectRoot, "Temp");
+            Directory.CreateDirectory(tempDir);
+            string vsixPath = Path.Combine(tempDir, $"{name}-{extVersion}.vsix");
+            if (File.Exists(vsixPath)) File.Delete(vsixPath);
+
+            string contentTypesXml =
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+                "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                "<Default Extension=\".json\" ContentType=\"application/json\"/>" +
+                "<Default Extension=\".js\" ContentType=\"application/javascript\"/>" +
+                "<Default Extension=\".md\" ContentType=\"text/markdown\"/>" +
+                "<Default Extension=\".vsixmanifest\" ContentType=\"text/xml\"/>" +
+                "</Types>";
+
+            string manifestXml =
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+                "<PackageManifest Version=\"2.0.0\" xmlns=\"http://schemas.microsoft.com/developer/vsx-schema/2011\" xmlns:d=\"http://schemas.microsoft.com/developer/vsx-schema-design/2011\">" +
+                "<Metadata>" +
+                $"<Identity Language=\"en-US\" Id=\"{EscapeXml(name)}\" Version=\"{EscapeXml(extVersion)}\" Publisher=\"{EscapeXml(publisher)}\" />" +
+                $"<DisplayName>{EscapeXml(displayName)}</DisplayName>" +
+                $"<Description xml:space=\"preserve\">{EscapeXml(description)}</Description>" +
+                "<Categories>Other,SCM Providers</Categories>" +
+                "<Properties><Property Id=\"Microsoft.VisualStudio.Code.Engine\" Value=\"^1.85.0\" /></Properties>" +
+                "</Metadata>" +
+                "<Installation><InstallationTarget Id=\"Microsoft.VisualStudio.Code\"/></Installation>" +
+                "<Dependencies/>" +
+                "<Assets><Asset Type=\"Microsoft.VisualStudio.Code.Manifest\" Path=\"extension/package.json\" Addressable=\"true\" /></Assets>" +
+                "</PackageManifest>";
+
+            using (FileStream fs = new FileStream(vsixPath, FileMode.Create, FileAccess.Write))
+            using (ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                WriteZipTextEntry(zip, "[Content_Types].xml", contentTypesXml);
+                WriteZipTextEntry(zip, "extension.vsixmanifest", manifestXml);
+
+                foreach (string filePath in Directory.GetFiles(extSourceDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = Path.GetRelativePath(extSourceDir, filePath).Replace('\\', '/');
+                    if (rel.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) ||
+                        rel.StartsWith("node_modules/", StringComparison.OrdinalIgnoreCase) ||
+                        rel.EndsWith(".vsix", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    ZipArchiveEntry entry = zip.CreateEntry("extension/" + rel, System.IO.Compression.CompressionLevel.Optimal);
+                    using Stream entryStream = entry.Open();
+                    using FileStream srcStream = File.OpenRead(filePath);
+                    srcStream.CopyTo(entryStream);
+                }
+            }
+
+            return vsixPath;
+        }
+
+        private static void WriteZipTextEntry(ZipArchive zip, string entryName, string content)
+        {
+            ZipArchiveEntry entry = zip.CreateEntry(entryName, System.IO.Compression.CompressionLevel.Optimal);
+            using Stream s = entry.Open();
+            byte[] bytes = Encoding.UTF8.GetBytes(content);
+            s.Write(bytes, 0, bytes.Length);
+        }
+
+        private static string EscapeXml(string value) =>
+            (value ?? string.Empty)
+                .Replace("&", "&amp;")
+                .Replace("<", "&lt;")
+                .Replace(">", "&gt;")
+                .Replace("\"", "&quot;")
+                .Replace("'", "&apos;");
+
+        private static List<string> TryInstallVsixIntoEditors(string vsixPath)
+        {
+            var installed = new List<string>();
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            var candidates = new (string label, string[] binaries)[]
+            {
+                ("Antigravity", new[] { "antigravity-ide", "/usr/bin/antigravity-ide", "antigravity" }),
+                ("VS Code", new[] { "code", "/usr/bin/code", "/usr/local/bin/code" }),
+                ("Cursor", new[] { "cursor", Path.Combine(home, ".local", "bin", "cursor") })
+            };
+
+            foreach (var (label, binaries) in candidates)
+            {
+                foreach (string bin in binaries)
+                {
+                    if (bin.IndexOf(Path.DirectorySeparatorChar) >= 0 && !File.Exists(bin)) continue;
+                    if (TryRunCliInstall(bin, vsixPath))
+                    {
+                        installed.Add(label);
+                        break;
+                    }
+                }
+            }
+
+            return installed;
+        }
+
+        private static bool TryRunCliInstall(string binary, string vsixPath)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = binary,
+                    Arguments = $"--install-extension \"{vsixPath}\" --force",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                using Process proc = Process.Start(psi);
+                if (proc == null) return false;
+                if (!proc.WaitForExit(15000))
+                {
+                    try { proc.Kill(); } catch { }
+                    return false;
+                }
+                return proc.ExitCode == 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static string GetProjectRoot() => NormalizePath(Directory.GetParent(Application.dataPath)!.FullName);

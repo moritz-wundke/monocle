@@ -1,7 +1,7 @@
 {
   "name": "monocle-vscode",
   "displayName": "Monocle",
-  "description": "Unified UPM Packages explorer (UPM Vision) with read-only awareness, headless Git monorepo registration, and automatic Unity .code-workspace sync.",
+  "description": "Unified UPM asd Packages explorer (UPM Vision) with read-only awareness, headless Git monorepo registration, and automatic Unity .code-workspace sync.",
   "version": "0.1.0",
   "publisher": "moritzwundke",
   "license": "MIT",
@@ -17,6 +17,7 @@
     "SCM Providers"
   ],
   "activationEvents": [
+    "onStartupFinished",
     "workspaceContains:*.code-workspace",
     "workspaceContains:ProjectSettings/ProjectVersion.txt",
     "workspaceContains:Packages/manifest.json"
