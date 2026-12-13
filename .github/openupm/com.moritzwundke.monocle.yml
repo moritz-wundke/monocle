@@ -16,7 +16,8 @@ hunter: moritz-wundke
 gitTagPrefix: ''
 gitTagIgnore: ''
 minVersion: ''
-image: null
+image: 'https://github.com/moritz-wundke/monocle/raw/main/.github/openupm/cover.jpg'
+imageFit: cover
 readme: 'main:README.md'
 readme_zhCN: ''
 displayName_zhCN: ''

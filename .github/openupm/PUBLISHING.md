@@ -26,7 +26,7 @@ OpenUPM builds package versions from SemVer Git tags (`vX.Y.Z`) matching `packag
 
 Once `moritz-wundke/monocle` is **public** on GitHub and `v0.1.0` is pushed:
 
-- **Option A — Web Form:** Visit <https://openupm.com/packages/add/>, enter `https://github.com/moritz-wundke/monocle`, select topics (`debugging-and-logging`, `editor-enhancement`, `utilities`, `version-control`), and click **Submit** (generates the PR to `openupm/openupm` automatically).
+- **Option A — Web Form:** Visit <https://openupm.com/packages/add/>, enter `https://github.com/moritz-wundke/monocle`, set Featured Image URL to `https://github.com/moritz-wundke/monocle/raw/main/.github/openupm/cover.jpg`, select topics (`debugging-and-logging`, `editor-enhancement`, `utilities`, `version-control`), and click **Submit** (generates the PR to `openupm/openupm` automatically).
 - **Option B — Direct PR:** Fork [`openupm/openupm`](https://github.com/openupm/openupm), copy [`.github/openupm/com.moritzwundke.monocle.yml`](./com.moritzwundke.monocle.yml) to `data/packages/com.moritzwundke.monocle.yml`, and open a Pull Request.
 
 After OpenUPM merges the PR, every future `vX.Y.Z` Git tag pushed to GitHub is detected and published to `https://package.openupm.com` automatically.
