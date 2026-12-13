@@ -1,7 +1,7 @@
 {
   "name": "monocle-vscode",
   "displayName": "Monocle",
-  "description": "Unified UPM asd Packages explorer (UPM Vision) with read-only awareness, headless Git monorepo registration, and automatic Unity .code-workspace sync.",
+  "description": "Super-powered Unity extension for Visual Studio Code. Gives you a complete vision over your project.",
   "version": "0.1.0",
   "publisher": "moritzwundke",
   "license": "MIT",
@@ -30,13 +30,13 @@
           "id": "monocle.upmPackagesView",
           "name": "UPM Packages",
           "icon": "$(package)",
-          "contextualTitle": "UPM Vision",
+          "contextualTitle": "UPM Packages",
           "when": "monocle.isUnityWorkspace"
         }
       ]
     },
     "configuration": {
-      "title": "Monocle (Unity Workspace & UPM Vision)",
+      "title": "Monocle",
       "properties": {
         "monocle.autoSwitch": {
           "type": "boolean",

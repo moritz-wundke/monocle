@@ -1,15 +1,15 @@
 # Monocle (`com.moritzwundke.monocle`)
 
-**UPM Vision, Read-Only Package Protection & Multi-Root Workspace Sync for Unity in VS Code.**
+**Super-powered Unity extension for Visual Studio Code. Gives you a complete vision over your project.**
 
-Monocle bridges Unity's project generation (`com.unity.ide.visualstudio`) and VS Code with two companion components: the Unity Editor package (`com.moritzwundke.monocle`) and the VS Code extension (`monocle-vscode`).
+Monocle connects Unity and Visual Studio Code with two lightweight companion pieces—a Unity Editor package (`com.moritzwundke.monocle`) and a VS Code extension (`monocle-vscode`)—so you can see, navigate, search, and manage your entire Unity project without blind spots.
 
-## Key Features
+## Features
 
-- **UPM Vision (`UPM Packages` View):** Browse *every* UPM package in your Unity project—`Local`, `Embedded`, `Registry`, `Git`, `LocalTarball`, `Implicit` transitive packages, and `Built-in Modules`—complete with expandable `Dependencies` subtrees, `.meta` hiding, `*~` unindexed folder badges (`Samples~`, `Documentation~`), `Find in Package...`, and Unity-aware file rename/delete (automatically moving/deleting companion `.meta` files).
-- **Read-Only vs. Editable Protection:** Clearly marks UPM-managed packages (`Registry`, `BuiltIn`, `Git`, `LocalTarball`) with lock icons and `RO` badges, locks `Library/PackageCache` and Unity Editor `BuiltInPackages` natively in VS Code tabs via `files.readonlyInclude`, and lets you fork cached packages into `Packages/` in one click (**Embed Copy into `Packages/`**).
-- **Zero-Duplication Git Monorepo Support:** Writable packages living inside parent Git monorepos appear **only once** as UPM packages (no duplicate `[UPM-Git]` workspace folders). Monocle opens parent `.git` roots headless via VS Code's `vscode.git` API (skipping local-only package repositories without a Git remote unless `registerGitRepositoriesWithoutRemotes` is enabled) so Source Control, gutter diffs, blame, and package-scoped Git actions (*Stage Package Changes*, *Checkout*, *Open Terminal at Git Root*) work seamlessly.
-- **Automatic `.code-workspace` & Unity 6 `.slnx` Sync:** Mounts external `file:` local packages for Quick Open (`Ctrl+P`) and global search, configures `"dotnet.defaultSolution"` for C# Dev Kit, injects the `"Attach to Unity Editor"` (`vstuc`) launch configuration, and includes **Assets > Monocle > Diagnose Solution & C# Dev Kit**.
+- **Complete Project & Package Explorer:** Browse *every* package in your Unity project from a dedicated **UPM Packages** view in VS Code—local, embedded, registry, Git, tarball, transitive dependencies, and built-in Unity modules. Inspect dependency trees, search within any package, hide `.meta` noise, spot ignored folders (`Samples~`, `Documentation~`), and rename or delete files with automatic `.meta` file syncing.
+- **Read-Only Protection & One-Click Embed:** Instantly see which packages are editable and which are managed by Unity. Cached and built-in packages are marked with lock badges and protected from accidental edits in VS Code, with a one-click **Embed Copy into `Packages/`** action whenever you want to customize a package locally.
+- **Clean Multi-Repo Git Integration:** Develop local packages and Git monorepos without duplicate workspace folders cluttering your sidebar. Monocle automatically connects your editable packages' Git repositories to VS Code Source Control so diffs, blame, branch status, and package-level Git actions (*Stage Package Changes*, *Checkout Branch*, *Open Terminal at Repository Root*) just work.
+- **Automatic Workspace, C# & Debugger Sync:** Keeps your `.code-workspace`, C# solution (`.sln` and Unity 6 `.slnx`), Quick Open (`Ctrl+P`) search paths, and **"Attach to Unity Editor"** debugger setup automatically in sync whenever packages or scripts change—plus built-in diagnostics for C# Dev Kit.
 
 ## Installation
 

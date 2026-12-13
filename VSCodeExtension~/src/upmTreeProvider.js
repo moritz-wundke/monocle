@@ -610,7 +610,7 @@ class UpmTreeProvider {
     item.description = descParts.join(' • ');
     item.contextValue = 'upmDependencyRef';
     item.tooltip = target
-      ? `${target.displayName} (${target.name}@${target.version})\nClick to jump to package in UPM Vision`
+      ? `${target.displayName} (${target.name}@${target.version})\nClick to jump to package in UPM Packages`
       : `${dep.name}@${dep.version}`;
     return item;
   }

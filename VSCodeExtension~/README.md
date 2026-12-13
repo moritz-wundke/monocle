@@ -1,10 +1,12 @@
-# Monocle — Unity UPM Vision & Workspace Sync
+# Monocle
 
-Companion VS Code extension for `com.moritzwundke.monocle`.
+**Super-powered Unity extension for Visual Studio Code. Gives you a complete vision over your project.**
+
+Monocle works alongside the `com.moritzwundke.monocle` Unity package to give you full visibility and control over your Unity project, packages, dependencies, and Git repositories directly inside VS Code.
 
 ## Features
 
-- **UPM Packages View (UPM Vision):** Unified UPM tree in the Explorer sidebar showing all direct, transitive (`Implicit Packages`), and engine (`Modules`) UPM packages with expandable `Dependencies`, `.meta` filtering, `*~` unindexed folder badges, and `Find in Package...`.
-- **Read-Only vs. Editable UX:** Lock icons and `RO` decorations on UPM-managed packages, full file creation and `.meta`-preserving rename/delete on editable (`Local` / `Embedded`) packages, plus one-click **Embed Copy into `Packages/`**.
-- **Headless Git Monorepo Integration:** Registers parent Git repositories of writable UPM packages directly with `vscode.git` (eliminating duplicate `[UPM-Git]` workspace folders, while keeping local-only package repositories without a remote out of Source Control unless `monocle.registerGitRepositoriesWithoutRemotes` is enabled) and provides branch status and package-scoped Git actions right on each UPM package node.
-- **Automatic `.code-workspace` Switch:** Transitions single-folder Unity sessions into `<ProjectName>.code-workspace` automatically.
+- **Complete Package Explorer:** Browse all direct, transitive, and built-in Unity packages in the **UPM Packages** sidebar view—complete with dependency trees, in-package search, `.meta` hiding, ignored `*~` folder indicators, and `.meta`-safe file operations.
+- **Read-Only Protection & One-Click Embed:** Clear lock indicators and editor read-only protection keep cached and built-in packages safe from accidental edits, with one-click **Embed Copy into `Packages/`** when you need to make a package editable.
+- **Clean Multi-Repo Git Integration:** Automatically connects editable package Git repositories to VS Code Source Control without adding duplicate workspace folders, surfacing branch status and package-scoped Git actions right on each package.
+- **Automatic Workspace Sync:** Seamlessly opens and stays in sync with your Unity project's `.code-workspace`, external local packages, C# solution, and Unity debugger configuration.

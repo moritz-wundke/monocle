@@ -822,7 +822,7 @@ namespace MoritzWundke.Monocle.Editor
             string name = "monocle-vscode";
             string publisher = "moritzwundke";
             string displayName = "Monocle";
-            string description = "UPM Vision & Workspace Sync for Unity";
+            string description = "Super-powered Unity extension for Visual Studio Code. Gives you a complete vision over your project.";
             extVersion = "0.1.0";
 
             if (File.Exists(pkgJsonPath) &&
