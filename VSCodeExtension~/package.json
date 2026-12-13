@@ -29,6 +29,7 @@
         {
           "id": "monocle.upmPackagesView",
           "name": "UPM Packages",
+          "icon": "$(package)",
           "contextualTitle": "UPM Vision",
           "when": "monocle.isUnityWorkspace"
         }
