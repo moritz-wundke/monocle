@@ -1,5 +1,10 @@
 # Monocle (`com.moritzwundke.monocle`)
 
+[![openupm](https://img.shields.io/npm/v/com.moritzwundke.monocle?label=openupm&registry_uri=https://package.openupm.com)](https://openupm.com/packages/com.moritzwundke.monocle/)
+[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-0ea5e9)](https://moritz-wundke.github.io/monocle/)
+[![Unity](https://img.shields.io/badge/Unity-2021.3%2B%20%7C%206-000000?logo=unity)](https://unity.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/moritz-wundke/monocle/blob/main/LICENSE.md)
+
 **Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.**
 
 Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode, Cursor, Windsurf, VSCodium, Visual Studio Code**, or any VSIX / `.code-workspace`-compatible IDE—through two lightweight companion pieces: a Unity Editor package (`com.moritzwundke.monocle`) and a companion IDE extension (`monocle-vscode`), so you can see, navigate, search, and manage your entire Unity project without blind spots.
@@ -15,11 +20,39 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 
 ## Installation
 
-### 1. Unity Package (via UPM Git URL)
-Add to your Unity project's `Packages/manifest.json`:
+### 1. Unity Package
+
+#### Option A — Via OpenUPM (Recommended)
+Install with [openupm-cli](https://github.com/openupm/openupm-cli):
+
+```bash
+openupm add com.moritzwundke.monocle
+```
+
+Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.json`:
 
 ```json
-"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git"
+{
+  "scopedRegistries": [
+    {
+      "name": "package.openupm.com",
+      "url": "https://package.openupm.com",
+      "scopes": [
+        "com.moritzwundke.monocle"
+      ]
+    }
+  ],
+  "dependencies": {
+    "com.moritzwundke.monocle": "0.1.0"
+  }
+}
+```
+
+#### Option B — Via UPM Git URL
+Add directly to your Unity project's `Packages/manifest.json`:
+
+```json
+"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.1.0"
 ```
 
 ### 2. Companion IDE Extension

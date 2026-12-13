@@ -1,0 +1,23 @@
+name: com.moritzwundke.monocle
+displayName: Monocle
+description: >-
+  Super-powered Unity integration for modern code editors. Gives you a complete
+  vision over your project.
+repoUrl: 'https://github.com/moritz-wundke/monocle'
+parentRepoUrl: null
+licenseSpdxId: MIT
+licenseName: MIT License
+topics:
+  - debugging-and-logging
+  - editor-enhancement
+  - utilities
+  - version-control
+hunter: moritz-wundke
+gitTagPrefix: ''
+gitTagIgnore: ''
+minVersion: ''
+image: null
+readme: 'main:README.md'
+readme_zhCN: ''
+displayName_zhCN: ''
+description_zhCN: ''

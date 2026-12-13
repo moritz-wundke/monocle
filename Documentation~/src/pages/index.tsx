@@ -224,19 +224,17 @@ function FeaturesSection(): React.ReactElement {
   );
 }
 
-const QUICK_INSTALL_SNIPPET = `// 1. Add to your Unity project's Packages/manifest.json:
-{
-  "dependencies": {
-    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git"
-  }
-}
+const QUICK_INSTALL_SNIPPET = `# 1. Install the Unity package via OpenUPM (or UPM Git URL):
+openupm add com.moritzwundke.monocle
+#    or in Packages/manifest.json:
+#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.1.0"
 
-// 2. In Unity Editor, install the companion IDE extension in one click:
-//    Assets > Monocle > Install or Update IDE Extension
-//
-// 3. Reload your editor (Antigravity, GrokCode, Cursor, Windsurf,
-//    VSCodium, VS Code, etc.) — Monocle auto-switches to your synced
-//    .code-workspace and opens UPM Packages!`;
+# 2. In Unity Editor, install the companion IDE extension in one click:
+#    Assets > Monocle > Install or Update IDE Extension
+
+# 3. Reload your editor (Antigravity, GrokCode, Cursor, Windsurf,
+#    VSCodium, VS Code, etc.) — Monocle auto-switches to your synced
+#    .code-workspace and opens UPM Packages!`;
 
 function QuickInstallSection(): React.ReactElement {
   return (
@@ -248,7 +246,7 @@ function QuickInstallSection(): React.ReactElement {
               Ready in under two minutes
             </Heading>
             <p className={styles.quickDesc}>
-              Install the UPM package from Git, trigger the built-in VSIX installer from Unity&apos;s{' '}
+              Install the Unity package via OpenUPM or Git, trigger the built-in VSIX installer from Unity&apos;s{' '}
               <code>Assets &gt; Monocle</code> menu, and get instant visibility in your configured External Script Editor and any VSIX-compatible IDE.
             </p>
             <div className={styles.quickActions}>
@@ -263,7 +261,7 @@ function QuickInstallSection(): React.ReactElement {
             </div>
           </div>
           <div className={styles.quickCode}>
-            <CodeBlock language="json">{QUICK_INSTALL_SNIPPET}</CodeBlock>
+            <CodeBlock language="bash">{QUICK_INSTALL_SNIPPET}</CodeBlock>
           </div>
         </div>
       </div>

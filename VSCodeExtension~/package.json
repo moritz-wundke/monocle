@@ -5,6 +5,10 @@
   "version": "0.1.0",
   "publisher": "moritzwundke",
   "license": "MIT",
+  "homepage": "https://moritz-wundke.github.io/monocle/",
+  "bugs": {
+    "url": "https://github.com/moritz-wundke/monocle/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/moritz-wundke/monocle.git"

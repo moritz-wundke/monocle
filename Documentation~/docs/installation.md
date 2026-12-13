@@ -27,14 +27,41 @@ Monocle consists of two companion pieces that ship together in the same reposito
 
 ## Step 1: Install the Unity Package
 
-### Option A — Via UPM Git URL (Recommended)
+### Option A — Via OpenUPM (Recommended)
+
+Install in one command with [`openupm-cli`](https://github.com/openupm/openupm-cli) from your Unity project root:
+
+```bash
+openupm add com.moritzwundke.monocle
+```
+
+Or configure the **OpenUPM** scoped registry directly in Unity (**Edit > Project Settings > Package Manager**) or in `Packages/manifest.json`:
+
+```json
+{
+  "scopedRegistries": [
+    {
+      "name": "package.openupm.com",
+      "url": "https://package.openupm.com",
+      "scopes": [
+        "com.moritzwundke.monocle"
+      ]
+    }
+  ],
+  "dependencies": {
+    "com.moritzwundke.monocle": "0.1.0"
+  }
+}
+```
+
+### Option B — Via UPM Git URL
 
 Add `com.moritzwundke.monocle` to your Unity project's `Packages/manifest.json`:
 
 ```json
 {
   "dependencies": {
-    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git"
+    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.1.0"
   }
 }
 ```
@@ -43,16 +70,9 @@ Or inside Unity Editor:
 
 1. Open **Window > Package Manager**.
 2. Click **`+` > Add package from git URL...**.
-3. Paste `https://github.com/moritz-wundke/monocle.git` and click **Add**.
+3. Paste `https://github.com/moritz-wundke/monocle.git#v0.1.0` (or omit `#v0.1.0` to track `main`) and click **Add**.
 
-:::tip Pinning a specific release tag
-You can pin a release tag or branch using UPM's `#` fragment syntax:
-```json
-"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.1.0"
-```
-:::
-
-### Option B — Local or Embedded Package
+### Option C — Local or Embedded Package
 
 For local development or monorepos:
 

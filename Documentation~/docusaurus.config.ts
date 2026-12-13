@@ -13,7 +13,7 @@ const config: Config = {
 
   organizationName: 'moritz-wundke',
   projectName: 'monocle',
-  trailingSlash: false,
+  trailingSlash: true,
 
   onBrokenLinks: 'throw',
 
@@ -104,6 +104,11 @@ const config: Config = {
           position: 'left',
         },
         {
+          href: 'https://openupm.com/packages/com.moritzwundke.monocle/',
+          label: 'OpenUPM',
+          position: 'right',
+        },
+        {
           href: 'https://github.com/moritz-wundke/monocle/releases',
           label: 'Releases',
           position: 'right',
@@ -142,6 +147,7 @@ const config: Config = {
         {
           title: 'Project',
           items: [
+            {label: 'OpenUPM Package', href: 'https://openupm.com/packages/com.moritzwundke.monocle/'},
             {label: 'GitHub Repository', href: 'https://github.com/moritz-wundke/monocle'},
             {label: 'Releases', href: 'https://github.com/moritz-wundke/monocle/releases'},
             {label: 'Issues', href: 'https://github.com/moritz-wundke/monocle/issues'},

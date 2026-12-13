@@ -1,0 +1,24 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+
+# GitHub CI & repository config
+.github/
+.gitignore
+
+# Packaged archives
+*.vsix
+*.tgz
+
+# Docusaurus website tooling & build artifacts (keep offline Markdown in Documentation~/docs/)
+Documentation~/node_modules/
+Documentation~/build/
+Documentation~/.docusaurus/
+Documentation~/.cache-loader/
+Documentation~/src/
+Documentation~/static/
+Documentation~/docusaurus.config.ts
+Documentation~/sidebars.ts
+Documentation~/tsconfig.json
+Documentation~/package.json
+Documentation~/package-lock.json
