@@ -19,6 +19,9 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
 {
   "autoSyncOnSlnGeneration": true,
   "includeEmbeddedPackages": true,
+  "includeReadOnlyPackages": true,
+  "includeTransitivePackages": true,
+  "includeUnityModules": false,
   "registerGitRepositories": true,
   "registerGitRepositoriesWithoutRemotes": false,
   "enforceReadOnlyPackages": true,
@@ -33,6 +36,9 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
 | :--- | :--- | :--- | :--- |
 | `autoSyncOnSlnGeneration` | `bool` | `true` | Automatically sync `.code-workspace` and `Library/Monocle/upm-packages.json` on editor load, UPM package registration changes, and `.sln` / `.csproj` generation. |
 | `includeEmbeddedPackages` | `bool` | `true` | Mount writable `Embedded` packages (`Packages/<pkg>`) as `[UPM]` top-level workspace folders alongside external `Local` packages. |
+| `includeReadOnlyPackages` | `bool` | `true` | Mount cached and built-in read-only UPM packages (`Library/PackageCache` & `BuiltInPackages`) as `[UPM] 🔒` workspace folders so they appear in Workspace Explorer and are indexed by Quick Open (`Ctrl+P`) and Find in Files (`Ctrl+Shift+F`). |
+| `includeTransitivePackages` | `bool` | `true` | When `includeReadOnlyPackages` is enabled, also mount transitive UPM dependencies (such as `ResourceManager` or `Scriptable Render Pipeline Core`) alongside direct `manifest.json` dependencies. |
+| `includeUnityModules` | `bool` | `false` | Include built-in engine module marker folders (`com.unity.modules.*`) in `.code-workspace`. Disabled by default because module folders contain no C# source files. |
 | `registerGitRepositories` | `bool` | `true` | Discover enclosing Git repositories of writable UPM packages and configure `git.openRepositoryInParentFolders` + headless Source Control registration. |
 | `registerGitRepositoriesWithoutRemotes` | `bool` | `false` | Include writable package Git repositories that have **no** configured Git remote in Source Control. When `false`, local-only repos without remotes are omitted from Source Control unless explicitly opened. |
 | `enforceReadOnlyPackages` | `bool` | `true` | Inject `files.readonlyInclude` (`**/Library/PackageCache/**`, `**/Resources/PackageManager/BuiltInPackages/**`) and `files.readonlyExclude` (`**/Packages/**`) into `.code-workspace`. |
@@ -130,7 +136,7 @@ Configure these in your editor's User Settings or `<ProjectName>.code-workspace`
 | :--- | :--- | :--- |
 | `monocle.findInPackage` | Any package or folder | Opens Find in Files scoped to the selected package or folder (bypassing `Library/` excludes for read-only packages). |
 | `monocle.openPackageJson` | Any package | Opens the package's `package.json` in the editor. |
-| `monocle.embedPackage` | Cached read-only package (`Registry` / `Git` / `LocalTarball`) | Copies the cached package from `Library/PackageCache/` into `<UnityProject>/Packages/<name>` and marks all files writable (not shown on `BuiltIn` or `Modules`). |
+| `monocle.embedPackage` | Cached read-only package in `Library/PackageCache/` | Copies the cached package from `Library/PackageCache/` into `<UnityProject>/Packages/<name>` and marks all files writable (not shown on engine `Modules`). |
 | `monocle.navigateToDependency` | Dependency item under `Dependencies` | Reveals and focuses the target dependency package in **UPM Packages**. |
 | `monocle.newFileInPackage` / `newFolderInPackage` | Writable package or folder | Creates a new file (supporting relative subpaths) or folder inside the package. |
 | `monocle.renameInPackage` / `deleteInPackage` | Writable folder or file | Renames or deletes the item **and** its companion `.meta` file together. |

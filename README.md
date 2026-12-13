@@ -32,6 +32,9 @@ Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectS
 {
   "autoSyncOnSlnGeneration": true,
   "includeEmbeddedPackages": true,
+  "includeReadOnlyPackages": true,
+  "includeTransitivePackages": true,
+  "includeUnityModules": false,
   "registerGitRepositories": true,
   "registerGitRepositoriesWithoutRemotes": false,
   "enforceReadOnlyPackages": true,

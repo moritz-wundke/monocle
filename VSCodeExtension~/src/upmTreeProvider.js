@@ -488,7 +488,6 @@ class UpmTreeProvider {
     const isEmbeddable =
       pkg.isReadOnly &&
       !pkg.isModule &&
-      (pkg.source === 'Registry' || pkg.source === 'Git' || pkg.source === 'LocalTarball') &&
       Boolean(packageCacheRoot && isPathInside(pkg.resolvedPath, packageCacheRoot));
 
     const rwTag = pkg.isReadOnly ? 'readonly' : 'writable';

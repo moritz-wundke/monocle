@@ -23,7 +23,8 @@ When you double-click a script in Unity (or open the Unity project root folder i
 Inside the workspace:
 
 - Your main Unity project appears as **`<ProjectName> (Unity)`**.
-- Writable **`Local`** and **`Embedded`** packages (excluding `com.moritzwundke.monocle` by default) are mounted as **`[UPM] <DisplayName> (<name>)`** folders so Quick Open (`Ctrl+P` / `Cmd+P`) and workspace symbol search cover all your editable code.
+- Writable **`Local`** and **`Embedded`** packages are mounted first as **`[UPM] <DisplayName> (<name>)`**.
+- Cached **`Registry`**, **`Git`**, **`LocalTarball`**, and **`BuiltIn`** packages (excluding empty `com.unity.modules.*` stubs by default) are mounted right below as **`[UPM] 🔒 <DisplayName> (<name>)`** so every UPM package appears in your main Workspace Explorer and is **fully searchable via Quick Open (`Ctrl+P` / `Cmd+P`) and Find in Files (`Ctrl+Shift+F` / `Cmd+Shift+F`)**—while `Library/Artifacts` and binary Unity caches stay excluded and cached package tabs stay locked Read-Only.
 - `dotnet.defaultSolution` is automatically pinned to `<ProjectName>.slnx` (Unity 6) or `<ProjectName>.sln`.
 
 ---

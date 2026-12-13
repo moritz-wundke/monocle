@@ -46,14 +46,20 @@ async function findInPackage(node, projectRoot, showMetaFiles) {
     Boolean(node.pkg && node.pkg.isReadOnly) ||
     Boolean(libraryDir && isPathInside(targetDir, libraryDir));
 
-  // Prefer workspace-relative path when inside a mounted workspace folder so VS Code Search resolves cleanly
+  // Prefer workspace-relative path when inside a mounted workspace folder so Search resolves cleanly
   let filesToInclude = targetDir;
   const wsFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(targetDir));
   if (wsFolder) {
     const rel = path.relative(wsFolder.uri.fsPath, targetDir).replace(/\\/g, '/');
-    if (rel && !rel.startsWith('..')) {
+    if (!rel.startsWith('..')) {
       const multiRoot = (vscode.workspace.workspaceFolders || []).length > 1;
-      filesToInclude = multiRoot ? `./${wsFolder.name}/${rel}/**` : `${rel}/**`;
+      if (multiRoot) {
+        filesToInclude = rel ? `./${wsFolder.name}/${rel}` : `./${wsFolder.name}`;
+      } else if (rel) {
+        filesToInclude = `${rel}/**`;
+      } else {
+        filesToInclude = '';
+      }
     }
   }
 

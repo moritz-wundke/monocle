@@ -27,6 +27,9 @@ namespace MoritzWundke.Monocle.Editor
         {
             public bool autoSyncOnSlnGeneration = true;
             public bool includeEmbeddedPackages = true;
+            public bool includeReadOnlyPackages = true;
+            public bool includeTransitivePackages = true;
+            public bool includeUnityModules = false;
             public bool registerGitRepositories = true;
             public bool registerGitRepositoriesWithoutRemotes = false;
             public bool enforceReadOnlyPackages = true;
@@ -294,6 +297,7 @@ namespace MoritzWundke.Monocle.Editor
             int missingCsprojWarnings = 0;
             var gitReposToRegister = new HashSet<string>(PathStringComparer);
             var indexPackageEntries = new List<object>(packages.Length);
+            var mountedPackages = new List<(Dictionary<string, object> folder, bool isReadOnly, bool isDirect, string displayName, string name)>();
 
             foreach (UnityEditor.PackageManager.PackageInfo pkg in packages)
             {
@@ -377,24 +381,50 @@ namespace MoritzWundke.Monocle.Editor
                     ["dependencies"] = depList
                 });
 
-                // Decide whether to mount as a top-level folder in .code-workspace
-                bool shouldMountInWorkspace =
-                    (pkg.source == PackageSource.Local || (config.includeEmbeddedPackages && pkg.source == PackageSource.Embedded)) &&
+                // Decide whether to mount as a top-level folder in .code-workspace so it appears in
+                // Workspace Explorer and is indexed by Quick Open (Ctrl+P) & Find in Files (Ctrl+Shift+F).
+                bool shouldMountEditable =
                     !isReadOnly &&
-                    !IsPackageExcluded(pkg.name, config.excludedPackages);
+                    (pkg.source == PackageSource.Local || (config.includeEmbeddedPackages && pkg.source == PackageSource.Embedded));
 
-                if (shouldMountInWorkspace)
+                bool shouldMountReadOnly =
+                    isReadOnly &&
+                    config.includeReadOnlyPackages &&
+                    (pkg.isDirectDependency || config.includeTransitivePackages) &&
+                    (!isModule || config.includeUnityModules);
+
+                if ((shouldMountEditable || shouldMountReadOnly) && !IsPackageExcluded(pkg.name, config.excludedPackages))
                 {
                     string pkgRelPath = ToWorkspaceRelativePath(projectRoot, resolvedFullPath);
                     if (seenPaths.Add(pkgRelPath))
                     {
-                        finalFolders.Add(new Dictionary<string, object>
-                        {
-                            ["name"] = $"{ManagedTagPrefix}{displayName} ({pkg.name})",
-                            ["path"] = pkgRelPath
-                        });
+                        string folderPrefix = isReadOnly ? $"{ManagedTagPrefix}🔒 " : ManagedTagPrefix;
+                        mountedPackages.Add((
+                            new Dictionary<string, object>
+                            {
+                                ["name"] = $"{folderPrefix}{displayName} ({pkg.name})",
+                                ["path"] = pkgRelPath
+                            },
+                            isReadOnly,
+                            pkg.isDirectDependency,
+                            displayName,
+                            pkg.name
+                        ));
                     }
                 }
+            }
+
+            mountedPackages.Sort((a, b) =>
+            {
+                if (a.isReadOnly != b.isReadOnly) return a.isReadOnly ? 1 : -1;
+                if (a.isDirect != b.isDirect) return a.isDirect ? -1 : 1;
+                int cmp = string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase);
+                return cmp != 0 ? cmp : string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
+            });
+
+            foreach (var entry in mountedPackages)
+            {
+                finalFolders.Add(entry.folder);
             }
 
             rootObj["folders"] = finalFolders.Cast<object>().ToList();
@@ -437,6 +467,7 @@ namespace MoritzWundke.Monocle.Editor
             {
                 ConfigureReadOnlySettings(settings);
             }
+            ConfigureWorkspaceExcludeSettings(settings);
 
             // 4. Inject Unity Attach debugger configuration if enabled and not already present
             if (config.injectUnityAttachLaunchConfig)
@@ -564,6 +595,34 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             readonlyExclude["**/Packages/**"] = true;
+        }
+
+        private static void ConfigureWorkspaceExcludeSettings(Dictionary<string, object> settings)
+        {
+            if (!settings.TryGetValue("files.exclude", out object filesExcludeObj) ||
+                filesExcludeObj is not Dictionary<string, object> filesExclude)
+            {
+                filesExclude = new Dictionary<string, object>();
+                settings["files.exclude"] = filesExclude;
+            }
+
+            if (!filesExclude.ContainsKey("**/*.meta")) filesExclude["**/*.meta"] = true;
+            if (!filesExclude.ContainsKey("**/.DS_Store")) filesExclude["**/.DS_Store"] = true;
+            if (!filesExclude.ContainsKey("**/node_modules")) filesExclude["**/node_modules"] = true;
+            if (!filesExclude.ContainsKey("**/.docusaurus")) filesExclude["**/.docusaurus"] = true;
+
+            if (!settings.TryGetValue("search.exclude", out object searchExcludeObj) ||
+                searchExcludeObj is not Dictionary<string, object> searchExclude)
+            {
+                searchExclude = new Dictionary<string, object>();
+                settings["search.exclude"] = searchExclude;
+            }
+
+            if (!searchExclude.ContainsKey("**/*.meta")) searchExclude["**/*.meta"] = true;
+            if (!searchExclude.ContainsKey("**/node_modules")) searchExclude["**/node_modules"] = true;
+            if (!searchExclude.ContainsKey("**/.docusaurus")) searchExclude["**/.docusaurus"] = true;
+            if (!searchExclude.ContainsKey("**/Documentation~/build")) searchExclude["**/Documentation~/build"] = true;
+            if (!searchExclude.ContainsKey("**/package-lock.json")) searchExclude["**/package-lock.json"] = true;
         }
 
         private static string ResolveSolutionFilePath(string projectRoot)
