@@ -2,8 +2,11 @@
   "name": "com.moritzwundke.monocle",
   "version": "0.1.0",
   "displayName": "Monocle",
-  "description": "Super-powered Unity extension for Visual Studio Code. Gives you a complete vision over your project.",
+  "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
   "unity": "2021.3",
+  "documentationUrl": "https://moritz-wundke.github.io/monocle/",
+  "changelogUrl": "https://moritz-wundke.github.io/monocle/docs/changelog",
+  "licensesUrl": "https://github.com/moritz-wundke/monocle/blob/main/LICENSE.md",
   "keywords": [
     "monocle",
     "vscode",

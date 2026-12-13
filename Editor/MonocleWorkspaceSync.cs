@@ -102,7 +102,7 @@ namespace MoritzWundke.Monocle.Editor
             EditorUtility.OpenWithDefaultApp(fullConfigPath);
         }
 
-        [MenuItem("Assets/Monocle/Install or Update VS Code Extension", priority = 1053)]
+        [MenuItem("Assets/Monocle/Install or Update IDE Extension", priority = 1053)]
         public static void InstallVsCodeExtensionMenu()
         {
             try
@@ -132,12 +132,12 @@ namespace MoritzWundke.Monocle.Editor
                 else
                 {
                     EditorUtility.RevealInFinder(vsixPath);
-                    Debug.Log($"[Monocle] Built '{vsixPath}' (v{extVersion}). In VS Code / Antigravity, run 'Extensions: Install from VSIX...' and select this file.");
+                    Debug.Log($"[Monocle] Built '{vsixPath}' (v{extVersion}). In your IDE, run 'Extensions: Install from VSIX...' and select this file.");
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Monocle] Failed to package/install VS Code extension: {ex.Message}");
+                Debug.LogWarning($"[Monocle] Failed to package/install IDE extension: {ex.Message}");
             }
         }
 
@@ -822,7 +822,7 @@ namespace MoritzWundke.Monocle.Editor
             string name = "monocle-vscode";
             string publisher = "moritzwundke";
             string displayName = "Monocle";
-            string description = "Super-powered Unity extension for Visual Studio Code. Gives you a complete vision over your project.";
+            string description = "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.";
             extVersion = "0.1.0";
 
             if (File.Exists(pkgJsonPath) &&
@@ -923,7 +923,7 @@ namespace MoritzWundke.Monocle.Editor
                 }
             }
 
-            // 2. Check standard OS-specific CLI locations for Antigravity, VS Code, and Cursor
+            // 2. Check standard OS-specific CLI locations for VSIX-compatible IDEs
             var candidates = GetPlatformEditorCliCandidates(home);
 
             foreach (var (label, binaries) in candidates)
@@ -964,25 +964,34 @@ namespace MoritzWundke.Monocle.Editor
                 string binDir = Path.Combine(trimmed, "Contents", "Resources", "app", "bin");
                 if (Directory.Exists(binDir))
                 {
-                    foreach (string cliName in new[] { "antigravity", "antigravity-ide", "code", "code-insiders", "cursor", "codium" })
+                    foreach (string cliName in new[] { "antigravity", "antigravity-ide", "grokcode", "grok", "cursor", "windsurf", "codium", "code", "code-insiders" })
                     {
                         string candidate = Path.Combine(binDir, cliName);
                         if (File.Exists(candidate)) return candidate;
                     }
+                    string anyCli = Directory.EnumerateFiles(binDir).FirstOrDefault();
+                    if (!string.IsNullOrEmpty(anyCli)) return anyCli;
                 }
             }
             else if (IsWindows && File.Exists(trimmed))
             {
                 string exeDir = Path.GetDirectoryName(trimmed) ?? string.Empty;
+                string exeStem = Path.GetFileNameWithoutExtension(trimmed).ToLowerInvariant();
                 foreach (string relCandidate in new[]
                 {
+                    Path.Combine(exeDir, "bin", $"{exeStem}.cmd"),
+                    Path.Combine(exeDir, "resources", "app", "bin", $"{exeStem}.cmd"),
                     Path.Combine(exeDir, "bin", "antigravity.cmd"),
                     Path.Combine(exeDir, "bin", "antigravity-ide.cmd"),
-                    Path.Combine(exeDir, "bin", "code.cmd"),
-                    Path.Combine(exeDir, "bin", "code-insiders.cmd"),
+                    Path.Combine(exeDir, "resources", "app", "bin", "grokcode.cmd"),
+                    Path.Combine(exeDir, "bin", "grokcode.cmd"),
                     Path.Combine(exeDir, "resources", "app", "bin", "cursor.cmd"),
                     Path.Combine(exeDir, "bin", "cursor.cmd"),
-                    Path.Combine(exeDir, "bin", "codium.cmd")
+                    Path.Combine(exeDir, "bin", "windsurf.cmd"),
+                    Path.Combine(exeDir, "resources", "app", "bin", "windsurf.cmd"),
+                    Path.Combine(exeDir, "bin", "codium.cmd"),
+                    Path.Combine(exeDir, "bin", "code.cmd"),
+                    Path.Combine(exeDir, "bin", "code-insiders.cmd")
                 })
                 {
                     if (File.Exists(relCandidate)) return relCandidate;
@@ -1028,6 +1037,24 @@ namespace MoritzWundke.Monocle.Editor
                         Path.Combine(localAppData, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd"),
                         Path.Combine(localAppData, "Programs", "Cursor", "resources", "app", "bin", "cursor.cmd"),
                         "cursor.cmd"
+                    }),
+                    ("GrokCode", new[]
+                    {
+                        Path.Combine(localAppData, "Programs", "grokcode", "resources", "app", "bin", "grokcode.cmd"),
+                        Path.Combine(localAppData, "Programs", "GrokCode", "resources", "app", "bin", "grokcode.cmd"),
+                        Path.Combine(localAppData, "Programs", "GrokCode", "bin", "grokcode.cmd"),
+                        "grokcode.cmd"
+                    }),
+                    ("Windsurf", new[]
+                    {
+                        Path.Combine(localAppData, "Programs", "Windsurf", "bin", "windsurf.cmd"),
+                        "windsurf.cmd"
+                    }),
+                    ("VSCodium", new[]
+                    {
+                        Path.Combine(localAppData, "Programs", "VSCodium", "bin", "codium.cmd"),
+                        Path.Combine(progFiles, "VSCodium", "bin", "codium.cmd"),
+                        "codium.cmd"
                     })
                 };
             }
@@ -1063,6 +1090,30 @@ namespace MoritzWundke.Monocle.Editor
                         "/opt/homebrew/bin/cursor",
                         "/usr/local/bin/cursor",
                         "cursor"
+                    }),
+                    ("GrokCode", new[]
+                    {
+                        "/Applications/GrokCode.app/Contents/Resources/app/bin/grokcode",
+                        Path.Combine(userApps, "GrokCode.app", "Contents", "Resources", "app", "bin", "grokcode"),
+                        "/opt/homebrew/bin/grokcode",
+                        "/usr/local/bin/grokcode",
+                        "grokcode"
+                    }),
+                    ("Windsurf", new[]
+                    {
+                        "/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf",
+                        Path.Combine(userApps, "Windsurf.app", "Contents", "Resources", "app", "bin", "windsurf"),
+                        "/opt/homebrew/bin/windsurf",
+                        "/usr/local/bin/windsurf",
+                        "windsurf"
+                    }),
+                    ("VSCodium", new[]
+                    {
+                        "/Applications/VSCodium.app/Contents/Resources/app/bin/codium",
+                        Path.Combine(userApps, "VSCodium.app", "Contents", "Resources", "app", "bin", "codium"),
+                        "/opt/homebrew/bin/codium",
+                        "/usr/local/bin/codium",
+                        "codium"
                     })
                 };
             }
@@ -1091,6 +1142,27 @@ namespace MoritzWundke.Monocle.Editor
                     "/usr/bin/cursor",
                     Path.Combine(home, ".local", "bin", "cursor"),
                     "cursor"
+                }),
+                ("GrokCode", new[]
+                {
+                    "/usr/bin/grokcode",
+                    "/usr/local/bin/grokcode",
+                    Path.Combine(home, ".local", "bin", "grokcode"),
+                    "grokcode"
+                }),
+                ("Windsurf", new[]
+                {
+                    "/usr/bin/windsurf",
+                    "/usr/local/bin/windsurf",
+                    Path.Combine(home, ".local", "bin", "windsurf"),
+                    "windsurf"
+                }),
+                ("VSCodium", new[]
+                {
+                    "/usr/bin/codium",
+                    "/usr/local/bin/codium",
+                    "/snap/bin/codium",
+                    "codium"
                 })
             };
         }

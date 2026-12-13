@@ -1,0 +1,12 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+
+# Packaged VSIX artifacts
+*.vsix
+
+# Docusaurus dependencies & build output
+Documentation~/node_modules/
+Documentation~/build/
+Documentation~/.docusaurus/
+Documentation~/.cache-loader/

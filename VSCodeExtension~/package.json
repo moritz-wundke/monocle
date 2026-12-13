@@ -1,7 +1,7 @@
 {
   "name": "monocle-vscode",
   "displayName": "Monocle",
-  "description": "Super-powered Unity extension for Visual Studio Code. Gives you a complete vision over your project.",
+  "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
   "version": "0.1.0",
   "publisher": "moritzwundke",
   "license": "MIT",
@@ -51,12 +51,12 @@
         "monocle.registerGitRepositories": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically open parent Git repositories of writable UPM packages in VS Code Source Control without adding duplicate workspace folders."
+          "description": "Automatically open parent Git repositories of writable UPM packages in Source Control without adding duplicate workspace folders."
         },
         "monocle.registerGitRepositoriesWithoutRemotes": {
           "type": "boolean",
           "default": false,
-          "description": "Include writable UPM package Git repositories that do not have a configured Git remote in VS Code Source Control. When disabled, local-only package repositories without remotes are kept out of the Source Control panel."
+          "description": "Include writable UPM package Git repositories that do not have a configured Git remote in Source Control. When disabled, local-only package repositories without remotes are kept out of the Source Control panel."
         },
         "monocle.upmView.defaultLayout": {
           "type": "string",

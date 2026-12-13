@@ -776,7 +776,7 @@ class GitBridge {
     if (repo) {
       await vscode.commands.executeCommand('git.checkout', repo.rootUri);
     } else {
-      vscode.window.showWarningMessage('Monocle: Git repository is not yet loaded in VS Code Source Control.');
+      vscode.window.showWarningMessage('Monocle: Git repository is not yet loaded in Source Control.');
     }
   }
 

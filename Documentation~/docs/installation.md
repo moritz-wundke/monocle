@@ -1,0 +1,98 @@
+---
+id: installation
+title: Installation
+sidebar_label: Installation
+sidebar_position: 2
+---
+
+# Installation
+
+Monocle consists of two companion pieces that ship together in the same repository:
+
+1. **`com.moritzwundke.monocle`** — Unity Editor UPM package
+2. **`monocle-vscode`** — Companion IDE extension for any VSIX / `.code-workspace`-compatible editor, including **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **Visual Studio Code** (bundled inside `VSCodeExtension~/`)
+
+---
+
+## Requirements
+
+- **Unity:** `2021.3` LTS or newer (including **Unity 6** `.slnx` and legacy `.sln` projects)
+- **Unity Project Generator Package:** `com.unity.ide.visualstudio` (`2.0.22+` recommended for modern SDK-style `.csproj` generation; remove the deprecated `com.unity.ide.vscode` package if installed)
+- **Code Editor / IDE:** Any VSIX-compatible editor supporting API `^1.85.0` (Antigravity, GrokCode, Cursor, Windsurf, VSCodium, VS Code, etc.)
+- **Recommended C# & Unity Extensions in Your IDE:**
+  - **C#** (`ms-dotnettools.csharp`) & **C# Dev Kit** (`ms-dotnettools.csdevkit`, or DotRush / OmniSharp depending on your editor distribution)
+  - **Unity** (`visualstudiotoolsforunity.vstuc`) for attaching the `"Attach to Unity Editor"` (`vstuc`) debugger
+
+---
+
+## Step 1: Install the Unity Package
+
+### Option A — Via UPM Git URL (Recommended)
+
+Add `com.moritzwundke.monocle` to your Unity project's `Packages/manifest.json`:
+
+```json
+{
+  "dependencies": {
+    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git"
+  }
+}
+```
+
+Or inside Unity Editor:
+
+1. Open **Window > Package Manager**.
+2. Click **`+` > Add package from git URL...**.
+3. Paste `https://github.com/moritz-wundke/monocle.git` and click **Add**.
+
+:::tip Pinning a specific release tag
+You can pin a release tag or branch using UPM's `#` fragment syntax:
+```json
+"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.1.0"
+```
+:::
+
+### Option B — Local or Embedded Package
+
+For local development or monorepos:
+
+- **Embedded:** Clone or copy the repository into `<UnityProject>/Packages/com.moritzwundke.monocle`.
+- **Local Disk Path:** Reference a relative or absolute `file:` path in `Packages/manifest.json`:
+  ```json
+  "com.moritzwundke.monocle": "file:../../packages/com.moritzwundke.monocle"
+  ```
+
+---
+
+## Step 2: Install the Companion IDE Extension
+
+You do not need Node.js or external build tools to install the extension—the Unity package builds a compliant `.vsix` archive directly from `VSCodeExtension~/` and installs it into your detected editors.
+
+1. In Unity Editor, select **Assets > Monocle > Install or Update IDE Extension**.
+2. Monocle packages `Temp/monocle-vscode-<version>.vsix` and automatically installs it via CLI into:
+   - Your active **External Script Editor** configured in Unity (`Edit > Preferences > External Tools`), and
+   - Any detected installations of **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **VS Code** on Windows, macOS, or Linux.
+3. In your code editor, open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **`Developer: Reload Window`**.
+
+### Manual `.vsix` Installation (Works in Any Compatible Fork)
+
+If you use a custom fork or portable editor whose CLI binary is not in a standard path:
+
+1. Running **Assets > Monocle > Install or Update IDE Extension** builds `Temp/monocle-vscode-<version>.vsix` (and reveals it in your OS file manager if no CLI binary was auto-detected).
+2. In your IDE, open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **`Extensions: Install from VSIX...`** (or drag the `.vsix` onto the Extensions sidebar).
+3. Select `Temp/monocle-vscode-<version>.vsix` and reload the window.
+
+---
+
+## Step 3: Verify Unity External Tools Preferences
+
+To ensure C# IntelliSense, Go to Definition, and debugging work across your local and embedded UPM packages:
+
+1. In Unity Editor, open **Edit > Preferences > External Tools**.
+2. Set **External Script Editor** to your preferred IDE (Antigravity, GrokCode, Cursor, Windsurf, VSCodium, Visual Studio Code, etc.).
+3. Under **Generate .csproj files for**, enable:
+   - **Embedded packages**
+   - **Local packages**
+4. Click **Regenerate project files**.
+
+You can verify everything at any time by running **Assets > Monocle > Diagnose Solution & C# Dev Kit** and checking the Unity Console report.
