@@ -130,7 +130,7 @@ Configure these in your editor's User Settings or `<ProjectName>.code-workspace`
 | :--- | :--- | :--- |
 | `monocle.findInPackage` | Any package or folder | Opens Find in Files scoped to the selected package or folder (bypassing `Library/` excludes for read-only packages). |
 | `monocle.openPackageJson` | Any package | Opens the package's `package.json` in the editor. |
-| `monocle.embedPackage` | Read-only cached/built-in package | Copies the package into `<UnityProject>/Packages/<name>` and marks all files writable. |
+| `monocle.embedPackage` | Cached read-only package (`Registry` / `Git` / `LocalTarball`) | Copies the cached package from `Library/PackageCache/` into `<UnityProject>/Packages/<name>` and marks all files writable (not shown on `BuiltIn` or `Modules`). |
 | `monocle.navigateToDependency` | Dependency item under `Dependencies` | Reveals and focuses the target dependency package in **UPM Packages**. |
 | `monocle.newFileInPackage` / `newFolderInPackage` | Writable package or folder | Creates a new file (supporting relative subpaths) or folder inside the package. |
 | `monocle.renameInPackage` / `deleteInPackage` | Writable folder or file | Renames or deletes the item **and** its companion `.meta` file together. |

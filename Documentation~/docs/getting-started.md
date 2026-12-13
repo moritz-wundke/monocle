@@ -61,11 +61,15 @@ Monocle prevents accidental edits automatically:
 
 ### Customizing a Read-Only Package
 
-When you want to modify a cached package locally:
+When you want to modify a cached package locally **from your IDE** (not Unity's Package Manager):
 
-1. Right-click the read-only package in **UPM Packages** and select **Embed Copy into `Packages/` (Make Editable)**.
-2. Confirm the prompt. Monocle copies the package into `<UnityProject>/Packages/<package-name>`, marks all files writable, updates the UPM tree immediately, and opens the new `package.json`.
-3. Focus Unity Editor so Unity re-resolves the embedded copy and regenerates `.csproj` files.
+1. In your IDE, open the **Explorer** sidebar (`Ctrl+Shift+E` / `Cmd+Shift+E`) and expand the **UPM Packages** panel.
+2. Right-click the **top-level package row** of a cached **`Registry`, `Git`, or `LocalTarball`** package (for example, *Addressables* or *Input System*) and select **Embed Copy into `Packages/` (Make Editable)**.
+   :::note Built-in modules are not embeddable
+   Unity `BuiltIn` packages and engine `Modules` (`com.unity.modules.*`) cannot be embedded into `Packages/`, so this action only appears on cached `Registry`, `Git`, and `LocalTarball` packages inside `Library/PackageCache/`.
+   :::
+3. Confirm the prompt. Monocle copies the package into `<UnityProject>/Packages/<package-name>`, marks all files writable, updates the UPM tree immediately, and opens the new `package.json`.
+4. Focus Unity Editor so Unity re-resolves the embedded copy and regenerates `.csproj` files.
 
 ---
 
