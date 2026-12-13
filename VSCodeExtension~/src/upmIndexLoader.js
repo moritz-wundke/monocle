@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const UPM_INDEX_REL_PATH = path.join('Library', 'Monocle', 'upm-packages.json');
+const MONOCLE_CONFIG_REL_PATH = path.join('ProjectSettings', 'Monocle.json');
 
 /**
  * Strip single-line, block comments, and trailing commas from JSONC text.
@@ -156,6 +157,92 @@ function findGitRepoRoot(startDir) {
 }
 
 /**
+ * Resolve the active gitDir and shared commonDir (for worktrees/submodules) of a Git repository root.
+ * @param {string} repoRoot
+ * @returns {{ gitDir: string, commonDir: string } | null}
+ */
+function resolveGitDirs(repoRoot) {
+  if (!repoRoot) return null;
+  const dotGit = path.join(repoRoot, '.git');
+  try {
+    const st = fs.statSync(dotGit);
+    let gitDir = null;
+    if (st.isDirectory()) {
+      gitDir = dotGit;
+    } else if (st.isFile()) {
+      const raw = fs.readFileSync(dotGit, 'utf8');
+      const match = /^gitdir:\s*(.+)$/im.exec(raw);
+      if (match && match[1]) {
+        gitDir = path.resolve(repoRoot, match[1].trim());
+      }
+    }
+    if (!gitDir || !fs.existsSync(gitDir)) return null;
+
+    let commonDir = gitDir;
+    const commonDirFile = path.join(gitDir, 'commondir');
+    if (fs.existsSync(commonDirFile)) {
+      const relCommon = fs.readFileSync(commonDirFile, 'utf8').trim();
+      if (relCommon) {
+        const resolvedCommon = path.resolve(gitDir, relCommon);
+        if (fs.existsSync(resolvedCommon)) {
+          commonDir = resolvedCommon;
+        }
+      }
+    }
+    return { gitDir, commonDir };
+  } catch {
+    return null;
+  }
+}
+
+function gitConfigFileHasRemote(configPath) {
+  try {
+    if (!fs.existsSync(configPath)) return false;
+    const content = fs.readFileSync(configPath, 'utf8');
+    const lines = content.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith(';')) continue;
+      if (/^\[\s*remote(?:\s+"[^"]+"|\.[^\]\s]+)\s*\]/i.test(trimmed)) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore unreadable config
+  }
+  return false;
+}
+
+/**
+ * Fast filesystem check for whether a Git repository has at least one configured remote.
+ * Supports standard .git folders, submodules, and git worktrees.
+ * @param {string} repoRoot
+ * @returns {boolean}
+ */
+function hasGitRemote(repoRoot) {
+  const dirs = resolveGitDirs(repoRoot);
+  if (!dirs) return false;
+  if (gitConfigFileHasRemote(path.join(dirs.commonDir, 'config'))) return true;
+  if (dirs.gitDir !== dirs.commonDir && gitConfigFileHasRemote(path.join(dirs.gitDir, 'config'))) {
+    return true;
+  }
+  try {
+    const remotesDir = path.join(dirs.commonDir, 'remotes');
+    if (fs.existsSync(remotesDir) && fs.readdirSync(remotesDir).length > 0) {
+      return true;
+    }
+  } catch {
+    // Ignore unreadable directory
+  }
+  return false;
+}
+
+function loadMonocleConfig(projectRoot) {
+  if (!projectRoot) return null;
+  return readJsonSafe(path.join(projectRoot, MONOCLE_CONFIG_REL_PATH));
+}
+
+/**
  * Locate the Unity project root from a list of workspace folder paths.
  * @param {string[]} folderPaths
  * @returns {string | null}
@@ -286,11 +373,13 @@ function buildPackageEntryFromDisk({
 
   let gitRepoRoot = null;
   let gitRepoRelativePath = null;
+  let gitHasRemote = false;
   if (!isReadOnly) {
     gitRepoRoot = findGitRepoRoot(resolvedPath);
     if (gitRepoRoot) {
       const rel = path.relative(gitRepoRoot, resolvedPath).replace(/\\/g, '/');
       gitRepoRelativePath = rel || '.';
+      gitHasRemote = hasGitRemote(gitRepoRoot);
     }
   }
 
@@ -318,6 +407,7 @@ function buildPackageEntryFromDisk({
     isInSolution: true,
     gitRepoRoot,
     gitRepoRelativePath,
+    gitHasRemote,
     upmGitHash: lockEntry && lockEntry.hash ? String(lockEntry.hash) : null,
     upmGitRevision: null,
     dependencies
@@ -424,20 +514,38 @@ function loadFallbackUpmIndex(projectRoot) {
     return cmp !== 0 ? cmp : a.name.localeCompare(b.name);
   });
 
+  const normProjectRoot = normalizeFsPath(projectRoot);
+  const hostGitRepoRoot = findGitRepoRoot(normProjectRoot);
+  const monocleConfig = loadMonocleConfig(normProjectRoot);
+
   const gitReposByKey = new Map();
   for (const pkg of packages) {
     if (!pkg.isReadOnly && pkg.gitRepoRoot) {
-      gitReposByKey.set(toPathKey(pkg.gitRepoRoot), pkg.gitRepoRoot);
+      const key = toPathKey(pkg.gitRepoRoot);
+      if (!gitReposByKey.has(key)) {
+        gitReposByKey.set(key, {
+          root: pkg.gitRepoRoot,
+          hasRemote: Boolean(pkg.gitHasRemote),
+          isHostProjectRepo: Boolean(hostGitRepoRoot && pathsEqual(pkg.gitRepoRoot, hostGitRepoRoot))
+        });
+      }
     }
   }
+
+  const gitRepositoryDetails = Array.from(gitReposByKey.values()).sort((a, b) =>
+    a.root.localeCompare(b.root)
+  );
 
   return {
     schemaVersion: 1,
     fromUnityIndex: false,
-    projectName: path.basename(projectRoot),
-    projectRoot: normalizeFsPath(projectRoot),
-    solutionFile: resolveSolutionFileName(projectRoot),
-    gitRepositories: Array.from(gitReposByKey.values()).sort(),
+    projectName: path.basename(normProjectRoot),
+    projectRoot: normProjectRoot,
+    hostGitRepoRoot,
+    monocleConfig,
+    solutionFile: resolveSolutionFileName(normProjectRoot),
+    gitRepositories: gitRepositoryDetails.map((d) => d.root),
+    gitRepositoryDetails,
     packages
   };
 }
@@ -474,14 +582,26 @@ function loadUpmIndex(projectRoot) {
 
   // Live fallback snapshot reconciles newly installed/removed packages before Unity finishes domain reload
   const liveFallback = loadFallbackUpmIndex(normRoot);
+  const hostGitRepoRoot = findGitRepoRoot(normRoot);
+  const monocleConfig = loadMonocleConfig(normRoot);
 
   const gitReposByKey = new Map();
+  const registerRepoDetail = (repoRoot, fallbackHasRemote = false) => {
+    if (!repoRoot || !fs.existsSync(repoRoot)) return;
+    const normRepo = normalizeFsPath(repoRoot);
+    const key = toPathKey(normRepo);
+    const detectedRemote = resolveGitDirs(normRepo) ? hasGitRemote(normRepo) : Boolean(fallbackHasRemote);
+    const existing = gitReposByKey.get(key);
+    gitReposByKey.set(key, {
+      root: normRepo,
+      hasRemote: existing ? existing.hasRemote || detectedRemote : detectedRemote,
+      isHostProjectRepo: Boolean(hostGitRepoRoot && pathsEqual(normRepo, hostGitRepoRoot))
+    });
+  };
+
   if (Array.isArray(unityIndex.gitRepositories)) {
     for (const rawRepo of unityIndex.gitRepositories) {
-      if (rawRepo && fs.existsSync(rawRepo)) {
-        const normRepo = normalizeFsPath(rawRepo);
-        gitReposByKey.set(toPathKey(normRepo), normRepo);
-      }
+      registerRepoDetail(rawRepo, false);
     }
   }
 
@@ -519,7 +639,7 @@ function loadUpmIndex(projectRoot) {
         overlaid.dependencies = rawPkg.dependencies;
       }
       if (overlaid.gitRepoRoot) {
-        gitReposByKey.set(toPathKey(overlaid.gitRepoRoot), overlaid.gitRepoRoot);
+        registerRepoDetail(overlaid.gitRepoRoot, overlaid.gitHasRemote);
       }
       seenNames.add(name);
       packages.push(overlaid);
@@ -542,8 +662,12 @@ function loadUpmIndex(projectRoot) {
         gitRepoRelativePath = path.relative(gitRepoRoot, resolvedPath).replace(/\\/g, '/') || '.';
       }
     }
+    let gitHasRemote = false;
     if (!isReadOnly && gitRepoRoot) {
-      gitReposByKey.set(toPathKey(gitRepoRoot), gitRepoRoot);
+      gitHasRemote = resolveGitDirs(gitRepoRoot)
+        ? hasGitRemote(gitRepoRoot)
+        : Boolean(rawPkg.gitHasRemote);
+      registerRepoDetail(gitRepoRoot, gitHasRemote);
     }
 
     const isDirect = directNames
@@ -566,6 +690,7 @@ function loadUpmIndex(projectRoot) {
       isInSolution: rawPkg.isInSolution !== false,
       gitRepoRoot,
       gitRepoRelativePath,
+      gitHasRemote,
       upmGitHash: rawPkg.upmGitHash || null,
       upmGitRevision: rawPkg.upmGitRevision || null,
       dependencies: Array.isArray(rawPkg.dependencies) ? rawPkg.dependencies : []
@@ -577,7 +702,7 @@ function loadUpmIndex(projectRoot) {
     if (seenNames.has(livePkg.name)) continue;
     seenNames.add(livePkg.name);
     if (!livePkg.isReadOnly && livePkg.gitRepoRoot) {
-      gitReposByKey.set(toPathKey(livePkg.gitRepoRoot), livePkg.gitRepoRoot);
+      registerRepoDetail(livePkg.gitRepoRoot, livePkg.gitHasRemote);
     }
     packages.push(livePkg);
   }
@@ -587,15 +712,22 @@ function loadUpmIndex(projectRoot) {
     return cmp !== 0 ? cmp : a.name.localeCompare(b.name);
   });
 
+  const gitRepositoryDetails = Array.from(gitReposByKey.values()).sort((a, b) =>
+    a.root.localeCompare(b.root)
+  );
+
   return {
     schemaVersion: 1,
     fromUnityIndex: true,
     projectName: unityIndex.projectName || path.basename(normRoot),
     projectRoot: normRoot,
+    hostGitRepoRoot,
+    monocleConfig,
     unityVersion: unityIndex.unityVersion || null,
     solutionFile: unityIndex.solutionFile || resolveSolutionFileName(normRoot),
     editorBuiltInPackagesPath: unityIndex.editorBuiltInPackagesPath || null,
-    gitRepositories: Array.from(gitReposByKey.values()).sort(),
+    gitRepositories: gitRepositoryDetails.map((d) => d.root),
+    gitRepositoryDetails,
     packages
   };
 }
@@ -610,6 +742,7 @@ function getUpmStateSignature(projectRoot) {
   if (!projectRoot) return '';
   const candidates = [
     path.join(projectRoot, UPM_INDEX_REL_PATH),
+    path.join(projectRoot, MONOCLE_CONFIG_REL_PATH),
     path.join(projectRoot, 'Packages', 'manifest.json'),
     path.join(projectRoot, 'Packages', 'packages-lock.json')
   ];
@@ -628,6 +761,7 @@ function getUpmStateSignature(projectRoot) {
 
 module.exports = {
   UPM_INDEX_REL_PATH,
+  MONOCLE_CONFIG_REL_PATH,
   IS_CASE_INSENSITIVE_FS,
   stripJsonComments,
   readJsonSafe,
@@ -636,6 +770,8 @@ module.exports = {
   pathsEqual,
   isPathInside,
   findGitRepoRoot,
+  hasGitRemote,
+  loadMonocleConfig,
   locateUnityProjectRoot,
   loadUpmIndex,
   getUpmStateSignature

@@ -53,6 +53,11 @@
           "default": true,
           "description": "Automatically open parent Git repositories of writable UPM packages in VS Code Source Control without adding duplicate workspace folders."
         },
+        "monocle.registerGitRepositoriesWithoutRemotes": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include writable UPM package Git repositories that do not have a configured Git remote in VS Code Source Control. When disabled, local-only package repositories without remotes are kept out of the Source Control panel."
+        },
         "monocle.upmView.defaultLayout": {
           "type": "string",
           "enum": [
@@ -356,7 +361,7 @@
         },
         {
           "command": "monocle.gitFocusScm",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit(\\.|$)/",
           "group": "inline@2"
         },
         {
@@ -406,37 +411,37 @@
         },
         {
           "command": "monocle.gitFocusScm",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit(\\.|$)/",
           "group": "3_git@1"
         },
         {
           "command": "monocle.gitStagePackage",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit(\\.|$)/",
           "group": "3_git@2"
         },
         {
           "command": "monocle.gitUnstagePackage",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit(\\.|$)/",
           "group": "3_git@3"
         },
         {
           "command": "monocle.gitCheckoutBranch",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit(\\.|$)/",
           "group": "3_git@4"
         },
         {
           "command": "monocle.gitPullRepo",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit\\.hasRemote$/",
           "group": "3_git@5"
         },
         {
           "command": "monocle.gitPushRepo",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit\\.hasRemote$/",
           "group": "3_git@6"
         },
         {
           "command": "monocle.gitOpenTerminalAtRepoRoot",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit(\\.|$)/",
           "group": "3_git@7"
         },
         {

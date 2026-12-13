@@ -28,6 +28,7 @@ namespace MoritzWundke.Monocle.Editor
             public bool autoSyncOnSlnGeneration = true;
             public bool includeEmbeddedPackages = true;
             public bool registerGitRepositories = true;
+            public bool registerGitRepositoriesWithoutRemotes = false;
             public bool enforceReadOnlyPackages = true;
             public bool injectUnityAttachLaunchConfig = true;
             public List<string> excludedPackages = new List<string>
@@ -308,6 +309,7 @@ namespace MoritzWundke.Monocle.Editor
                 bool isInSolution = true;
                 string gitRepoRoot = null;
                 string gitRepoRelativePath = null;
+                bool gitHasRemote = false;
 
                 if (!isReadOnly)
                 {
@@ -329,7 +331,9 @@ namespace MoritzWundke.Monocle.Editor
                     if (!string.IsNullOrEmpty(gitRepoRoot))
                     {
                         gitRepoRelativePath = ToWorkspaceRelativePath(gitRepoRoot, resolvedFullPath);
-                        if (config.registerGitRepositories)
+                        gitHasRemote = HasGitRemote(gitRepoRoot);
+                        if (config.registerGitRepositories &&
+                            (gitHasRemote || config.registerGitRepositoriesWithoutRemotes))
                         {
                             gitReposToRegister.Add(gitRepoRoot);
                         }
@@ -367,6 +371,7 @@ namespace MoritzWundke.Monocle.Editor
                     ["isInSolution"] = isInSolution,
                     ["gitRepoRoot"] = gitRepoRoot,
                     ["gitRepoRelativePath"] = gitRepoRelativePath,
+                    ["gitHasRemote"] = gitHasRemote,
                     ["upmGitHash"] = pkg.git?.hash,
                     ["upmGitRevision"] = pkg.git?.revision,
                     ["dependencies"] = depList
@@ -710,6 +715,105 @@ namespace MoritzWundke.Monocle.Editor
                 current = current.Parent;
             }
             return null;
+        }
+
+        private static bool HasGitRemote(string repoRoot)
+        {
+            if (string.IsNullOrEmpty(repoRoot)) return false;
+
+            try
+            {
+                string dotGit = Path.Combine(repoRoot, ".git");
+                string gitDir = null;
+
+                if (Directory.Exists(dotGit))
+                {
+                    gitDir = dotGit;
+                }
+                else if (File.Exists(dotGit))
+                {
+                    foreach (string line in File.ReadLines(dotGit, Encoding.UTF8))
+                    {
+                        string trimmed = line.Trim();
+                        if (trimmed.StartsWith("gitdir:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string rawTarget = trimmed.Substring("gitdir:".Length).Trim();
+                            if (!string.IsNullOrEmpty(rawTarget))
+                            {
+                                string adjusted = rawTarget
+                                    .Replace('\\', Path.DirectorySeparatorChar)
+                                    .Replace('/', Path.DirectorySeparatorChar);
+                                gitDir = Path.GetFullPath(Path.Combine(repoRoot, adjusted));
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrEmpty(gitDir) || !Directory.Exists(gitDir)) return false;
+
+                string commonDir = gitDir;
+                string commonDirFile = Path.Combine(gitDir, "commondir");
+                if (File.Exists(commonDirFile))
+                {
+                    string relCommon = File.ReadAllText(commonDirFile, Encoding.UTF8).Trim();
+                    if (!string.IsNullOrEmpty(relCommon))
+                    {
+                        string adjusted = relCommon
+                            .Replace('\\', Path.DirectorySeparatorChar)
+                            .Replace('/', Path.DirectorySeparatorChar);
+                        string resolvedCommon = Path.GetFullPath(Path.Combine(gitDir, adjusted));
+                        if (Directory.Exists(resolvedCommon))
+                        {
+                            commonDir = resolvedCommon;
+                        }
+                    }
+                }
+
+                if (GitConfigFileHasRemote(Path.Combine(commonDir, "config"))) return true;
+                if (!string.Equals(gitDir, commonDir, PathStringComparison) &&
+                    GitConfigFileHasRemote(Path.Combine(gitDir, "config")))
+                {
+                    return true;
+                }
+
+                string remotesDir = Path.Combine(commonDir, "remotes");
+                if (Directory.Exists(remotesDir) && Directory.EnumerateFiles(remotesDir).Any())
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Treat unreadable git metadata as having no remote
+            }
+
+            return false;
+        }
+
+        private static bool GitConfigFileHasRemote(string configPath)
+        {
+            if (!File.Exists(configPath)) return false;
+
+            foreach (string rawLine in File.ReadLines(configPath, Encoding.UTF8))
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0 || line[0] == '#' || line[0] == ';') continue;
+                if (line[0] != '[') continue;
+
+                int closeIdx = line.IndexOf(']');
+                if (closeIdx <= 1) continue;
+
+                string header = line.Substring(1, closeIdx - 1).Trim();
+                if (header.StartsWith("remote", StringComparison.OrdinalIgnoreCase) &&
+                    header.Length > "remote".Length &&
+                    (char.IsWhiteSpace(header["remote".Length]) || header["remote".Length] == '.'))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static string BuildVsixArchive(string projectRoot, string extSourceDir, out string extVersion)

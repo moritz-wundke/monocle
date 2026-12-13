@@ -5,7 +5,8 @@ const {
   normalizeFsPath,
   toPathKey,
   pathsEqual,
-  isPathInside
+  isPathInside,
+  hasGitRemote
 } = require('./upmIndexLoader');
 
 function execGit(gitBinary, repoRoot, args) {
@@ -151,10 +152,22 @@ class GitBridge {
 
     /** @type {any | null} */
     this._gitApi = null;
+    /** @type {any | null} */
+    this._unityMonocleConfig = null;
+    /** @type {Map<string, { root: string, hasRemote: boolean, isHostProjectRepo: boolean }>} pathKey -> entry */
+    this._knownRepoEntries = new Map();
     /** @type {Map<string, string>} pathKey -> normalized fsPath */
     this._desiredRepoRoots = new Map();
+    /** @type {Map<string, string>} pathKey -> normalized fsPath */
+    this._excludedRepoRoots = new Map();
+    /** @type {Set<string>} pathKey */
+    this._manuallyOpenedKeys = new Set();
+    /** @type {Set<string>} pathKey */
+    this._closedOnceByPolicy = new Set();
     /** @type {Set<string>} pathKey */
     this._openingNow = new Set();
+    /** @type {Set<string>} pathKey */
+    this._closingNow = new Set();
     /** @type {Map<string, vscode.Disposable>} pathKey -> disposable */
     this._repoWatchers = new Map();
     /** @type {Map<string, ReturnType<typeof parsePorcelainStatus>>} pathKey -> status */
@@ -187,7 +200,13 @@ class GitBridge {
         this._gitApi.onDidOpenRepository((repo) => {
           this._watchRepository(repo);
           if (repo && repo.rootUri) {
-            this._refreshCliStatusForRepo(normalizeFsPath(repo.rootUri.fsPath));
+            const normRoot = normalizeFsPath(repo.rootUri.fsPath);
+            const key = toPathKey(normRoot);
+            if (this._excludedRepoRoots.has(key) && !this._closedOnceByPolicy.has(key)) {
+              this._closeExcludedRepositories();
+            } else {
+              this._refreshCliStatusForRepo(normRoot);
+            }
           }
           this._scheduleEmit();
         }),
@@ -206,7 +225,7 @@ class GitBridge {
         this._disposables.push(
           this._gitApi.onDidChangeState((state) => {
             if (state === 'initialized') {
-              this._openPendingRepositories();
+              this._applyRepositoryPolicy();
             }
           })
         );
@@ -216,10 +235,136 @@ class GitBridge {
         this._watchRepository(repo);
       }
 
-      await this._openPendingRepositories();
+      await this._applyRepositoryPolicy();
     } catch {
       // Built-in vscode.git unavailable or disabled; direct CLI fallback still works
     }
+  }
+
+  /**
+   * Reset one-shot close/manual-open tracking when Git registration settings are toggled.
+   */
+  resetPolicyState() {
+    this._closedOnceByPolicy.clear();
+    this._manuallyOpenedKeys.clear();
+  }
+
+  _getEffectiveGitSettings() {
+    const config = vscode.workspace.getConfiguration('monocle');
+
+    const regInspect = config.inspect('registerGitRepositories');
+    const hasExplicitReg = Boolean(
+      regInspect &&
+        (regInspect.workspaceFolderValue !== undefined ||
+          regInspect.workspaceValue !== undefined ||
+          regInspect.globalValue !== undefined)
+    );
+    const registerGitRepositories = hasExplicitReg
+      ? Boolean(config.get('registerGitRepositories', true))
+      : this._unityMonocleConfig &&
+          typeof this._unityMonocleConfig.registerGitRepositories === 'boolean'
+        ? this._unityMonocleConfig.registerGitRepositories
+        : Boolean(config.get('registerGitRepositories', true));
+
+    const noRemoteInspect = config.inspect('registerGitRepositoriesWithoutRemotes');
+    const hasExplicitNoRemote = Boolean(
+      noRemoteInspect &&
+        (noRemoteInspect.workspaceFolderValue !== undefined ||
+          noRemoteInspect.workspaceValue !== undefined ||
+          noRemoteInspect.globalValue !== undefined)
+    );
+    const registerGitRepositoriesWithoutRemotes = hasExplicitNoRemote
+      ? Boolean(config.get('registerGitRepositoriesWithoutRemotes', false))
+      : this._unityMonocleConfig &&
+          typeof this._unityMonocleConfig.registerGitRepositoriesWithoutRemotes === 'boolean'
+        ? this._unityMonocleConfig.registerGitRepositoriesWithoutRemotes
+        : Boolean(config.get('registerGitRepositoriesWithoutRemotes', false));
+
+    return {
+      registerGitRepositories,
+      registerGitRepositoriesWithoutRemotes
+    };
+  }
+
+  _recomputeDesiredAndExcluded() {
+    this._desiredRepoRoots.clear();
+    this._excludedRepoRoots.clear();
+
+    const {
+      registerGitRepositories,
+      registerGitRepositoriesWithoutRemotes
+    } = this._getEffectiveGitSettings();
+
+    for (const [key, entry] of this._knownRepoEntries.entries()) {
+      const manuallyOpened = this._manuallyOpenedKeys.has(key);
+      if (manuallyOpened) {
+        this._desiredRepoRoots.set(key, entry.root);
+        continue;
+      }
+
+      const eligibleByRemote =
+        entry.hasRemote || registerGitRepositoriesWithoutRemotes || entry.isHostProjectRepo;
+
+      if (registerGitRepositories && eligibleByRemote) {
+        this._desiredRepoRoots.set(key, entry.root);
+      } else if (!eligibleByRemote && !entry.isHostProjectRepo) {
+        this._excludedRepoRoots.set(key, entry.root);
+      }
+    }
+  }
+
+  async _applyRepositoryPolicy() {
+    this._recomputeDesiredAndExcluded();
+    await Promise.all([this._openPendingRepositories(), this._closeExcludedRepositories()]);
+  }
+
+  /**
+   * Synchronize writable UPM package Git repositories from the loaded UPM index,
+   * opening eligible repositories and keeping remote-less package repositories out of Source Control when configured.
+   * @param {any} indexData
+   */
+  async syncFromIndex(indexData) {
+    const nextUnityCfg = (indexData && indexData.monocleConfig) || null;
+    const prevReg =
+      this._unityMonocleConfig && this._unityMonocleConfig.registerGitRepositories;
+    const prevNoRemote =
+      this._unityMonocleConfig && this._unityMonocleConfig.registerGitRepositoriesWithoutRemotes;
+    const nextReg = nextUnityCfg && nextUnityCfg.registerGitRepositories;
+    const nextNoRemote = nextUnityCfg && nextUnityCfg.registerGitRepositoriesWithoutRemotes;
+    if (prevReg !== nextReg || prevNoRemote !== nextNoRemote) {
+      this._closedOnceByPolicy.clear();
+    }
+    this._unityMonocleConfig = nextUnityCfg;
+
+    this._knownRepoEntries.clear();
+    const details = (indexData && indexData.gitRepositoryDetails) || null;
+    if (Array.isArray(details)) {
+      for (const item of details) {
+        if (!item || !item.root) continue;
+        const norm = normalizeFsPath(item.root);
+        const key = toPathKey(norm);
+        this._knownRepoEntries.set(key, {
+          root: norm,
+          hasRemote: Boolean(item.hasRemote),
+          isHostProjectRepo: Boolean(item.isHostProjectRepo)
+        });
+      }
+    } else if (indexData && Array.isArray(indexData.gitRepositories)) {
+      const hostRoot = indexData.hostGitRepoRoot || null;
+      for (const raw of indexData.gitRepositories) {
+        if (!raw) continue;
+        const norm = normalizeFsPath(raw);
+        const key = toPathKey(norm);
+        this._knownRepoEntries.set(key, {
+          root: norm,
+          hasRemote: hasGitRemote(norm),
+          isHostProjectRepo: Boolean(hostRoot && pathsEqual(norm, hostRoot))
+        });
+      }
+    }
+
+    this._recomputeDesiredAndExcluded();
+    await Promise.all([this._applyRepositoryPolicy(), this._refreshAllCliStatuses()]);
   }
 
   /**
@@ -227,13 +372,42 @@ class GitBridge {
    * @param {string[]} repoRoots
    */
   async syncRepositories(repoRoots) {
-    this._desiredRepoRoots.clear();
+    this._knownRepoEntries.clear();
     for (const raw of repoRoots || []) {
       if (!raw) continue;
       const norm = normalizeFsPath(raw);
-      this._desiredRepoRoots.set(toPathKey(norm), norm);
+      this._knownRepoEntries.set(toPathKey(norm), {
+        root: norm,
+        hasRemote: hasGitRemote(norm),
+        isHostProjectRepo: false
+      });
     }
-    await Promise.all([this._openPendingRepositories(), this._refreshAllCliStatuses()]);
+    await Promise.all([this._applyRepositoryPolicy(), this._refreshAllCliStatuses()]);
+  }
+
+  /**
+   * Explicitly open a specific package's Git repository on user request (e.g. "Git: Show in Source Control"),
+   * even if remote-less repositories are hidden by default.
+   * @param {string} repoRoot
+   */
+  async openRepositoryExplicit(repoRoot) {
+    if (!repoRoot) return;
+    const norm = normalizeFsPath(repoRoot);
+    const key = toPathKey(norm);
+    this._manuallyOpenedKeys.add(key);
+    this._closedOnceByPolicy.delete(key);
+    if (!this._knownRepoEntries.has(key)) {
+      this._knownRepoEntries.set(key, {
+        root: norm,
+        hasRemote: hasGitRemote(norm),
+        isHostProjectRepo: false
+      });
+    }
+    this._recomputeDesiredAndExcluded();
+    await Promise.all([
+      this._openPendingRepositories(true),
+      this._refreshCliStatusForRepo(norm)
+    ]);
   }
 
   /**
@@ -246,10 +420,10 @@ class GitBridge {
 
     let bestRoot = null;
     let bestLen = -1;
-    for (const repoRoot of this._desiredRepoRoots.values()) {
-      if (isPathInside(normPath, repoRoot) && repoRoot.length > bestLen) {
-        bestRoot = repoRoot;
-        bestLen = repoRoot.length;
+    for (const entry of this._knownRepoEntries.values()) {
+      if (isPathInside(normPath, entry.root) && entry.root.length > bestLen) {
+        bestRoot = entry.root;
+        bestLen = entry.root.length;
       }
     }
 
@@ -269,10 +443,22 @@ class GitBridge {
 
   async _refreshAllCliStatuses() {
     const tasks = [];
-    for (const repoRoot of this._desiredRepoRoots.values()) {
-      tasks.push(this._refreshCliStatusForRepo(repoRoot));
+    for (const entry of this._knownRepoEntries.values()) {
+      tasks.push(this._refreshCliStatusForRepo(entry.root));
     }
     await Promise.all(tasks);
+  }
+
+  async _verifyHasRemoteViaCli(repoRoot) {
+    if (hasGitRemote(repoRoot)) {
+      return true;
+    }
+    try {
+      const stdout = await execGit(this._getGitExecutable(), repoRoot, ['remote']);
+      return String(stdout || '').trim().length > 0;
+    } catch {
+      return false;
+    }
   }
 
   async _refreshCliStatusForRepo(repoRoot) {
@@ -282,15 +468,28 @@ class GitBridge {
 
     this._cliRefreshing.add(key);
     try {
-      const stdout = await execGit(this._getGitExecutable(), repoRoot, [
-        'status',
-        '--porcelain=v1',
-        '-b',
-        '-z',
-        '-uall'
+      const [stdout, cliHasRemote] = await Promise.all([
+        execGit(this._getGitExecutable(), repoRoot, [
+          'status',
+          '--porcelain=v1',
+          '-b',
+          '-z',
+          '-uall'
+        ]),
+        this._verifyHasRemoteViaCli(repoRoot)
       ]);
       const parsed = parsePorcelainStatus(repoRoot, stdout);
       this._cliStatusCache.set(key, parsed);
+
+      const entry = this._knownRepoEntries.get(key);
+      if (entry && entry.hasRemote !== cliHasRemote) {
+        entry.hasRemote = cliHasRemote;
+        if (!cliHasRemote) {
+          this._closedOnceByPolicy.delete(key);
+        }
+        this._applyRepositoryPolicy();
+      }
+
       this._scheduleEmit();
     } catch {
       // Non-git path or git binary unavailable
@@ -299,17 +498,18 @@ class GitBridge {
     }
   }
 
-  async _openPendingRepositories() {
+  async _openPendingRepositories(allowWhenRegisterDisabled = false) {
     if (!this._gitApi) return;
 
-    const config = vscode.workspace.getConfiguration('monocle');
-    if (!config.get('registerGitRepositories', true)) return;
+    const { registerGitRepositories } = this._getEffectiveGitSettings();
+    if (!registerGitRepositories && !allowWhenRegisterDisabled) return;
 
     if (this._gitApi.state && this._gitApi.state !== 'initialized') {
       return;
     }
 
     for (const [key, repoRoot] of this._desiredRepoRoots.entries()) {
+      if (!registerGitRepositories && !this._manuallyOpenedKeys.has(key)) continue;
       if (this._hasExactRepository(repoRoot)) continue;
       if (this._openingNow.has(key)) continue;
 
@@ -323,6 +523,40 @@ class GitBridge {
         // Ignore non-git or inaccessible paths
       } finally {
         this._openingNow.delete(key);
+      }
+    }
+    this._scheduleEmit();
+  }
+
+  async _closeExcludedRepositories() {
+    if (!this._gitApi) return;
+
+    for (const [key, repoRoot] of this._excludedRepoRoots.entries()) {
+      if (this._closedOnceByPolicy.has(key) || this._closingNow.has(key)) continue;
+      if (!this._findExactRepository(repoRoot)) continue;
+
+      const actuallyHasRemote = await this._verifyHasRemoteViaCli(repoRoot);
+      if (actuallyHasRemote) {
+        const entry = this._knownRepoEntries.get(key);
+        if (entry) {
+          entry.hasRemote = true;
+          this._recomputeDesiredAndExcluded();
+        }
+        continue;
+      }
+
+      if (this._closedOnceByPolicy.has(key) || this._closingNow.has(key)) continue;
+      const liveRepo = this._findExactRepository(repoRoot);
+      if (!liveRepo || !liveRepo.rootUri) continue;
+
+      this._closingNow.add(key);
+      this._closedOnceByPolicy.add(key);
+      try {
+        await vscode.commands.executeCommand('git.close', liveRepo.rootUri);
+      } catch {
+        // Ignore if git.close fails
+      } finally {
+        this._closingNow.delete(key);
       }
     }
     this._scheduleEmit();
@@ -377,7 +611,14 @@ class GitBridge {
 
     const expectedRoot = normalizeFsPath(pkg.gitRepoRoot);
     const repoKey = toPathKey(expectedRoot);
+    const knownEntry = this._knownRepoEntries.get(repoKey);
     const repo = this._findExactRepository(expectedRoot);
+    const hasRemote = knownEntry
+      ? knownEntry.hasRemote
+      : Boolean(
+          (repo && repo.state && Array.isArray(repo.state.remotes) && repo.state.remotes.length > 0) ||
+            pkg.gitHasRemote
+        );
     const cliStatus = this._cliStatusCache.get(repoKey) || null;
     const isMonorepoSubfolder = !pathsEqual(expectedRoot, pkg.resolvedPath);
 
@@ -416,6 +657,7 @@ class GitBridge {
 
       return {
         hasRepo: true,
+        hasRemote,
         isLoaded: true,
         repo,
         repoRoot: expectedRoot,
@@ -445,6 +687,7 @@ class GitBridge {
 
       return {
         hasRepo: true,
+        hasRemote,
         isLoaded: true,
         repo: repo || null,
         repoRoot: expectedRoot,
@@ -462,6 +705,7 @@ class GitBridge {
 
     return {
       hasRepo: true,
+      hasRemote,
       isLoaded: false,
       repoRoot: expectedRoot,
       isMonorepoSubfolder,
@@ -478,7 +722,7 @@ class GitBridge {
 
   async focusScm(pkg) {
     if (pkg && pkg.gitRepoRoot) {
-      await this.syncRepositories([pkg.gitRepoRoot]);
+      await this.openRepositoryExplicit(pkg.gitRepoRoot);
     }
     await vscode.commands.executeCommand('workbench.view.scm');
   }
@@ -527,7 +771,7 @@ class GitBridge {
 
   async checkoutBranch(pkg) {
     if (!pkg || !pkg.gitRepoRoot) return;
-    await this.syncRepositories([pkg.gitRepoRoot]);
+    await this.openRepositoryExplicit(pkg.gitRepoRoot);
     const repo = this._findExactRepository(pkg.gitRepoRoot);
     if (repo) {
       await vscode.commands.executeCommand('git.checkout', repo.rootUri);
@@ -538,7 +782,7 @@ class GitBridge {
 
   async pullRepository(pkg) {
     if (!pkg || !pkg.gitRepoRoot) return;
-    await this.syncRepositories([pkg.gitRepoRoot]);
+    await this.openRepositoryExplicit(pkg.gitRepoRoot);
     const repo = this._findExactRepository(pkg.gitRepoRoot);
     if (repo && typeof repo.pull === 'function') {
       try {
@@ -555,7 +799,7 @@ class GitBridge {
 
   async pushRepository(pkg) {
     if (!pkg || !pkg.gitRepoRoot) return;
-    await this.syncRepositories([pkg.gitRepoRoot]);
+    await this.openRepositoryExplicit(pkg.gitRepoRoot);
     const repo = this._findExactRepository(pkg.gitRepoRoot);
     if (repo && typeof repo.push === 'function') {
       try {

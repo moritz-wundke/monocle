@@ -493,7 +493,13 @@ class UpmTreeProvider {
 
     const rwTag = pkg.isReadOnly ? 'readonly' : 'writable';
     const embedTag = isEmbeddable ? 'embeddable' : 'nonEmbeddable';
-    const gitTag = !pkg.isReadOnly && pkg.gitRepoRoot ? 'hasGit' : 'noGit';
+    const hasRemote = gitStatus ? Boolean(gitStatus.hasRemote) : Boolean(pkg.gitHasRemote);
+    const gitTag =
+      !pkg.isReadOnly && pkg.gitRepoRoot
+        ? hasRemote
+          ? 'hasGit.hasRemote'
+          : 'hasGit.noRemote'
+        : 'noGit';
     item.contextValue = `upmPackage.${rwTag}.${embedTag}.${gitTag}`;
 
     item.tooltip = this._buildPackageTooltip(pkg, gitStatus, isEmbeddable);
@@ -522,7 +528,8 @@ class UpmTreeProvider {
 
     if (gitStatus && gitStatus.hasRepo) {
       const branchLabel = gitStatus.branch ? `\`${gitStatus.branch}\`` : '*(loading...)*';
-      md.appendMarkdown(`- **Git Branch:** $(git-branch) ${branchLabel}\n`);
+      const remoteNote = gitStatus.hasRemote === false ? ' *(local-only, no remote)*' : '';
+      md.appendMarkdown(`- **Git Branch:** $(git-branch) ${branchLabel}${remoteNote}\n`);
       if (gitStatus.isLoaded) {
         const pkgChanges = gitStatus.totalPackageChanges;
         const repoExtra =

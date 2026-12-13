@@ -97,7 +97,7 @@ async function activate(context) {
     decorationProvider.refreshAll();
     updateViewSummary(indexData);
 
-    await gitBridge.syncRepositories(indexData.gitRepositories || []);
+    await gitBridge.syncFromIndex(indexData);
   };
 
   const checkAndReloadIfChanged = () => {
@@ -272,10 +272,14 @@ async function activate(context) {
           .get('upmView.showMetaFiles', false);
         treeProvider.setShowMetaFiles(show);
       }
-      if (e.affectsConfiguration('monocle.registerGitRepositories')) {
+      if (
+        e.affectsConfiguration('monocle.registerGitRepositories') ||
+        e.affectsConfiguration('monocle.registerGitRepositoriesWithoutRemotes')
+      ) {
+        gitBridge.resetPolicyState();
         const idx = treeProvider.getIndex();
-        if (idx && idx.gitRepositories) {
-          gitBridge.syncRepositories(idx.gitRepositories);
+        if (idx) {
+          gitBridge.syncFromIndex(idx);
         }
       }
     }),
@@ -377,14 +381,15 @@ function setupUpmWatchers(context, getUnityRoot, reloadUpmModel, checkAndReloadI
     }, delayMs);
   };
 
-  // 1. Workspace watchers for non-excluded files (.slnx/.sln, packages-lock.json, embedded package.json, manifest.json)
+  // 1. Workspace watchers for non-excluded files (.slnx/.sln, packages-lock.json, embedded package.json, manifest.json, Monocle.json)
   const lockWatcher = vscode.workspace.createFileSystemWatcher('**/Packages/packages-lock.json');
   const embeddedPkgWatcher = vscode.workspace.createFileSystemWatcher('**/Packages/*/package.json');
+  const monocleCfgWatcher = vscode.workspace.createFileSystemWatcher('**/ProjectSettings/Monocle.json');
   const slnxWatcher = vscode.workspace.createFileSystemWatcher('**/*.slnx');
   const slnWatcher = vscode.workspace.createFileSystemWatcher('**/*.sln');
   const manifestWatcher = vscode.workspace.createFileSystemWatcher('**/Packages/manifest.json');
 
-  for (const w of [lockWatcher, embeddedPkgWatcher, slnxWatcher, slnWatcher]) {
+  for (const w of [lockWatcher, embeddedPkgWatcher, monocleCfgWatcher, slnxWatcher, slnWatcher]) {
     w.onDidChange(() => scheduleReload(), null, context.subscriptions);
     w.onDidCreate(() => scheduleReload(), null, context.subscriptions);
     w.onDidDelete(() => scheduleReload(), null, context.subscriptions);
