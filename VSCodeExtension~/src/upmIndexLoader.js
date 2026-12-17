@@ -693,7 +693,8 @@ function loadUpmIndex(projectRoot) {
       gitHasRemote,
       upmGitHash: rawPkg.upmGitHash || null,
       upmGitRevision: rawPkg.upmGitRevision || null,
-      dependencies: Array.isArray(rawPkg.dependencies) ? rawPkg.dependencies : []
+      dependencies: Array.isArray(rawPkg.dependencies) ? rawPkg.dependencies : [],
+      assemblies: Array.isArray(rawPkg.assemblies) ? rawPkg.assemblies : []
     });
   }
 
@@ -717,7 +718,7 @@ function loadUpmIndex(projectRoot) {
   );
 
   return {
-    schemaVersion: 1,
+    schemaVersion: unityIndex.schemaVersion || 1,
     fromUnityIndex: true,
     projectName: unityIndex.projectName || path.basename(normRoot),
     projectRoot: normRoot,
@@ -728,7 +729,8 @@ function loadUpmIndex(projectRoot) {
     editorBuiltInPackagesPath: unityIndex.editorBuiltInPackagesPath || null,
     gitRepositories: gitRepositoryDetails.map((d) => d.root),
     gitRepositoryDetails,
-    packages
+    packages,
+    assemblies: Array.isArray(unityIndex.assemblies) ? unityIndex.assemblies : null
   };
 }
 

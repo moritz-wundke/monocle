@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Unity Package Manifest (package.json)",
+  "description": "Unity Package Manager (UPM) package manifest.",
+  "type": "object",
+  "required": ["name", "version"],
+  "additionalProperties": true,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(\\.[a-z0-9]+(-[a-z0-9]+)*)+$",
+      "description": "Reverse-domain UPM package identifier (e.g. 'com.company.package-name')."
+    },
+    "version": {
+      "type": "string",
+      "description": "Semantic Version (SemVer) of the package (e.g. '1.0.0')."
+    },
+    "displayName": {
+      "type": "string",
+      "description": "User-friendly package title displayed in Unity Package Manager."
+    },
+    "description": {
+      "type": "string",
+      "description": "Summary of the package shown in Unity Package Manager."
+    },
+    "unity": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "description": "Minimum supported Unity major.minor version (e.g. '2022.3' or '6000.0')."
+    },
+    "unityRelease": {
+      "type": "string",
+      "description": "Minimum Unity patch release (e.g. '0b4' or '12f1')."
+    },
+    "dependencies": {
+      "type": "object",
+      "description": "Required UPM package dependencies mapped from package ID to SemVer version.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "keywords": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "author": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "email": { "type": "string" },
+            "url": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "documentationUrl": { "type": "string" },
+    "changelogUrl": { "type": "string" },
+    "licensesUrl": { "type": "string" },
+    "license": { "type": "string" },
+    "hideInEditor": { "type": "boolean" },
+    "samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["displayName", "path"],
+        "properties": {
+          "displayName": { "type": "string" },
+          "description": { "type": "string" },
+          "path": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Unity Assembly Definition (.asmdef)",
+  "description": "Defines a Unity C# compilation assembly boundary, platform targets, and references.",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": true,
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique name of the compiled C# assembly (should match the .asmdef file name)."
+    },
+    "rootNamespace": {
+      "type": "string",
+      "description": "Default root C# namespace for scripts created inside this assembly."
+    },
+    "references": {
+      "type": "array",
+      "description": "Other Assembly Definitions referenced by this assembly (by assembly name or 'GUID:<32-hex>').",
+      "items": {
+        "type": "string"
+      }
+    },
+    "includePlatforms": {
+      "type": "array",
+      "description": "If non-empty, only compile this assembly for the listed Unity platforms (e.g. ['Editor']). Cannot be combined with excludePlatforms.",
+      "items": {
+        "$ref": "#/definitions/unityPlatform"
+      }
+    },
+    "excludePlatforms": {
+      "type": "array",
+      "description": "Exclude this assembly when compiling for the listed Unity platforms. Cannot be combined with includePlatforms.",
+      "items": {
+        "$ref": "#/definitions/unityPlatform"
+      }
+    },
+    "allowUnsafeCode": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enable C# 'unsafe' blocks and pointer arithmetic (/unsafe) in this assembly."
+    },
+    "overrideReferences": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, only explicitly listed precompiledReferences (.dll plugins) are referenced instead of all project plugins."
+    },
+    "precompiledReferences": {
+      "type": "array",
+      "description": "Explicit precompiled .dll filenames (e.g. 'nunit.framework.dll') referenced when overrideReferences is true.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "autoReferenced": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether predefined Unity assemblies (Assembly-CSharp / Assembly-CSharp-Editor) automatically reference this assembly."
+    },
+    "defineConstraints": {
+      "type": "array",
+      "description": "Preprocessor symbol constraints (e.g. 'UNITY_INCLUDE_TESTS', '!UNITY_SERVER') that must all be satisfied for this assembly to compile.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "versionDefines": {
+      "type": "array",
+      "description": "Conditionally define C# preprocessor symbols based on installed UPM package or Unity versions.",
+      "items": {
+        "type": "object",
+        "required": ["name", "define"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "UPM package name (e.g. 'com.unity.inputsystem') or 'Unity'."
+          },
+          "expression": {
+            "type": "string",
+            "description": "SemVer range expression (e.g. '1.4.0' or '[1.0.0,2.0.0)'). Leave empty to match any installed version."
+          },
+          "define": {
+            "type": "string",
+            "description": "C# scripting define symbol emitted when the version expression matches."
+          }
+        }
+      }
+    },
+    "noEngineReferences": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, omits automatic references to UnityEngine.dll and UnityEditor.dll (pure .NET assembly)."
+    },
+    "optionalUnityReferences": {
+      "type": "array",
+      "description": "Legacy Unity optional references (e.g. 'TestAssemblies').",
+      "items": {
+        "type": "string",
+        "enum": ["TestAssemblies"]
+      }
+    }
+  },
+  "definitions": {
+    "unityPlatform": {
+      "type": "string",
+      "anyOf": [
+        {
+          "enum": [
+            "Editor",
+            "Android",
+            "iOS",
+            "macOSStandalone",
+            "WindowsStandalone32",
+            "WindowsStandalone64",
+            "WindowsStandalone32Server",
+            "WindowsStandalone64Server",
+            "WindowsStandaloneARM64",
+            "WindowsStandaloneARM64Server",
+            "LinuxStandalone64",
+            "LinuxStandalone64Server",
+            "macOSStandaloneServer",
+            "WebGL",
+            "WSA",
+            "PS4",
+            "PS5",
+            "XboxOne",
+            "GameCoreXboxOne",
+            "GameCoreScarlett",
+            "Switch",
+            "tvOS",
+            "VisionOS",
+            "EmbeddedLinux",
+            "QNX"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

@@ -188,7 +188,7 @@ namespace MoritzWundke.Monocle.Editor
                 foreach (var pkg in targetPkgs)
                 {
                     string[] asmdefs = Directory.Exists(pkg.resolvedPath)
-                        ? Directory.GetFiles(pkg.resolvedPath, "*.asmdef", SearchOption.AllDirectories)
+                        ? EnumerateActiveAsmdefFiles(pkg.resolvedPath).ToArray()
                         : Array.Empty<string>();
 
                     if (asmdefs.Length == 0)
@@ -297,7 +297,28 @@ namespace MoritzWundke.Monocle.Editor
             int missingCsprojWarnings = 0;
             var gitReposToRegister = new HashSet<string>(PathStringComparer);
             var indexPackageEntries = new List<object>(packages.Length);
+            var allAssemblyEntries = new List<object>();
             var mountedPackages = new List<(Dictionary<string, object> folder, bool isReadOnly, bool isDirect, string displayName, string name)>();
+
+            // Discover project assemblies inside Assets/ (skipping Unity-ignored *~ and .* folders)
+            string assetsRoot = NormalizePath(Application.dataPath);
+            if (Directory.Exists(assetsRoot))
+            {
+                foreach (string asmPath in EnumerateActiveAsmdefFiles(assetsRoot))
+                {
+                    Dictionary<string, object> asmEntry = BuildAssemblyMetadataEntry(
+                        asmPath,
+                        projectRoot,
+                        packageName: null,
+                        packageDisplayName: "Assets",
+                        isReadOnly: false,
+                        isProjectAsset: true);
+                    if (asmEntry != null)
+                    {
+                        allAssemblyEntries.Add(asmEntry);
+                    }
+                }
+            }
 
             foreach (UnityEditor.PackageManager.PackageInfo pkg in packages)
             {
@@ -309,25 +330,39 @@ namespace MoritzWundke.Monocle.Editor
                 bool isModule = string.Equals(pkg.type, "module", StringComparison.OrdinalIgnoreCase) ||
                                 pkg.name.StartsWith("com.unity.modules.", StringComparison.OrdinalIgnoreCase);
 
-                bool hasAsmdef = false;
+                string displayName = !string.IsNullOrWhiteSpace(pkg.displayName) ? pkg.displayName : pkg.name;
+                string[] asmdefs = isModule ? Array.Empty<string>() : EnumerateActiveAsmdefFiles(resolvedFullPath).ToArray();
+                bool hasAsmdef = asmdefs.Length > 0;
                 bool isInSolution = true;
                 string gitRepoRoot = null;
                 string gitRepoRelativePath = null;
                 bool gitHasRemote = false;
 
+                var pkgAssemblyEntries = new List<object>(asmdefs.Length);
+                foreach (string asmPath in asmdefs)
+                {
+                    Dictionary<string, object> asmEntry = BuildAssemblyMetadataEntry(
+                        asmPath,
+                        projectRoot,
+                        packageName: pkg.name,
+                        packageDisplayName: displayName,
+                        isReadOnly: isReadOnly,
+                        isProjectAsset: false);
+                    if (asmEntry != null)
+                    {
+                        pkgAssemblyEntries.Add(asmEntry);
+                        allAssemblyEntries.Add(asmEntry);
+                    }
+                }
+
                 if (!isReadOnly)
                 {
-                    if (!string.IsNullOrEmpty(slnText))
+                    if (!string.IsNullOrEmpty(slnText) && hasAsmdef)
                     {
-                        string[] asmdefs = Directory.GetFiles(resolvedFullPath, "*.asmdef", SearchOption.AllDirectories);
-                        hasAsmdef = asmdefs.Length > 0;
-                        if (hasAsmdef)
+                        isInSolution = asmdefs.Any(a => IsAsmdefInSolution(a, slnText));
+                        if (!isInSolution && !IsPackageExcluded(pkg.name, config.excludedPackages))
                         {
-                            isInSolution = asmdefs.Any(a => IsAsmdefInSolution(a, slnText));
-                            if (!isInSolution && !IsPackageExcluded(pkg.name, config.excludedPackages))
-                            {
-                                missingCsprojWarnings++;
-                            }
+                            missingCsprojWarnings++;
                         }
                     }
 
@@ -358,7 +393,6 @@ namespace MoritzWundke.Monocle.Editor
                     }
                 }
 
-                string displayName = !string.IsNullOrWhiteSpace(pkg.displayName) ? pkg.displayName : pkg.name;
                 indexPackageEntries.Add(new Dictionary<string, object>
                 {
                     ["name"] = pkg.name,
@@ -378,7 +412,8 @@ namespace MoritzWundke.Monocle.Editor
                     ["gitHasRemote"] = gitHasRemote,
                     ["upmGitHash"] = pkg.git?.hash,
                     ["upmGitRevision"] = pkg.git?.revision,
-                    ["dependencies"] = depList
+                    ["dependencies"] = depList,
+                    ["assemblies"] = pkgAssemblyEntries
                 });
 
                 // Decide whether to mount as a top-level folder in .code-workspace so it appears in
@@ -486,14 +521,15 @@ namespace MoritzWundke.Monocle.Editor
             var sortedGitRepos = gitReposToRegister.OrderBy(r => r, StringComparer.OrdinalIgnoreCase).Cast<object>().ToList();
             var indexRootObj = new Dictionary<string, object>
             {
-                ["schemaVersion"] = 1,
+                ["schemaVersion"] = 2,
                 ["projectName"] = projectName,
                 ["projectRoot"] = projectRoot,
                 ["unityVersion"] = Application.unityVersion,
                 ["solutionFile"] = slnFileName,
                 ["editorBuiltInPackagesPath"] = Directory.Exists(builtInPackagesRoot) ? builtInPackagesRoot : null,
                 ["gitRepositories"] = sortedGitRepos,
-                ["packages"] = indexPackageEntries
+                ["packages"] = indexPackageEntries,
+                ["assemblies"] = allAssemblyEntries
             };
 
             string serializedIndex = MiniJson.Serialize(indexRootObj, pretty: true) + "\n";
@@ -643,6 +679,195 @@ namespace MoritzWundke.Monocle.Editor
             return slnText.IndexOf($"\"{asmName}.csproj\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    slnText.IndexOf($"\"{asmName}\"", StringComparison.OrdinalIgnoreCase) >= 0;
         }
+
+        private static IEnumerable<string> EnumerateActiveAsmdefFiles(string rootDir)
+        {
+            if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) yield break;
+
+            var stack = new Stack<string>();
+            stack.Push(rootDir);
+
+            while (stack.Count > 0)
+            {
+                string current = stack.Pop();
+                string[] files;
+                try
+                {
+                    files = Directory.GetFiles(current, "*.asmdef", SearchOption.TopDirectoryOnly);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                foreach (string file in files)
+                {
+                    string fileName = Path.GetFileName(file);
+                    if (fileName.StartsWith(".", StringComparison.Ordinal) || fileName.EndsWith("~", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    yield return NormalizePath(file);
+                }
+
+                string[] subDirs;
+                try
+                {
+                    subDirs = Directory.GetDirectories(current, "*", SearchOption.TopDirectoryOnly);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                Array.Sort(subDirs, StringComparer.OrdinalIgnoreCase);
+                for (int i = subDirs.Length - 1; i >= 0; i--)
+                {
+                    string dirName = Path.GetFileName(subDirs[i]);
+                    if (string.IsNullOrEmpty(dirName) ||
+                        dirName.StartsWith(".", StringComparison.Ordinal) ||
+                        dirName.EndsWith("~", StringComparison.Ordinal) ||
+                        string.Equals(dirName, "node_modules", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(dirName, "obj", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(dirName, "bin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    stack.Push(subDirs[i]);
+                }
+            }
+        }
+
+        private static Dictionary<string, object> BuildAssemblyMetadataEntry(
+            string asmdefPath,
+            string projectRoot,
+            string packageName,
+            string packageDisplayName,
+            bool isReadOnly,
+            bool isProjectAsset)
+        {
+            try
+            {
+                string fileStem = Path.GetFileNameWithoutExtension(asmdefPath);
+                string rawText = File.ReadAllText(asmdefPath, Encoding.UTF8);
+                var parsed = MiniJson.Deserialize(StripJsonComments(rawText)) as Dictionary<string, object>;
+
+                string rawName = parsed != null &&
+                                 parsed.TryGetValue("name", out object nObj) &&
+                                 nObj is string nStr &&
+                                 !string.IsNullOrWhiteSpace(nStr)
+                    ? nStr.Trim()
+                    : null;
+
+                string effectiveName = rawName ?? fileStem;
+                string rootNamespace = parsed != null &&
+                                       parsed.TryGetValue("rootNamespace", out object nsObj) &&
+                                       nsObj is string nsStr
+                    ? nsStr.Trim()
+                    : string.Empty;
+
+                bool autoReferenced = true;
+                if (parsed != null && parsed.TryGetValue("autoReferenced", out object arObj) && arObj is bool arBool)
+                {
+                    autoReferenced = arBool;
+                }
+
+                bool overrideReferences = false;
+                if (parsed != null && parsed.TryGetValue("overrideReferences", out object orObj) && orObj is bool orBool)
+                {
+                    overrideReferences = orBool;
+                }
+
+                bool noEngineReferences = false;
+                if (parsed != null && parsed.TryGetValue("noEngineReferences", out object nerObj) && nerObj is bool nerBool)
+                {
+                    noEngineReferences = nerBool;
+                }
+
+                string guid = ReadGuidFromMetaFile(asmdefPath + ".meta");
+                if (string.IsNullOrEmpty(guid) && isProjectAsset)
+                {
+                    string relAssetPath = ToWorkspaceRelativePath(projectRoot, asmdefPath);
+                    string dbGuid = AssetDatabase.AssetPathToGUID(relAssetPath);
+                    if (!string.IsNullOrEmpty(dbGuid)) guid = dbGuid.ToLowerInvariant();
+                }
+
+                return new Dictionary<string, object>
+                {
+                    ["name"] = effectiveName,
+                    ["rawName"] = rawName,
+                    ["fileName"] = fileStem,
+                    ["guid"] = guid,
+                    ["path"] = NormalizePath(asmdefPath),
+                    ["rootNamespace"] = rootNamespace,
+                    ["references"] = ExtractStringObjectList(parsed, "references"),
+                    ["includePlatforms"] = ExtractStringObjectList(parsed, "includePlatforms"),
+                    ["excludePlatforms"] = ExtractStringObjectList(parsed, "excludePlatforms"),
+                    ["defineConstraints"] = ExtractStringObjectList(parsed, "defineConstraints"),
+                    ["precompiledReferences"] = ExtractStringObjectList(parsed, "precompiledReferences"),
+                    ["overrideReferences"] = overrideReferences,
+                    ["autoReferenced"] = autoReferenced,
+                    ["noEngineReferences"] = noEngineReferences,
+                    ["packageName"] = packageName,
+                    ["packageDisplayName"] = packageDisplayName,
+                    ["isProjectAsset"] = isProjectAsset,
+                    ["isReadOnly"] = isReadOnly
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static List<object> ExtractStringObjectList(Dictionary<string, object> dict, string key)
+        {
+            var result = new List<object>();
+            if (dict == null || !dict.TryGetValue(key, out object val) || val is not List<object> list)
+            {
+                return result;
+            }
+
+            foreach (object item in list)
+            {
+                if (item is string s && !string.IsNullOrWhiteSpace(s))
+                {
+                    result.Add(s.Trim());
+                }
+            }
+            return result;
+        }
+
+        private static string ReadGuidFromMetaFile(string metaPath)
+        {
+            if (string.IsNullOrEmpty(metaPath) || !File.Exists(metaPath)) return null;
+            try
+            {
+                foreach (string line in File.ReadLines(metaPath, Encoding.UTF8))
+                {
+                    string trimmed = line.Trim();
+                    if (trimmed.StartsWith("guid:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string candidate = trimmed.Substring("guid:".Length).Trim();
+                        if (candidate.Length == 32 && candidate.All(IsHexChar))
+                        {
+                            return candidate.ToLowerInvariant();
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore unreadable .meta file
+            }
+            return null;
+        }
+
+        private static bool IsHexChar(char c) =>
+            (c >= '0' && c <= '9') ||
+            (c >= 'a' && c <= 'f') ||
+            (c >= 'A' && c <= 'F');
 
         private static string GetAssemblyNameFromAsmdef(string asmdefPath)
         {
@@ -882,7 +1107,7 @@ namespace MoritzWundke.Monocle.Editor
             string publisher = "moritzwundke";
             string displayName = "Monocle";
             string description = "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.";
-            extVersion = "0.1.0";
+            extVersion = "0.2.0";
 
             if (File.Exists(pkgJsonPath) &&
                 MiniJson.Deserialize(StripJsonComments(File.ReadAllText(pkgJsonPath, Encoding.UTF8))) is Dictionary<string, object> pkg)
