@@ -12,6 +12,30 @@ const { UpmDecorationProvider } = require('./src/upmDecorations');
 const { UpmTreeProvider } = require('./src/upmTreeProvider');
 const upmActions = require('./src/upmActions');
 
+const { AsmdefIndex } = require('./src/asmdef/asmdefIndex');
+const { AsmdefIntelligenceProviders } = require('./src/asmdef/asmdefProviders');
+const {
+  AsmdefDiagnosticsManager,
+  addDependencyToPackageJson
+} = require('./src/asmdef/asmdefDiagnostics');
+const {
+  manageAsmdefReferences,
+  changeAsmrefTarget,
+  convertAsmdefReferencesStyle
+} = require('./src/asmdef/asmdefActions');
+const scaffoldingActions = require('./src/templates/scaffoldingActions');
+
+const ASM_DOCUMENT_SELECTOR = [
+  { scheme: 'file', pattern: '**/*.asmdef' },
+  { scheme: 'file', pattern: '**/*.asmref' }
+];
+
+const DEFINITION_DOCUMENT_SELECTOR = [
+  { scheme: 'file', pattern: '**/*.asmdef' },
+  { scheme: 'file', pattern: '**/*.asmref' },
+  { scheme: 'file', pattern: '**/package.json' }
+];
+
 /**
  * @param {vscode.ExtensionContext} context
  */
@@ -26,13 +50,16 @@ async function activate(context) {
     }
   }
 
-  // 2. Core services: GitBridge + UPM TreeView + FileDecorationProvider
+  // 2. Core services: GitBridge + UPM TreeView + FileDecorationProvider + Assembly/GUID Index
   const gitBridge = new GitBridge();
   const treeProvider = new UpmTreeProvider(gitBridge);
   const decorationProvider = new UpmDecorationProvider(
     () => treeProvider.getPackagesMap(),
     gitBridge
   );
+  const asmdefIndex = new AsmdefIndex();
+  const asmdefProviders = new AsmdefIntelligenceProviders(asmdefIndex);
+  const asmdefDiagnostics = new AsmdefDiagnosticsManager(asmdefIndex);
 
   const initialLayout = context.workspaceState.get(
     'monocle.layoutMode',
@@ -58,7 +85,20 @@ async function activate(context) {
     treeProvider,
     decorationProvider,
     treeView,
-    vscode.window.registerFileDecorationProvider(decorationProvider)
+    asmdefProviders,
+    asmdefDiagnostics,
+    vscode.window.registerFileDecorationProvider(decorationProvider),
+    vscode.languages.registerInlayHintsProvider(ASM_DOCUMENT_SELECTOR, asmdefProviders),
+    vscode.languages.registerDefinitionProvider(DEFINITION_DOCUMENT_SELECTOR, asmdefProviders),
+    vscode.languages.registerHoverProvider(ASM_DOCUMENT_SELECTOR, asmdefProviders),
+    vscode.languages.registerCodeLensProvider(ASM_DOCUMENT_SELECTOR, asmdefProviders),
+    vscode.languages.registerCompletionItemProvider(ASM_DOCUMENT_SELECTOR, asmdefProviders, '"'),
+    vscode.languages.registerCodeActionsProvider(ASM_DOCUMENT_SELECTOR, asmdefDiagnostics, {
+      providedCodeActionKinds: [
+        vscode.CodeActionKind.QuickFix,
+        vscode.CodeActionKind.RefactorRewrite
+      ]
+    })
   );
 
   let currentUnityRoot = detectUnityRootFromWorkspace();
@@ -86,6 +126,7 @@ async function activate(context) {
     if (!currentUnityRoot) {
       lastUpmSignature = '';
       treeProvider.setIndex(null);
+      asmdefIndex.rebuild(null, null);
       decorationProvider.refreshAll();
       updateViewSummary(null);
       return;
@@ -94,10 +135,27 @@ async function activate(context) {
     lastUpmSignature = getUpmStateSignature(currentUnityRoot);
     const indexData = loadUpmIndex(currentUnityRoot);
     treeProvider.setIndex(indexData);
+    asmdefIndex.rebuild(currentUnityRoot, indexData);
     decorationProvider.refreshAll();
     updateViewSummary(indexData);
 
     await gitBridge.syncFromIndex(indexData);
+  };
+
+  const refreshAfterScaffolding = async (createdFsPath) => {
+    if (createdFsPath) {
+      gitBridge.notifyFileActivity(createdFsPath);
+      const lower = createdFsPath.toLowerCase();
+      if (
+        lower.endsWith('package.json') ||
+        lower.endsWith('.asmdef') ||
+        lower.endsWith('.asmref')
+      ) {
+        await reloadUpmModel();
+        return;
+      }
+    }
+    treeProvider.refresh();
   };
 
   const checkAndReloadIfChanged = () => {
@@ -164,6 +222,17 @@ async function activate(context) {
     }
   };
 
+  const registerTemplateCmd = (commandId, templateId) =>
+    vscode.commands.registerCommand(commandId, (arg) =>
+      scaffoldingActions.createFromScriptTemplate(
+        arg,
+        templateId,
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    );
+
   context.subscriptions.push(
     vscode.commands.registerCommand('monocle.switchNow', () => trySwitchToWorkspace(true)),
     vscode.commands.registerCommand('monocle.resetCSharpCache', () => resetCSharpDevKitCache()),
@@ -224,10 +293,99 @@ async function activate(context) {
       upmActions.newFolderInPackage(node, () => treeProvider.refresh())
     ),
     vscode.commands.registerCommand('monocle.renameInPackage', (node) =>
-      upmActions.renameInPackage(node, () => treeProvider.refresh())
+      upmActions.renameInPackage(node, () => reloadUpmModel())
     ),
     vscode.commands.registerCommand('monocle.deleteInPackage', (node) =>
-      upmActions.deleteInPackage(node, () => treeProvider.refresh())
+      upmActions.deleteInPackage(node, () => reloadUpmModel())
+    ),
+
+    // Phase 1: Unity Scaffolding (Assemblies, UPM Package Wizard, Namespace-aware C#/Shader/UI Templates)
+    vscode.commands.registerCommand('monocle.newUnityItem', (arg) =>
+      scaffoldingActions.showNewUnityItemPicker(
+        arg,
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    ),
+    vscode.commands.registerCommand('monocle.createUpmPackage', () =>
+      scaffoldingActions.runCreateUpmPackageWizard(
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    ),
+    vscode.commands.registerCommand('monocle.newRuntimeAsmdef', (arg) =>
+      scaffoldingActions.createAssemblyDefinition(
+        arg,
+        'runtime',
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    ),
+    vscode.commands.registerCommand('monocle.newEditorAsmdef', (arg) =>
+      scaffoldingActions.createAssemblyDefinition(
+        arg,
+        'editor',
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    ),
+    vscode.commands.registerCommand('monocle.newEditModeTestAsmdef', (arg) =>
+      scaffoldingActions.createAssemblyDefinition(
+        arg,
+        'test-editmode',
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    ),
+    vscode.commands.registerCommand('monocle.newPlayModeTestAsmdef', (arg) =>
+      scaffoldingActions.createAssemblyDefinition(
+        arg,
+        'test-playmode',
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    ),
+    vscode.commands.registerCommand('monocle.newAsmref', (arg) =>
+      scaffoldingActions.createAssemblyReference(
+        arg,
+        asmdefIndex,
+        currentUnityRoot,
+        refreshAfterScaffolding
+      )
+    ),
+    registerTemplateCmd('monocle.newMonoBehaviour', 'monobehaviour'),
+    registerTemplateCmd('monocle.newScriptableObject', 'scriptableobject'),
+    registerTemplateCmd('monocle.newCSharpClass', 'class'),
+    registerTemplateCmd('monocle.newCSharpInterface', 'interface'),
+    registerTemplateCmd('monocle.newEditorWindow', 'editorwindow'),
+    registerTemplateCmd('monocle.newCustomEditor', 'customeditor'),
+    registerTemplateCmd('monocle.newPropertyDrawer', 'propertydrawer'),
+    registerTemplateCmd('monocle.newEditModeTestScript', 'editmodetest'),
+    registerTemplateCmd('monocle.newPlayModeTestScript', 'playmodetest'),
+
+    // Phase 2: .asmdef / .asmref Reference Manager & Quick Fix Helpers
+    vscode.commands.registerCommand('monocle.manageAsmdefReferences', (arg) =>
+      manageAsmdefReferences(arg, asmdefIndex, refreshAfterScaffolding)
+    ),
+    vscode.commands.registerCommand('monocle.changeAsmrefTarget', (arg) =>
+      changeAsmrefTarget(arg, asmdefIndex, refreshAfterScaffolding)
+    ),
+    vscode.commands.registerCommand('monocle.convertAsmdefRefsToNames', (arg) =>
+      convertAsmdefReferencesStyle(arg, 'name', asmdefIndex, refreshAfterScaffolding)
+    ),
+    vscode.commands.registerCommand('monocle.convertAsmdefRefsToGuids', (arg) =>
+      convertAsmdefReferencesStyle(arg, 'guid', asmdefIndex, refreshAfterScaffolding)
+    ),
+    vscode.commands.registerCommand(
+      'monocle.addDependencyToPackageJson',
+      (pkgJsonPath, depName, depVersion) =>
+        addDependencyToPackageJson(pkgJsonPath, depName, depVersion, reloadUpmModel)
     ),
 
     // Git Actions (bound to package's underlying Git repo without duplicate workspace folders)
@@ -254,9 +412,12 @@ async function activate(context) {
     )
   );
 
-  // 4. Auto-reveal active UPM file when switching editor tabs (only if UPM Packages pane is visible)
+  // 4. Auto-reveal active UPM file & live .asmdef/.asmref validation
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor) => {
+      if (editor && editor.document) {
+        asmdefDiagnostics.validateDocument(editor.document);
+      }
       if (!treeView.visible) return;
       const autoReveal = vscode.workspace
         .getConfiguration('monocle')
@@ -265,12 +426,26 @@ async function activate(context) {
         revealEditorInUpm(editor, false);
       }
     }),
+    vscode.workspace.onDidOpenTextDocument((doc) => {
+      asmdefDiagnostics.validateDocument(doc);
+    }),
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e && e.document) {
+        asmdefDiagnostics.validateDocument(e.document);
+      }
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('monocle.upmView.showMetaFiles')) {
         const show = vscode.workspace
           .getConfiguration('monocle')
           .get('upmView.showMetaFiles', false);
         treeProvider.setShowMetaFiles(show);
+      }
+      if (
+        e.affectsConfiguration('monocle.asmdef.inlayHints') ||
+        e.affectsConfiguration('monocle.asmdef.codeLens')
+      ) {
+        asmdefProviders.refreshHintsAndLenses();
       }
       if (
         e.affectsConfiguration('monocle.registerGitRepositories') ||
@@ -289,34 +464,74 @@ async function activate(context) {
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (doc && doc.uri && doc.uri.scheme === 'file') {
         gitBridge.notifyFileActivity(doc.uri.fsPath);
+        const lower = doc.uri.fsPath.toLowerCase();
+        if (
+          lower.endsWith('.asmdef') ||
+          lower.endsWith('.asmref') ||
+          lower.endsWith('package.json')
+        ) {
+          asmdefIndex.rebuild(currentUnityRoot, treeProvider.getIndex());
+        }
       }
     }),
     vscode.workspace.onDidCreateFiles((e) => {
+      let needsAsmRebuild = false;
       for (const uri of e.files || []) {
-        if (uri.scheme === 'file') gitBridge.notifyFileActivity(uri.fsPath);
+        if (uri.scheme === 'file') {
+          gitBridge.notifyFileActivity(uri.fsPath);
+          if (/\.(asmdef|asmref)(\.meta)?$/i.test(uri.fsPath)) needsAsmRebuild = true;
+        }
+      }
+      if (needsAsmRebuild) {
+        asmdefIndex.rebuild(currentUnityRoot, treeProvider.getIndex());
       }
       treeProvider.refresh();
     }),
     vscode.workspace.onDidDeleteFiles((e) => {
+      let needsAsmRebuild = false;
       for (const uri of e.files || []) {
-        if (uri.scheme === 'file') gitBridge.notifyFileActivity(uri.fsPath);
+        if (uri.scheme === 'file') {
+          gitBridge.notifyFileActivity(uri.fsPath);
+          asmdefDiagnostics.clearUri(uri);
+          if (/\.(asmdef|asmref)(\.meta)?$/i.test(uri.fsPath)) needsAsmRebuild = true;
+        }
+      }
+      if (needsAsmRebuild) {
+        asmdefIndex.rebuild(currentUnityRoot, treeProvider.getIndex());
       }
       treeProvider.refresh();
     }),
     vscode.workspace.onDidRenameFiles((e) => {
+      let needsAsmRebuild = false;
       for (const item of e.files || []) {
+        if (item.oldUri) asmdefDiagnostics.clearUri(item.oldUri);
         if (item.newUri && item.newUri.scheme === 'file') {
           gitBridge.notifyFileActivity(item.newUri.fsPath);
+          if (
+            /\.(asmdef|asmref)(\.meta)?$/i.test(item.newUri.fsPath) ||
+            (item.oldUri && /\.(asmdef|asmref)(\.meta)?$/i.test(item.oldUri.fsPath))
+          ) {
+            needsAsmRebuild = true;
+          }
         }
+      }
+      if (needsAsmRebuild) {
+        asmdefIndex.rebuild(currentUnityRoot, treeProvider.getIndex());
       }
       treeProvider.refresh();
     })
   );
 
-  // 5. Initialize Git bridge, load initial UPM index, and watch UPM files
+  // 5. Initialize Git bridge, load initial UPM + Assembly index, and watch UPM / .asmdef files
   await gitBridge.initialize();
   await reloadUpmModel();
-  setupUpmWatchers(context, () => currentUnityRoot, reloadUpmModel, checkAndReloadIfChanged);
+  setupUpmWatchers(
+    context,
+    () => currentUnityRoot,
+    reloadUpmModel,
+    checkAndReloadIfChanged,
+    () => asmdefIndex.rebuild(currentUnityRoot, treeProvider.getIndex())
+  );
 }
 
 function detectUnityRootFromWorkspace() {
@@ -372,12 +587,26 @@ async function trySwitchToWorkspace(manualTrigger) {
   return true;
 }
 
-function setupUpmWatchers(context, getUnityRoot, reloadUpmModel, checkAndReloadIfChanged) {
+function setupUpmWatchers(
+  context,
+  getUnityRoot,
+  reloadUpmModel,
+  checkAndReloadIfChanged,
+  rebuildAsmdefOnly
+) {
   let reloadTimer = null;
   const scheduleReload = (delayMs = 250) => {
     if (reloadTimer) clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => {
       reloadUpmModel();
+    }, delayMs);
+  };
+
+  let asmTimer = null;
+  const scheduleAsmRebuild = (delayMs = 200) => {
+    if (asmTimer) clearTimeout(asmTimer);
+    asmTimer = setTimeout(() => {
+      if (typeof rebuildAsmdefOnly === 'function') rebuildAsmdefOnly();
     }, delayMs);
   };
 
@@ -388,6 +617,7 @@ function setupUpmWatchers(context, getUnityRoot, reloadUpmModel, checkAndReloadI
   const slnxWatcher = vscode.workspace.createFileSystemWatcher('**/*.slnx');
   const slnWatcher = vscode.workspace.createFileSystemWatcher('**/*.sln');
   const manifestWatcher = vscode.workspace.createFileSystemWatcher('**/Packages/manifest.json');
+  const asmWatcher = vscode.workspace.createFileSystemWatcher('**/*.{asmdef,asmref}');
 
   for (const w of [lockWatcher, embeddedPkgWatcher, monocleCfgWatcher, slnxWatcher, slnWatcher]) {
     w.onDidChange(() => scheduleReload(), null, context.subscriptions);
@@ -395,6 +625,11 @@ function setupUpmWatchers(context, getUnityRoot, reloadUpmModel, checkAndReloadI
     w.onDidDelete(() => scheduleReload(), null, context.subscriptions);
     context.subscriptions.push(w);
   }
+
+  asmWatcher.onDidChange(() => scheduleAsmRebuild(), null, context.subscriptions);
+  asmWatcher.onDidCreate(() => scheduleAsmRebuild(), null, context.subscriptions);
+  asmWatcher.onDidDelete(() => scheduleAsmRebuild(), null, context.subscriptions);
+  context.subscriptions.push(asmWatcher);
 
   // 2. Native OS directory watcher for Library/Monocle (bypasses VS Code's files.exclude on "Library/")
   let nativeMonocleWatcher = null;
@@ -482,6 +717,7 @@ function setupUpmWatchers(context, getUnityRoot, reloadUpmModel, checkAndReloadI
   context.subscriptions.push({
     dispose: () => {
       if (reloadTimer) clearTimeout(reloadTimer);
+      if (asmTimer) clearTimeout(asmTimer);
       clearInterval(pollInterval);
       closeNativeWatchers();
     }

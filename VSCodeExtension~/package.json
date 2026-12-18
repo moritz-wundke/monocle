@@ -2,7 +2,7 @@
   "name": "monocle-vscode",
   "displayName": "Monocle",
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "moritzwundke",
   "license": "MIT",
   "homepage": "https://moritz-wundke.github.io/monocle/",
@@ -28,6 +28,29 @@
   ],
   "main": "./extension.js",
   "contributes": {
+    "languages": [
+      {
+        "id": "json",
+        "extensions": [
+          ".asmdef",
+          ".asmref"
+        ]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "*.asmdef",
+        "url": "./schemas/asmdef.schema.json"
+      },
+      {
+        "fileMatch": "*.asmref",
+        "url": "./schemas/asmref.schema.json"
+      },
+      {
+        "fileMatch": "**/Packages/*/package.json",
+        "url": "./schemas/upm-package.schema.json"
+      }
+    ],
     "views": {
       "explorer": [
         {
@@ -84,9 +107,45 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically select and reveal the active editor file inside UPM Packages when the view is visible."
+        },
+        "monocle.asmdef.referenceStyle": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "name",
+            "guid"
+          ],
+          "enumDescriptions": [
+            "Match existing .asmdef reference style in the current package/project, falling back to readable assembly names.",
+            "Always insert readable assembly names (e.g. 'Unity.TextMeshPro').",
+            "Always insert Unity GUID references (e.g. 'GUID:6055be8ebefd69e48b49212b09b47b2f') when a .meta GUID is available."
+          ],
+          "default": "auto",
+          "description": "Reference format used when scaffolding or adding references in .asmdef and .asmref files."
+        },
+        "monocle.asmdef.inlayHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline resolved assembly names next to 'GUID:...' references inside .asmdef and .asmref files."
+        },
+        "monocle.asmdef.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show '+ Add / Manage Assembly References' CodeLens actions inside writable .asmdef and .asmref files."
+        },
+        "monocle.templates.fileHeader": {
+          "type": "string",
+          "default": "",
+          "description": "Optional header comment prepended to newly created C# scripts and shaders ($HEADER$)."
         }
       }
     },
+    "submenus": [
+      {
+        "id": "monocle.newUnitySubmenu",
+        "label": "New Unity"
+      }
+    ],
     "commands": [
       {
         "command": "monocle.switchNow",
@@ -169,7 +228,7 @@
       },
       {
         "command": "monocle.newFileInPackage",
-        "title": "New File..."
+        "title": "New Empty File..."
       },
       {
         "command": "monocle.newFolderInPackage",
@@ -211,6 +270,112 @@
       {
         "command": "monocle.gitPushRepo",
         "title": "Git: Push Repository"
+      },
+      {
+        "command": "monocle.newUnityItem",
+        "title": "New Unity Item... (All Templates)",
+        "category": "Monocle",
+        "icon": "$(add)"
+      },
+      {
+        "command": "monocle.createUpmPackage",
+        "title": "Create New UPM Package...",
+        "category": "Monocle",
+        "icon": "$(package)"
+      },
+      {
+        "command": "monocle.newRuntimeAsmdef",
+        "title": "Runtime Assembly (.asmdef)",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newEditorAsmdef",
+        "title": "Editor Assembly (.asmdef)",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newEditModeTestAsmdef",
+        "title": "EditMode Test Assembly (.asmdef)",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newPlayModeTestAsmdef",
+        "title": "PlayMode Test Assembly (.asmdef)",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newAsmref",
+        "title": "Assembly Definition Reference (.asmref)",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newMonoBehaviour",
+        "title": "MonoBehaviour",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newScriptableObject",
+        "title": "ScriptableObject",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newCSharpClass",
+        "title": "C# Class",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newCSharpInterface",
+        "title": "C# Interface",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newEditorWindow",
+        "title": "EditorWindow",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newCustomEditor",
+        "title": "CustomEditor (Inspector)",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newPropertyDrawer",
+        "title": "PropertyDrawer",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newEditModeTestScript",
+        "title": "EditMode Test Fixture",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.newPlayModeTestScript",
+        "title": "PlayMode Test Fixture",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.manageAsmdefReferences",
+        "title": "Manage Assembly References...",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.changeAsmrefTarget",
+        "title": "Change Target Assembly...",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.convertAsmdefRefsToNames",
+        "title": "Convert Assembly References to Readable Names",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.convertAsmdefRefsToGuids",
+        "title": "Convert Assembly References to GUIDs",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.addDependencyToPackageJson",
+        "title": "Add UPM Dependency to package.json"
       }
     ],
     "menus": {
@@ -308,6 +473,46 @@
           "when": "false"
         },
         {
+          "command": "monocle.addDependencyToPackageJson",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newMonoBehaviour",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newScriptableObject",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newCSharpClass",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newCSharpInterface",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newEditorWindow",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newCustomEditor",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newPropertyDrawer",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newEditModeTestScript",
+          "when": "false"
+        },
+        {
+          "command": "monocle.newPlayModeTestScript",
+          "when": "false"
+        },
+        {
           "command": "monocle.refreshUpmPackages",
           "when": "monocle.isUnityWorkspace"
         },
@@ -318,9 +523,153 @@
         {
           "command": "monocle.toggleShowMetaFiles",
           "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.newUnityItem",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.createUpmPackage",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.newRuntimeAsmdef",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.newEditorAsmdef",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.newEditModeTestAsmdef",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.newPlayModeTestAsmdef",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.newAsmref",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.manageAsmdefReferences",
+          "when": "monocle.isUnityWorkspace && editorLangId == json"
+        },
+        {
+          "command": "monocle.changeAsmrefTarget",
+          "when": "monocle.isUnityWorkspace && editorLangId == json"
+        },
+        {
+          "command": "monocle.convertAsmdefRefsToNames",
+          "when": "monocle.isUnityWorkspace && editorLangId == json"
+        },
+        {
+          "command": "monocle.convertAsmdefRefsToGuids",
+          "when": "monocle.isUnityWorkspace && editorLangId == json"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "monocle.newUnitySubmenu",
+          "when": "monocle.isUnityWorkspace",
+          "group": "navigation@20"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "monocle.manageAsmdefReferences",
+          "when": "monocle.isUnityWorkspace && resourceExtname == .asmdef",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "monocle.convertAsmdefRefsToNames",
+          "when": "monocle.isUnityWorkspace && resourceExtname == .asmdef",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "monocle.convertAsmdefRefsToGuids",
+          "when": "monocle.isUnityWorkspace && resourceExtname == .asmdef",
+          "group": "1_modification@3"
+        },
+        {
+          "command": "monocle.changeAsmrefTarget",
+          "when": "monocle.isUnityWorkspace && resourceExtname == .asmref",
+          "group": "1_modification@1"
+        }
+      ],
+      "monocle.newUnitySubmenu": [
+        {
+          "command": "monocle.newUnityItem",
+          "group": "1_quick@1"
+        },
+        {
+          "command": "monocle.newRuntimeAsmdef",
+          "group": "2_assemblies@1"
+        },
+        {
+          "command": "monocle.newEditorAsmdef",
+          "group": "2_assemblies@2"
+        },
+        {
+          "command": "monocle.newEditModeTestAsmdef",
+          "group": "2_assemblies@3"
+        },
+        {
+          "command": "monocle.newPlayModeTestAsmdef",
+          "group": "2_assemblies@4"
+        },
+        {
+          "command": "monocle.newAsmref",
+          "group": "2_assemblies@5"
+        },
+        {
+          "command": "monocle.newMonoBehaviour",
+          "group": "3_runtime@1"
+        },
+        {
+          "command": "monocle.newScriptableObject",
+          "group": "3_runtime@2"
+        },
+        {
+          "command": "monocle.newCSharpClass",
+          "group": "3_runtime@3"
+        },
+        {
+          "command": "monocle.newCSharpInterface",
+          "group": "3_runtime@4"
+        },
+        {
+          "command": "monocle.newEditorWindow",
+          "group": "4_editor_tests@1"
+        },
+        {
+          "command": "monocle.newCustomEditor",
+          "group": "4_editor_tests@2"
+        },
+        {
+          "command": "monocle.newPropertyDrawer",
+          "group": "4_editor_tests@3"
+        },
+        {
+          "command": "monocle.newEditModeTestScript",
+          "group": "4_editor_tests@4"
+        },
+        {
+          "command": "monocle.newPlayModeTestScript",
+          "group": "4_editor_tests@5"
+        },
+        {
+          "command": "monocle.createUpmPackage",
+          "group": "5_package@1"
         }
       ],
       "view/title": [
+        {
+          "command": "monocle.createUpmPackage",
+          "when": "view == monocle.upmPackagesView",
+          "group": "navigation@0"
+        },
         {
           "command": "monocle.filterEditableOnlyOn",
           "when": "view == monocle.upmPackagesView && !monocle.editableOnly",
@@ -374,6 +723,11 @@
           "group": "inline@1"
         },
         {
+          "submenu": "monocle.newUnitySubmenu",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\.writable\\b/",
+          "group": "1_edit@0"
+        },
+        {
           "command": "monocle.newFileInPackage",
           "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\.writable\\./",
           "group": "1_edit@1"
@@ -392,6 +746,16 @@
           "command": "monocle.deleteInPackage",
           "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Folder|File)\\.writable\\b/",
           "group": "1_edit@4"
+        },
+        {
+          "command": "monocle.manageAsmdefReferences",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmFile\\.writable\\b/ && resourceExtname == .asmdef",
+          "group": "1_edit@5"
+        },
+        {
+          "command": "monocle.changeAsmrefTarget",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmFile\\.writable\\b/ && resourceExtname == .asmref",
+          "group": "1_edit@5"
         },
         {
           "command": "monocle.openPackageJson",
