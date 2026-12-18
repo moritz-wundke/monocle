@@ -1,0 +1,28 @@
+{
+    "name": "MoritzWundke.Monocle.Editor.Testing",
+    "rootNamespace": "MoritzWundke.Monocle.Editor.Testing",
+    "references": [
+        "MoritzWundke.Monocle.Editor",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "MONOCLE_HAS_TEST_FRAMEWORK"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.test-framework",
+            "expression": "",
+            "define": "MONOCLE_HAS_TEST_FRAMEWORK"
+        }
+    ],
+    "noEngineReferences": false
+}

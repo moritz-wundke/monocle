@@ -34,6 +34,7 @@ namespace MoritzWundke.Monocle.Editor
             public bool registerGitRepositoriesWithoutRemotes = false;
             public bool enforceReadOnlyPackages = true;
             public bool injectUnityAttachLaunchConfig = true;
+            public bool enableLiveBridge = true;
             public List<string> excludedPackages = new List<string>
             {
                 "com.moritzwundke.monocle"
@@ -1107,7 +1108,7 @@ namespace MoritzWundke.Monocle.Editor
             string publisher = "moritzwundke";
             string displayName = "Monocle";
             string description = "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.";
-            extVersion = "0.2.0";
+            extVersion = "0.4.0";
 
             if (File.Exists(pkgJsonPath) &&
                 MiniJson.Deserialize(StripJsonComments(File.ReadAllText(pkgJsonPath, Encoding.UTF8))) is Dictionary<string, object> pkg)
@@ -1130,6 +1131,9 @@ namespace MoritzWundke.Monocle.Editor
                 "<Default Extension=\".json\" ContentType=\"application/json\"/>" +
                 "<Default Extension=\".js\" ContentType=\"application/javascript\"/>" +
                 "<Default Extension=\".md\" ContentType=\"text/markdown\"/>" +
+                "<Default Extension=\".html\" ContentType=\"text/html\"/>" +
+                "<Default Extension=\".css\" ContentType=\"text/css\"/>" +
+                "<Default Extension=\".svg\" ContentType=\"image/svg+xml\"/>" +
                 "<Default Extension=\".vsixmanifest\" ContentType=\"text/xml\"/>" +
                 "</Types>";
 
@@ -1499,7 +1503,20 @@ namespace MoritzWundke.Monocle.Editor
             }
         }
 
-        private static string GetProjectRoot() => NormalizePath(Directory.GetParent(Application.dataPath)!.FullName);
+        internal static string GetProjectRoot() => NormalizePath(Directory.GetParent(Application.dataPath)!.FullName);
+
+        internal static bool IsLiveBridgeEnabled()
+        {
+            try
+            {
+                SyncConfig cfg = LoadOrCreateConfig(GetProjectRoot(), createIfMissing: false);
+                return cfg == null || cfg.enableLiveBridge;
+            }
+            catch
+            {
+                return true;
+            }
+        }
 
         private static string ToWorkspaceRelativePath(string projectRoot, string targetFullPath)
         {
@@ -1577,7 +1594,7 @@ namespace MoritzWundke.Monocle.Editor
             return clean.ToString();
         }
 
-        private static class MiniJson
+        internal static class MiniJson
         {
             public static object Deserialize(string json) => string.IsNullOrEmpty(json) ? null : Parser.Parse(json);
             public static string Serialize(object obj, bool pretty) => Serializer.Serialize(obj, pretty);

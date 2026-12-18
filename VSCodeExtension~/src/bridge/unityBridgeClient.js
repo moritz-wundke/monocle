@@ -1,0 +1,571 @@
+const EventEmitter = require('events');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { readJsonSafe, normalizeFsPath } = require('../upmIndexLoader');
+
+const BRIDGE_REL_PATH = path.join('Library', 'Monocle', 'bridge.json');
+
+function isProcessAlive(pid) {
+  if (!pid || typeof pid !== 'number' || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means the process exists under another permission context
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+/**
+ * Pure Node.js full-duplex NDJSON client for `MonocleBridgeServer` (`127.0.0.1:<ephemeralPort>`).
+ * Handles token authentication, Domain Reload transitions (`reloading` -> instant reconnect),
+ * stale PID detection, RPC request/response correlation, and real-time Unity push events.
+ *
+ * Emitted events:
+ *  - `'connectionChanged'` `({ status: 'offline'|'connecting'|'connected'|'reloading', state })`
+ *  - `'state'` `(unityState)`
+ *  - `'log'` `(logEntry)`
+ *  - `'logHistory'` `(entries[])`
+ *  - `'logCleared'` `()`
+ *  - `'testsInvalidated'` `()`
+ *  - `'testRunStarted'` `(data)`
+ *  - `'testStarted'` `(data)`
+ *  - `'testFinished'` `(data)`
+ *  - `'testRunFinished'` `(data)`
+ */
+class UnityBridgeClient extends EventEmitter {
+  /**
+   * @param {{ pollIntervalMs?: number, reloadRetryMs?: number }} [options]
+   */
+  constructor(options = {}) {
+    super();
+    this._pollIntervalMs = options.pollIntervalMs || 1800;
+    this._reloadRetryMs = options.reloadRetryMs || 250;
+
+    this._projectRoot = null;
+    this._disposed = false;
+
+    /** @type {'offline' | 'connecting' | 'connected' | 'reloading'} */
+    this._status = 'offline';
+    this._unityState = {
+      unityVersion: '',
+      isPlaying: false,
+      isPaused: false,
+      isCompiling: false,
+      isUpdating: false,
+      hasTestFramework: false
+    };
+
+    /** @type {net.Socket | null} */
+    this._socket = null;
+    this._activePort = 0;
+    this._activeToken = '';
+    this._recvBuffer = '';
+    this._nextRpcId = 1;
+    /** @type {Map<number, { resolve: Function, reject: Function, timer: NodeJS.Timeout }>} */
+    this._pendingRpcs = new Map();
+
+    this._dirWatcher = null;
+    this._pollTimer = null;
+    this._reconnectTimer = null;
+    this._autoRefreshTimer = null;
+  }
+
+  getStatus() {
+    return this._status;
+  }
+
+  isConnected() {
+    return this._status === 'connected';
+  }
+
+  getUnityState() {
+    return { ...this._unityState };
+  }
+
+  getProjectRoot() {
+    return this._projectRoot;
+  }
+
+  /**
+   * Bind the client to a Unity project root (or `null` to disconnect).
+   * @param {string | null} projectRoot
+   */
+  setProjectRoot(projectRoot) {
+    const nextRoot = projectRoot ? normalizeFsPath(projectRoot) : null;
+    if (this._projectRoot === nextRoot) {
+      if (nextRoot && !this.isConnected()) {
+        this.tryConnect();
+      }
+      return;
+    }
+
+    this._closeWatchers();
+    this._teardownSocket('Project changed');
+    this._projectRoot = nextRoot;
+
+    if (!nextRoot || this._disposed) {
+      this._setStatus('offline');
+      return;
+    }
+
+    this._setupWatchers();
+    this.tryConnect();
+  }
+
+  _setupWatchers() {
+    if (!this._projectRoot || this._disposed) return;
+
+    const ensureDirWatch = () => {
+      if (!this._projectRoot || this._disposed || this._dirWatcher) return;
+      const monocleDir = path.join(this._projectRoot, 'Library', 'Monocle');
+      if (fs.existsSync(monocleDir)) {
+        try {
+          this._dirWatcher = fs.watch(monocleDir, (_evt, filename) => {
+            if (!filename || String(filename).includes('bridge.json')) {
+              this._scheduleReconnect(60);
+            }
+          });
+          this._dirWatcher.on('error', () => {
+            this._closeDirWatcher();
+          });
+        } catch {
+          this._dirWatcher = null;
+        }
+      }
+    };
+
+    ensureDirWatch();
+
+    this._pollTimer = setInterval(() => {
+      if (this._disposed) return;
+      ensureDirWatch();
+      if (this._status !== 'connected' && this._status !== 'connecting') {
+        this.tryConnect();
+      }
+    }, this._pollIntervalMs);
+
+    if (typeof this._pollTimer.unref === 'function') {
+      this._pollTimer.unref();
+    }
+  }
+
+  _closeDirWatcher() {
+    if (this._dirWatcher) {
+      try {
+        this._dirWatcher.close();
+      } catch {
+        // Ignore
+      }
+      this._dirWatcher = null;
+    }
+  }
+
+  _closeWatchers() {
+    this._closeDirWatcher();
+    if (this._pollTimer) {
+      clearInterval(this._pollTimer);
+      this._pollTimer = null;
+    }
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+  }
+
+  _scheduleReconnect(delayMs) {
+    if (this._disposed || !this._projectRoot) return;
+    if (this._reconnectTimer) clearTimeout(this._reconnectTimer);
+    this._reconnectTimer = setTimeout(() => {
+      this._reconnectTimer = null;
+      this.tryConnect();
+    }, delayMs);
+  }
+
+  _setStatus(nextStatus) {
+    if (this._status === nextStatus) return;
+    this._status = nextStatus;
+    this.emit('connectionChanged', {
+      status: this._status,
+      state: this.getUnityState()
+    });
+  }
+
+  _updateUnityState(partial) {
+    if (!partial || typeof partial !== 'object') return;
+    this._unityState = {
+      unityVersion:
+        typeof partial.unityVersion === 'string'
+          ? partial.unityVersion
+          : this._unityState.unityVersion,
+      isPlaying:
+        typeof partial.isPlaying === 'boolean'
+          ? partial.isPlaying
+          : this._unityState.isPlaying,
+      isPaused:
+        typeof partial.isPaused === 'boolean'
+          ? partial.isPaused
+          : this._unityState.isPaused,
+      isCompiling:
+        typeof partial.isCompiling === 'boolean'
+          ? partial.isCompiling
+          : this._unityState.isCompiling,
+      isUpdating:
+        typeof partial.isUpdating === 'boolean'
+          ? partial.isUpdating
+          : this._unityState.isUpdating,
+      hasTestFramework:
+        typeof partial.hasTestFramework === 'boolean'
+          ? partial.hasTestFramework
+          : this._unityState.hasTestFramework
+    };
+    this.emit('state', this.getUnityState());
+    this.emit('connectionChanged', {
+      status: this._status,
+      state: this.getUnityState()
+    });
+  }
+
+  /**
+   * Attempt to read `Library/Monocle/bridge.json` and establish an authenticated loopback socket.
+   */
+  tryConnect() {
+    if (this._disposed || !this._projectRoot) return;
+
+    const bridgePath = path.join(this._projectRoot, BRIDGE_REL_PATH);
+    const meta = readJsonSafe(bridgePath);
+
+    if (!meta || typeof meta !== 'object') {
+      this._teardownSocket('Bridge metadata missing');
+      this._setStatus('offline');
+      return;
+    }
+
+    if (meta.pid && !isProcessAlive(Number(meta.pid))) {
+      this._teardownSocket('Unity Editor process exited');
+      this._setStatus('offline');
+      return;
+    }
+
+    if (meta.unityVersion && !this._unityState.unityVersion) {
+      this._unityState.unityVersion = String(meta.unityVersion);
+    }
+
+    if (meta.status === 'domainReload' || meta.status === 'restart') {
+      this._teardownSocket('Unity Domain Reload in progress');
+      this._setStatus('reloading');
+      this._scheduleReconnect(this._reloadRetryMs);
+      return;
+    }
+
+    const port = Number(meta.port);
+    const token = typeof meta.sessionToken === 'string' ? meta.sessionToken : '';
+    if (!port || port <= 0 || !token) {
+      this._teardownSocket('Invalid bridge metadata');
+      this._setStatus('offline');
+      return;
+    }
+
+    // Already connected or connecting to this exact port & session token
+    if (
+      this._socket &&
+      this._activePort === port &&
+      this._activeToken === token &&
+      (this._status === 'connected' || this._status === 'connecting')
+    ) {
+      return;
+    }
+
+    this._teardownSocket('Rebinding to updated Unity bridge session');
+    this._activePort = port;
+    this._activeToken = token;
+    if (this._status !== 'reloading') {
+      this._setStatus('connecting');
+    }
+
+    const sock = net.createConnection({ host: '127.0.0.1', port });
+    sock.setNoDelay(true);
+    sock.setEncoding('utf8');
+    this._socket = sock;
+    this._recvBuffer = '';
+
+    let handshakeTimeout = setTimeout(() => {
+      if (this._socket === sock && this._status !== 'connected') {
+        sock.destroy(new Error('Handshake timed out'));
+      }
+    }, 4500);
+
+    sock.on('connect', () => {
+      if (this._socket !== sock) return;
+      this._sendRawLine(sock, {
+        type: 'hello',
+        token
+      });
+    });
+
+    sock.on('data', (chunk) => {
+      if (this._socket !== sock) return;
+      this._recvBuffer += chunk;
+      let nlIdx;
+      while ((nlIdx = this._recvBuffer.indexOf('\n')) >= 0) {
+        const line = this._recvBuffer.slice(0, nlIdx).trim();
+        this._recvBuffer = this._recvBuffer.slice(nlIdx + 1);
+        if (!line) continue;
+        this._handleIncomingLine(sock, line, () => {
+          if (handshakeTimeout) {
+            clearTimeout(handshakeTimeout);
+            handshakeTimeout = null;
+          }
+        });
+      }
+    });
+
+    sock.on('error', () => {
+      // Handled in close
+    });
+
+    sock.on('close', () => {
+      if (handshakeTimeout) {
+        clearTimeout(handshakeTimeout);
+        handshakeTimeout = null;
+      }
+      if (this._socket !== sock) return;
+      this._socket = null;
+      this._rejectAllPendingRpcs('Connection to Unity Editor closed.');
+
+      if (this._disposed) return;
+
+      if (this._status === 'reloading') {
+        this._scheduleReconnect(this._reloadRetryMs);
+      } else {
+        // Re-check bridge.json immediately in case Unity wrote status="domainReload"
+        const latestMeta = this._projectRoot
+          ? readJsonSafe(path.join(this._projectRoot, BRIDGE_REL_PATH))
+          : null;
+        if (
+          latestMeta &&
+          (latestMeta.status === 'domainReload' || latestMeta.status === 'restart') &&
+          (!latestMeta.pid || isProcessAlive(Number(latestMeta.pid)))
+        ) {
+          this._setStatus('reloading');
+          this._scheduleReconnect(this._reloadRetryMs);
+        } else {
+          this._setStatus('offline');
+        }
+      }
+    });
+  }
+
+  _sendRawLine(sock, payload) {
+    try {
+      sock.write(`${JSON.stringify(payload)}\n`, 'utf8');
+    } catch {
+      // Socket closed
+    }
+  }
+
+  _handleIncomingLine(sock, line, onWelcomeReceived) {
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+
+    // 1. Handshake responses
+    if (msg.type === 'welcome') {
+      onWelcomeReceived();
+      this._setStatus('connected');
+      if (msg.state) {
+        this._updateUnityState(msg.state);
+      }
+      return;
+    }
+
+    if (msg.type === 'error') {
+      sock.destroy();
+      return;
+    }
+
+    // 2. RPC responses
+    if (Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== null && msg.id !== undefined) {
+      const rpcId = Number(msg.id);
+      const pending = this._pendingRpcs.get(rpcId);
+      if (pending) {
+        this._pendingRpcs.delete(rpcId);
+        clearTimeout(pending.timer);
+        if (msg.error) {
+          pending.reject(new Error(String(msg.error)));
+        } else {
+          pending.resolve(msg.result);
+        }
+      }
+      return;
+    }
+
+    // 3. Server push events
+    if (typeof msg.event === 'string') {
+      const data = msg.data || {};
+      switch (msg.event) {
+        case 'state':
+          this._updateUnityState(data);
+          break;
+
+        case 'reloading':
+          if (data.reason === 'quitting') {
+            this._teardownSocket('Unity Editor quitting');
+            this._setStatus('offline');
+          } else {
+            this._setStatus('reloading');
+            this._scheduleReconnect(this._reloadRetryMs);
+          }
+          break;
+
+        case 'log':
+          this.emit('log', data);
+          break;
+
+        case 'logHistory':
+          if (Array.isArray(data.entries)) {
+            this.emit('logHistory', data.entries);
+          }
+          break;
+
+        case 'logCleared':
+          this.emit('logCleared');
+          break;
+
+        case 'testsInvalidated':
+          this.emit('testsInvalidated');
+          break;
+
+        case 'testRunStarted':
+        case 'testStarted':
+        case 'testFinished':
+        case 'testRunFinished':
+          this.emit(msg.event, data);
+          break;
+
+        default:
+          break;
+      }
+    }
+  }
+
+  _rejectAllPendingRpcs(reason) {
+    for (const [, pending] of this._pendingRpcs.entries()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+    }
+    this._pendingRpcs.clear();
+  }
+
+  _teardownSocket(reason = 'Disconnected') {
+    if (this._socket) {
+      const s = this._socket;
+      this._socket = null;
+      try {
+        s.destroy();
+      } catch {
+        // Ignore
+      }
+    }
+    this._rejectAllPendingRpcs(reason);
+  }
+
+  /**
+   * Send an authenticated JSON-RPC call to Unity Editor.
+   * @param {string} method
+   * @param {Record<string, any>} [params]
+   * @param {number} [timeoutMs]
+   * @returns {Promise<any>}
+   */
+  request(method, params = {}, timeoutMs = 15000) {
+    return new Promise((resolve, reject) => {
+      if (!this._socket || this._status !== 'connected') {
+        reject(
+          new Error(
+            this._status === 'reloading'
+              ? 'Unity Editor is currently reloading assemblies. Try again in a moment.'
+              : 'Unity Editor is not connected. Open the project in Unity with Monocle installed.'
+          )
+        );
+        return;
+      }
+
+      const id = this._nextRpcId++;
+      const timer = setTimeout(() => {
+        if (this._pendingRpcs.has(id)) {
+          this._pendingRpcs.delete(id);
+          reject(new Error(`Unity RPC '${method}' timed out after ${timeoutMs}ms.`));
+        }
+      }, timeoutMs);
+
+      this._pendingRpcs.set(id, { resolve, reject, timer });
+      this._sendRawLine(this._socket, { id, method, params });
+    });
+  }
+
+  refreshAssets(force = false) {
+    return this.request('refresh', { force });
+  }
+
+  setPlayMode(action) {
+    return this.request('setPlayMode', { action });
+  }
+
+  clearConsole() {
+    return this.request('clearConsole');
+  }
+
+  pingAsset(assetPath) {
+    return this.request('pingAsset', { assetPath });
+  }
+
+  discoverTests() {
+    return this.request('discoverTests', {}, 35000);
+  }
+
+  runTests(filterParams) {
+    return this.request('runTests', filterParams, 30000);
+  }
+
+  /**
+   * Debounced background AssetDatabase.Refresh() trigger after structural IDE edits
+   * (creating/deleting/renaming .cs, .asmdef, .asmref, package.json, or manifest.json).
+   * Skips auto-refresh during active Play Mode unless `allowDuringPlayMode` is true.
+   */
+  scheduleAutoRefresh({ allowDuringPlayMode = false, delayMs = 450 } = {}) {
+    if (this._disposed || !this.isConnected()) return;
+    if (this._unityState.isPlaying && !allowDuringPlayMode) return;
+
+    if (this._autoRefreshTimer) clearTimeout(this._autoRefreshTimer);
+    this._autoRefreshTimer = setTimeout(() => {
+      this._autoRefreshTimer = null;
+      if (!this.isConnected()) return;
+      if (this._unityState.isPlaying && !allowDuringPlayMode) return;
+      this.refreshAssets(false).catch(() => {
+        // Best-effort background refresh
+      });
+    }, delayMs);
+  }
+
+  dispose() {
+    this._disposed = true;
+    if (this._autoRefreshTimer) {
+      clearTimeout(this._autoRefreshTimer);
+      this._autoRefreshTimer = null;
+    }
+    this._closeWatchers();
+    this._teardownSocket('Extension deactivated');
+    this.removeAllListeners();
+  }
+}
+
+module.exports = {
+  BRIDGE_REL_PATH,
+  isProcessAlive,
+  UnityBridgeClient
+};
