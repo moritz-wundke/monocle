@@ -73,11 +73,19 @@ class UnityStatusBarController {
     }
 
     // Connected & idle/playing
-    this._connItem.text = `$(pass-filled) Unity${shortVer ? ` ${shortVer}` : ''}`;
-    this._connItem.tooltip =
-      'Connected to Unity Editor — Click to Refresh Assets & Regenerate .csproj Files';
-    this._connItem.command = 'monocle.unityRefresh';
-    this._connItem.backgroundColor = undefined;
+    if (state.scriptCompilationFailed) {
+      this._connItem.text = `$(error) Unity${shortVer ? ` ${shortVer}` : ''} (Compile Errors)`;
+      this._connItem.tooltip =
+        'Unity Editor has C# script compilation errors — Click to view Unity Console';
+      this._connItem.command = 'monocle.focusUnityConsole';
+      this._connItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
+    } else {
+      this._connItem.text = `$(pass-filled) Unity${shortVer ? ` ${shortVer}` : ''}`;
+      this._connItem.tooltip =
+        'Connected to Unity Editor — Click to Refresh Assets & Regenerate .csproj Files';
+      this._connItem.command = 'monocle.unityRefresh';
+      this._connItem.backgroundColor = undefined;
+    }
     this._connItem.show();
 
     if (state.isPlaying) {

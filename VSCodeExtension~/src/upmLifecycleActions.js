@@ -6,6 +6,14 @@ const {
   isPathInside
 } = require('./upmIndexLoader');
 const { isValidUpmPackageId } = require('./templates/packageWizard');
+const {
+  OPENUPM_REGISTRY_NAME,
+  OPENUPM_REGISTRY_URL,
+  searchOpenUpmPackages,
+  lookupOpenUpmPackageMetadata,
+  isPackageCoveredByScopedRegistry,
+  mergeScopedRegistryOnDisk
+} = require('./agent/openUpmRegistry');
 
 function makeTreeWritableSync(targetPath) {
   let stat;
@@ -250,21 +258,38 @@ function copySampleToAssetsOnDisk(projectRoot, pkg, sample, overwrite = true) {
 
 /**
  * Unified `+` UPM Package Launcher (`monocle.addUpmPackage`):
- *  1. Add Registry Package (name & version)
- *  2. Add Package from Git URL
- *  3. Link Existing Local Folder (`file:...`)
- *  4. Scaffold Brand-New UPM Package (delegates to Phase 1 wizard)
+ *  1. Search Unity Registry & OpenUPM Catalog (Live Client.SearchAll + OpenUPM API)
+ *  2. Add Registry Package by ID / Version
+ *  3. Add Package from Git URL
+ *  4. Link Existing Local Folder (`file:...`)
+ *  5. Scaffold Brand-New UPM Package (delegates to Phase 1 wizard)
  */
-async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCreateWizard) {
+async function addUpmPackageInteractive(
+  vscode,
+  projectRoot,
+  onReload,
+  onRunCreateWizard,
+  unityBridge = null
+) {
   if (!projectRoot) {
     vscode.window.showWarningMessage('Monocle: Open a Unity project workspace first.');
     return;
   }
 
+  const bridgeConnected = Boolean(unityBridge && unityBridge.isConnected());
+
   const mode = await vscode.window.showQuickPick(
     [
       {
-        label: '$(cloud-download) Add Package by Name / Registry Version...',
+        label: '$(search) Search Unity Registry & OpenUPM...',
+        description: bridgeConnected ? 'Live Unity + OpenUPM' : 'OpenUPM',
+        detail: bridgeConnected
+          ? 'Browse & install packages from the Unity Registry and OpenUPM via Unity Package Manager'
+          : 'Search 3,500+ OpenUPM packages (connect Unity Editor to also browse the Unity Registry)',
+        id: 'search'
+      },
+      {
+        label: '$(cloud-download) Add Package by Exact ID / Version...',
         detail: 'Add a Unity or OpenUPM registry package (e.g. com.unity.addressables@1.22.2)',
         id: 'registry'
       },
@@ -298,11 +323,217 @@ async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCrea
     return;
   }
 
+  const installRegistryPackage = async (pkgId, version, { isOpenUpm = false } = {}) => {
+    const cleanId = pkgId.trim();
+    const cleanVer = version ? version.trim() : '';
+    const spec = cleanVer ? `${cleanId}@${cleanVer}` : cleanId;
+
+    let needsOpenUpmScope = isOpenUpm;
+    if (
+      !needsOpenUpmScope &&
+      !cleanId.startsWith('com.unity.') &&
+      !isPackageCoveredByScopedRegistry(projectRoot, cleanId)
+    ) {
+      const openMeta = await lookupOpenUpmPackageMetadata(cleanId);
+      if (openMeta && openMeta.name) {
+        needsOpenUpmScope = true;
+      }
+    }
+
+    if (unityBridge && unityBridge.isConnected()) {
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Monocle: Resolving '${spec}' in Unity Package Manager...`
+        },
+        async () => {
+          await unityBridge.upmAddAndRemove({
+            packagesToAdd: [spec],
+            scopedRegistries: needsOpenUpmScope
+              ? [
+                  {
+                    name: OPENUPM_REGISTRY_NAME,
+                    url: OPENUPM_REGISTRY_URL,
+                    scopes: [cleanId]
+                  }
+                ]
+              : undefined
+          });
+        }
+      );
+      if (typeof onReload === 'function') await onReload();
+      vscode.window.showInformationMessage(
+        `Monocle: Installed '${spec}' via Unity Package Manager.`
+      );
+      return;
+    }
+
+    if (!cleanVer) {
+      throw new Error(
+        `Specify an explicit version for '${cleanId}' when Unity Editor is offline.`
+      );
+    }
+
+    if (needsOpenUpmScope) {
+      mergeScopedRegistryOnDisk(projectRoot, {
+        name: OPENUPM_REGISTRY_NAME,
+        url: OPENUPM_REGISTRY_URL,
+        scopes: [cleanId]
+      });
+    }
+    writeManifestDependency(projectRoot, cleanId, cleanVer);
+    if (typeof onReload === 'function') await onReload();
+    vscode.window.showInformationMessage(
+      `Monocle: Added '${cleanId}@${cleanVer}' to Packages/manifest.json. Focus Unity to resolve.`
+    );
+  };
+
+  if (mode.id === 'search') {
+    const query = await vscode.window.showInputBox({
+      title: 'Search Unity Registry & OpenUPM',
+      prompt: 'Enter keyword or package name (leave empty to browse popular packages)',
+      placeHolder: 'e.g. cinemachine, addressables, unitask, dots, nakama'
+    });
+    if (query === undefined) return;
+
+    const candidates = [];
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Monocle: Searching UPM registries...'
+      },
+      async () => {
+        const seenIds = new Set();
+
+        if (unityBridge && unityBridge.isConnected()) {
+          try {
+            const unityRes = await unityBridge.upmSearch({
+              query: query.trim(),
+              limit: 30
+            });
+            for (const p of (unityRes && unityRes.packages) || []) {
+              if (!p || !p.name) continue;
+              seenIds.add(p.name.toLowerCase());
+              const ver = p.latestCompatibleVersion || p.latestVersion || p.version || '';
+              candidates.push({
+                label: `$(package) ${p.displayName || p.name}`,
+                description: `${p.name}${ver ? ` @ ${ver}` : ''}  [Unity Registry]`,
+                detail: p.description || undefined,
+                pkgId: p.name,
+                defaultVersion: ver,
+                recentVersions: Array.isArray(p.recentVersions) ? p.recentVersions : [],
+                isOpenUpm: false
+              });
+            }
+          } catch {
+            // Continue with OpenUPM results
+          }
+        }
+
+        try {
+          const openRes = await searchOpenUpmPackages(query.trim(), { limit: 30 });
+          for (const p of (openRes && openRes.packages) || []) {
+            if (!p || !p.name || seenIds.has(p.name.toLowerCase())) continue;
+            seenIds.add(p.name.toLowerCase());
+            const ver = p.latestVersion || '';
+            candidates.push({
+              label: `$(globe) ${p.displayName || p.name}`,
+              description: `${p.name}${ver ? ` @ ${ver}` : ''}  [OpenUPM${p.stars ? ` ★${p.stars}` : ''}]`,
+              detail: p.description || undefined,
+              pkgId: p.name,
+              defaultVersion: ver,
+              recentVersions: [],
+              isOpenUpm: true
+            });
+          }
+        } catch {
+          // Ignore network errors if offline
+        }
+      }
+    );
+
+    if (candidates.length === 0) {
+      vscode.window.showInformationMessage(
+        `Monocle: No packages matched '${query.trim()}' in reachable registries.`
+      );
+      return;
+    }
+
+    const chosen = await vscode.window.showQuickPick(candidates, {
+      title: `UPM Search Results (${candidates.length})`,
+      placeHolder: 'Select a package to install',
+      matchOnDescription: true,
+      matchOnDetail: true
+    });
+    if (!chosen) return;
+
+    let versionList = chosen.recentVersions;
+    if (chosen.isOpenUpm && versionList.length === 0) {
+      const meta = await lookupOpenUpmPackageMetadata(chosen.pkgId);
+      if (meta && Array.isArray(meta.recentVersions)) {
+        versionList = meta.recentVersions;
+        if (!chosen.defaultVersion && meta.latestVersion) {
+          chosen.defaultVersion = meta.latestVersion;
+        }
+      }
+    }
+
+    let selectedVersion = chosen.defaultVersion;
+    if (versionList.length > 1) {
+      const verOptions = versionList.map((v, idx) => ({
+        label: v,
+        description:
+          v === chosen.defaultVersion
+            ? 'Recommended / Latest Compatible'
+            : idx === 0
+              ? 'Latest'
+              : '',
+        version: v
+      }));
+      verOptions.push({
+        label: '$(edit) Enter custom version...',
+        description: '',
+        version: '__custom__'
+      });
+
+      const pickedVer = await vscode.window.showQuickPick(verOptions, {
+        title: `Select Version for '${chosen.pkgId}'`,
+        placeHolder: chosen.defaultVersion || 'Choose version'
+      });
+      if (!pickedVer) return;
+
+      if (pickedVer.version === '__custom__') {
+        const custom = await vscode.window.showInputBox({
+          title: `Custom Version for '${chosen.pkgId}'`,
+          value: chosen.defaultVersion || '1.0.0',
+          validateInput: (v) => (!v || !v.trim() ? 'Version cannot be empty.' : null)
+        });
+        if (!custom) return;
+        selectedVersion = custom.trim();
+      } else {
+        selectedVersion = pickedVer.version;
+      }
+    }
+
+    try {
+      await installRegistryPackage(chosen.pkgId, selectedVersion, {
+        isOpenUpm: chosen.isOpenUpm
+      });
+    } catch (err) {
+      vscode.window.showErrorMessage(`Monocle: Failed to install package: ${err.message}`);
+    }
+    return;
+  }
+
   if (mode.id === 'registry') {
     const rawSpec = await vscode.window.showInputBox({
       title: 'Add Registry UPM Package',
-      prompt: 'Enter package identifier (optionally with @version, e.g. com.unity.addressables@1.22.2)',
-      placeHolder: 'com.unity.addressables@1.22.2',
+      prompt: bridgeConnected
+        ? 'Enter package ID (with optional @version, e.g. com.unity.cinemachine or com.unity.addressables@1.22.2)'
+        : 'Enter package ID with @version (e.g. com.unity.addressables@1.22.2)',
+      placeHolder: bridgeConnected
+        ? 'com.unity.cinemachine'
+        : 'com.unity.addressables@1.22.2',
       validateInput: (val) => {
         if (!val || !val.trim()) return 'Package identifier cannot be empty.';
         const [idPart, verPart] = val.trim().split('@');
@@ -310,7 +541,7 @@ async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCrea
           return 'Invalid UPM package ID (expected reverse-domain format like com.unity.addressables).';
         }
         if (val.includes('@') && (!verPart || !verPart.trim())) {
-          return 'Enter a version after @ or omit @ to enter version in the next step.';
+          return 'Enter a version after @ or omit @.';
         }
         return null;
       }
@@ -318,13 +549,15 @@ async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCrea
     if (!rawSpec) return;
 
     let [pkgId, version] = rawSpec.trim().split('@');
-    if (!version) {
+    if (!version && !(unityBridge && unityBridge.isConnected())) {
+      const openMeta = await lookupOpenUpmPackageMetadata(pkgId.trim());
+      const defaultVer = (openMeta && openMeta.latestVersion) || '1.0.0';
       const inputVer = await vscode.window.showInputBox({
         title: `Version for '${pkgId}'`,
-        prompt: 'Enter SemVer package version',
-        placeHolder: '1.0.0',
-        value: '1.0.0',
-        valueSelection: [0, '1.0.0'.length],
+        prompt: 'Unity Editor is offline — enter SemVer package version',
+        placeHolder: defaultVer,
+        value: defaultVer,
+        valueSelection: [0, defaultVer.length],
         validateInput: (v) => (!v || !v.trim() ? 'Version cannot be empty.' : null)
       });
       if (!inputVer) return;
@@ -332,11 +565,7 @@ async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCrea
     }
 
     try {
-      writeManifestDependency(projectRoot, pkgId, version);
-      if (typeof onReload === 'function') await onReload();
-      vscode.window.showInformationMessage(
-        `Monocle: Added '${pkgId}@${version}' to Packages/manifest.json. Focus Unity to resolve.`
-      );
+      await installRegistryPackage(pkgId, version || '');
     } catch (err) {
       vscode.window.showErrorMessage(`Monocle: Failed to add package: ${err.message}`);
     }
@@ -345,7 +574,9 @@ async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCrea
 
   if (mode.id === 'git') {
     const gitUrl = await vscode.window.showInputBox({
-      title: 'Add UPM Package from Git URL (1/2)',
+      title: bridgeConnected
+        ? 'Add UPM Package from Git URL'
+        : 'Add UPM Package from Git URL (1/2)',
       prompt: 'Enter Git repository URL (HTTPS, SSH, or git+https; optional ?path=...#tag)',
       placeHolder: 'https://github.com/owner/repo.git#v1.0.0',
       validateInput: (val) => {
@@ -359,7 +590,30 @@ async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCrea
     });
     if (!gitUrl) return;
 
-    // Infer a helpful default package slug from the URL
+    if (unityBridge && unityBridge.isConnected()) {
+      try {
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: 'Monocle: Installing Git package in Unity Package Manager...'
+          },
+          async () => {
+            await unityBridge.upmAddAndRemove({
+              packagesToAdd: [gitUrl.trim()]
+            });
+          }
+        );
+        if (typeof onReload === 'function') await onReload();
+        vscode.window.showInformationMessage(
+          `Monocle: Installed Git package '${gitUrl.trim()}' via Unity Package Manager.`
+        );
+      } catch (err) {
+        vscode.window.showErrorMessage(`Monocle: Failed to install Git package: ${err.message}`);
+      }
+      return;
+    }
+
+    // Infer a helpful default package slug from the URL when Unity is offline
     const repoMatch = /[:/]([^/:]+)\/([^/?#]+?)(?:\.git)?(?:[?#]|$)/i.exec(gitUrl.trim());
     const suggestedId = repoMatch
       ? `com.${repoMatch[1].toLowerCase().replace(/[^a-z0-9-]/g, '')}.${repoMatch[2].toLowerCase().replace(/[^a-z0-9-]/g, '')}`
@@ -429,7 +683,13 @@ async function addUpmPackageInteractive(vscode, projectRoot, onReload, onRunCrea
 /**
  * Remove a direct dependency from `Packages/manifest.json` (`monocle.removeUpmPackage`).
  */
-async function removeUpmPackageInteractive(vscode, node, projectRoot, onReload) {
+async function removeUpmPackageInteractive(
+  vscode,
+  node,
+  projectRoot,
+  onReload,
+  unityBridge = null
+) {
   if (!projectRoot) return;
 
   const { manifest } = readManifestObject(projectRoot);
@@ -474,11 +734,29 @@ async function removeUpmPackageInteractive(vscode, node, projectRoot, onReload) 
   if (confirm !== 'Remove Dependency') return;
 
   try {
-    removeManifestDependency(projectRoot, targetId);
-    if (typeof onReload === 'function') await onReload();
-    vscode.window.showInformationMessage(
-      `Monocle: Removed '${targetId}' from Packages/manifest.json. Focus Unity to update packages.`
-    );
+    if (unityBridge && unityBridge.isConnected()) {
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Monocle: Removing '${targetId}' in Unity Package Manager...`
+        },
+        async () => {
+          await unityBridge.upmAddAndRemove({
+            packagesToRemove: [targetId]
+          });
+        }
+      );
+      if (typeof onReload === 'function') await onReload();
+      vscode.window.showInformationMessage(
+        `Monocle: Removed '${targetId}' via Unity Package Manager.`
+      );
+    } else {
+      removeManifestDependency(projectRoot, targetId);
+      if (typeof onReload === 'function') await onReload();
+      vscode.window.showInformationMessage(
+        `Monocle: Removed '${targetId}' from Packages/manifest.json. Focus Unity to update packages.`
+      );
+    }
   } catch (err) {
     vscode.window.showErrorMessage(`Monocle: Failed to remove dependency: ${err.message}`);
   }
