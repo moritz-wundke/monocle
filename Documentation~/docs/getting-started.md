@@ -7,16 +7,17 @@ sidebar_position: 3
 
 # Getting Started
 
-Once both the Unity package and the companion IDE extension are installed (see **[Installation](./installation.md)**), Monocle works automatically in the background across your editor of choice. This guide walks through the core workflows.
+Once both the Unity package and the companion IDE extension are installed (see **[Installation](./installation.md)**), Monocle works automatically in the background across your editor of choice. This guide walks through every core workflow.
 
 ---
 
 ## 1. Opening Your Project & Automatic `.code-workspace` Sync
 
-Whenever Unity registers packages or regenerates C# project files, Monocle writes two files:
+Whenever Unity registers packages or regenerates C# project files, Monocle maintains:
 
 - **`<ProjectName>.code-workspace`** at the Unity project root (safe to commit or keep local—any custom workspace folders, settings, or launch configurations you add are preserved).
-- **`Library/Monocle/upm-packages.json`** containing the authoritative UPM dependency and Git topology.
+- **`Library/Monocle/upm-packages.json` (schema v2)** containing the authoritative UPM dependency graph, Git repository topology, and `.asmdef` assembly/GUID index across `Assets/` and all UPM packages.
+- **`Library/Monocle/bridge.json`** announcing the authenticated loopback IPC endpoint while Unity Editor is open.
 
 When you double-click a script in Unity (or open the Unity project root folder in your IDE), Monocle detects `<ProjectName>.code-workspace` and **automatically switches the window** into the multi-root workspace session (`monocle.autoSwitch`).
 
@@ -24,89 +25,112 @@ Inside the workspace:
 
 - Your main Unity project appears as **`<ProjectName> (Unity)`**.
 - Writable **`Local`** and **`Embedded`** packages are mounted first as **`[UPM] <DisplayName> (<name>)`**.
-- Cached **`Registry`**, **`Git`**, **`LocalTarball`**, and **`BuiltIn`** packages (excluding empty `com.unity.modules.*` stubs by default) are mounted right below as **`[UPM] 🔒 <DisplayName> (<name>)`** so every UPM package appears in your main Workspace Explorer and is **fully searchable via Quick Open (`Ctrl+P` / `Cmd+P`) and Find in Files (`Ctrl+Shift+F` / `Cmd+Shift+F`)**—while `Library/Artifacts` and binary Unity caches stay excluded and cached package tabs stay locked Read-Only.
+- Cached **`Registry`**, **`Git`**, **`LocalTarball`**, and **`BuiltIn`** packages (excluding empty `com.unity.modules.*` stubs by default) are mounted below as **`[UPM] 🔒 <DisplayName> (<name>)`** so every UPM package is **fully searchable via Quick Open (`Ctrl+P` / `Cmd+P`) and Find in Files (`Ctrl+Shift+F` / `Cmd+Shift+F`)**—while cached tabs stay locked Read-Only.
 - `dotnet.defaultSolution` is automatically pinned to `<ProjectName>.slnx` (Unity 6) or `<ProjectName>.sln`.
 
 ---
 
-## 2. Exploring Packages with the UPM Packages View
+## 2. Exploring Your Project: UPM Packages & Unity Explorer Mode
 
-Open the **Explorer** sidebar (`Ctrl+Shift+E` / `Cmd+Shift+E`) in your IDE to find the **UPM Packages** pane.
+Open the **Explorer** sidebar (`Ctrl+Shift+E` / `Cmd+Shift+E`) to find the **UPM Packages** pane.
 
-### Layouts & Filtering
+### Unity Explorer Mode (`Assets` + `Packages` + `ProjectSettings`)
 
-Use the toolbar icons in the **UPM Packages** title bar to tailor the view:
+Want a single asset-centric tree free of root `.csproj` and `.sln` clutter? Open the view's **`...`** menu and select **Toggle Assets & ProjectSettings in View (Unity Explorer Mode)** (or set `"monocle.upmView.showProjectFolders": true`). The view header switches to **`Unity Explorer`** and displays:
 
-- **Layout Mode:**
-  - **Dependency Hierarchy (`hierarchy`, default):** Shows direct dependencies at the top (editable packages sorted first), followed by collapsible **Implicit Packages** (transitive dependencies) and **Modules** (`com.unity.modules.*`).
-  - **Group by Source (`source`):** Buckets packages into **Editable**, **Registry**, **Git & Tarball**, **Built-in**, and **Modules**.
-- **Editable-Only Filter:** Click the filter icon to toggle between all registered packages and only writable (`Local` / `Embedded`) packages.
-- **Unity `.meta` Toggle:** `.meta` files are hidden by default for a clean tree; run **Monocle: Toggle Unity .meta Files in UPM View** from the view menu whenever you need to inspect GUIDs directly.
-- **Unindexed `*~` Folders:** Unity-ignored folders such as `Samples~`, `Documentation~`, and `VSCodeExtension~` remain browsable in the tree with an `unindexed` badge.
+- **`Assets`** — Your host project assets with `.meta` files hidden and active editor tabs auto-revealed.
+- **`Packages`** — All direct, transitive, and built-in UPM packages.
+- **`ProjectSettings`** — Quick access to Unity's YAML project settings.
 
-### Navigating Dependencies & Searching
+### Assembly Boundary Badges & Layouts
 
-- Expand any package's **Dependencies** node to see its declared UPM dependencies and resolved versions. Click any dependency entry to jump straight to that package in the tree.
-- Click the inline search icon (or right-click a package/folder and choose **Find in Package...**) to open Find in Files pre-scoped to that package—automatically bypassing `Library/` exclude filters when searching inside cached read-only packages.
+- **Live `.asmdef` / `.asmref` Folder Badges:** Any folder containing an `.asmdef` or `.asmref` displays an inline boundary badge (`asmdef • runtime`, `asmdef • editor`, `asmdef • editmode tests`, `asmdef • playmode tests`, or `asmref → TargetAssembly`).
+- **Layout Mode:** Toggle between **Dependency Hierarchy** (`Direct` / `Implicit Packages` / `Modules`) and **Group by Source** (`Editable` / `Registry` / `Git & Tarball` / `Built-in` / `Modules`).
+- **Editable-Only Filter & Scoped Search:** Filter down to writable packages in one click, or click the search icon on any package/folder (**Find in Package...**) to run Find in Files scoped to that directory (automatically bypassing `Library/` exclude rules for cached packages).
 
 ---
 
-## 3. Read-Only Protection & One-Click Package Embedding
+## 3. Read-Only Protection, Embed / Un-Embed & UPM Lifecycle
 
-Editing files directly inside `Library/PackageCache` is a classic Unity pitfall—Unity overwrites cached packages whenever packages re-resolve.
+Monocle prevents accidental edits inside `Library/PackageCache` via lock badges (`RO`) and `files.readonlyInclude` workspace rules, while giving you full Package Manager control directly inside your IDE:
 
-Monocle prevents accidental edits automatically:
-
-1. Cached (`Registry`, `Git`, `LocalTarball`) and `BuiltIn` packages display a lock icon and **`RO`** badge.
-2. Workspace settings configure `files.readonlyInclude` for `**/Library/PackageCache/**` and `**/Resources/PackageManager/BuiltInPackages/**` (while explicitly keeping `**/Packages/**` writable via `files.readonlyExclude`).
-
-### Customizing a Read-Only Package
-
-When you want to modify a cached package locally **from your IDE** (not Unity's Package Manager):
-
-1. In your IDE, open the **Explorer** sidebar (`Ctrl+Shift+E` / `Cmd+Shift+E`) and expand the **UPM Packages** panel.
-2. Right-click the **top-level package row** of a cached **`Registry`, `Git`, or `LocalTarball`** package (for example, *Addressables* or *Input System*) and select **Embed Copy into `Packages/` (Make Editable)**.
-   :::note Built-in modules are not embeddable
-   Unity `BuiltIn` packages and engine `Modules` (`com.unity.modules.*`) cannot be embedded into `Packages/`, so this action only appears on cached `Registry`, `Git`, and `LocalTarball` packages inside `Library/PackageCache/`.
-   :::
-3. Confirm the prompt. Monocle copies the package into `<UnityProject>/Packages/<package-name>`, marks all files writable, updates the UPM tree immediately, and opens the new `package.json`.
-4. Focus Unity Editor so Unity re-resolves the embedded copy and regenerates `.csproj` files.
+- **Add or Create UPM Package (`+` Toolbar Button):**
+  - **Add Registry Package:** Enter `com.unity.addressables@1.22.2` (or package ID + version).
+  - **Add Package from Git URL:** Supports HTTPS/SSH Git URLs with `?path=...` and `#tag` revisions.
+  - **Link Existing Local Folder (`file:...`):** Pick an existing package folder on disk; Monocle writes a portable relative `file:` entry to `Packages/manifest.json`.
+  - **Scaffold Brand-New UPM Package:** Launches the 4-step Package Wizard.
+- **Embed Copy into `Packages/` (Make Editable):** Right-click any cached `Registry`, `Git`, or `LocalTarball` package to copy it into `<UnityProject>/Packages/<name>` and mark all files writable.
+- **Un-Embed Package (Restore Managed Version):** Right-click any `Embedded` package to move `Packages/<name>` to the OS Trash and restore its locked/registry version in `Packages/manifest.json` (with automatic warnings if uncommitted Git changes exist).
+- **Remove Package from `manifest.json`:** Right-click any direct non-embedded dependency to remove it cleanly.
+- **Import Sample from `Samples~`:** Right-click any package containing samples—or expand `Samples~` and right-click a specific sample folder—and choose **Import Sample into `Assets/Samples/...`** (automatically making read-only cached sample files writable).
 
 ---
 
-## 4. `.meta`-Safe File Operations
+## 4. Workspace-Wide `.meta` Guardian & Orphan Auditor
 
-Inside writable (`Local` and `Embedded`) packages, right-click any package, folder, or file in **UPM Packages** to run:
+Unity tracks asset references by the GUID stored inside each asset's companion `.meta` file.
 
-- **New File...** (supports nested relative paths like `Runtime/Combat/Health.cs`)
-- **New Folder...**
-- **Rename...** — Automatically renames both the target file/folder and its companion `.meta` file (including case-only renames on Windows/macOS) so Unity asset references never break.
-- **Delete** — Moves both the target file/folder and its companion `.meta` file to the OS trash.
+- **Automatic Workspace-Wide Sync (`monocle.metaSync.enabled`):** Whenever you—or a refactoring tool or AI coding agent—rename, move, drag-and-drop, or delete files or folders anywhere inside `Assets/` or an editable UPM package (even from the native IDE Explorer), Monocle automatically hooks `onWillRenameFiles` / `onWillDeleteFiles` to move or delete the companion `.meta` file in the same undoable `WorkspaceEdit` (while skipping `*~` Unity-ignored folders).
+- **Orphaned `.meta` Cleanup:** Run **`Monocle: Check & Clean Orphaned .meta Files`** from the Command Palette or view menu to scan `Assets/` and editable packages for leftover `.meta` files whose asset no longer exists.
 
 ---
 
-## 5. Multi-Repo Git Integration (Zero Duplicate Folders)
+## 5. Unity Scaffolding: Assemblies, Packages & Namespace-Aware Templates
 
-If your Unity project references external `file:` packages or Git submodules/monorepos, mounting their Git roots as extra `.code-workspace` folders normally duplicates files in the Explorer and search results.
+Right-click any folder inside `Assets/` or an editable UPM package (in either the native Explorer or Monocle's tree) and open the **`New Unity`** menu—or run **`Monocle: New Unity Item... (All Templates)`**:
 
-Monocle avoids this completely:
+### Assemblies (`.asmdef` & `.asmref`)
+- **Runtime Assembly (`.asmdef`)** — Infers assembly name and `rootNamespace` from the package or folder hierarchy.
+- **Editor Assembly (`.asmdef`)** — Sets `"includePlatforms": ["Editor"]` and automatically references the sibling Runtime assembly.
+- **EditMode Test Assembly (`.asmdef`)** — Pre-configured with `"includePlatforms": ["Editor"]`, `"overrideReferences": true`, `"precompiledReferences": ["nunit.framework.dll"]`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner`, `"defineConstraints": ["UNITY_INCLUDE_TESTS"]`, and sibling Runtime + Editor assembly references.
+- **PlayMode Test Assembly (`.asmdef`)** — Pre-configured for runtime platforms with `UnityEngine.TestRunner`, `nunit.framework.dll`, `UNITY_INCLUDE_TESTS`, and sibling Runtime references.
+- **Assembly Definition Reference (`.asmref`)** — Searchable picker of all workspace assemblies to extend an existing assembly into a split folder.
 
-- Unity discovers the enclosing `.git` root for every writable UPM package (supporting standard `.git` directories, submodules, and `git worktree` setups).
-- The IDE extension registers those repositories headlessly with your editor's built-in Git integration (`vscode.git`).
-- By default, only package repositories with a configured Git remote are added to the Source Control panel (`registerGitRepositoriesWithoutRemotes: false`), keeping scratch local-only repos out of your SCM list until you explicitly open them.
-- Each editable package in **UPM Packages** displays its live branch, ahead/behind counts, and **package-scoped change count** (even when the package lives in a subfolder of a larger monorepo!), plus context-menu actions:
-  - **Git: Show in Source Control**
-  - **Git: Stage Package Changes** / **Unstage Package Changes** (stages/unstages *only* files inside that UPM package path)
-  - **Git: Checkout Branch...**, **Pull Repository**, **Push Repository**
-  - **Git: Open Terminal at Repository Root**
+### C#, Shader & UI Toolkit Templates
+- **Smart `$NAMESPACE$` Calculation:** Mirrors JetBrains Rider's *"Use assembly definition folder as namespace root"*—walking up to the governing `.asmdef` (including through `.asmref` links!), appending relative subfolder segments (stripping structural prefixes like `Runtime/` or `Scripts/`), and falling back to `ProjectSettings/EditorSettings.asset` (`m_ProjectGenerationRootNamespace`).
+- **18+ Built-in Templates:** `MonoBehaviour`, `ScriptableObject`, `StateMachineBehaviour`, `C# Class` / `Interface` / `Struct` / `Enum`, `EditorWindow`, `CustomEditor` (prompts for target component), `PropertyDrawer`, `AssetPostprocessor`, `ScriptedImporter`, `EditMode Test Fixture`, `PlayMode Test Fixture`, `URP Unlit Shader`, `Built-in Unlit Shader`, `Compute Shader`, `HLSL Include`, and UI Toolkit `.uxml` / `.uss`.
+- **Custom Project Overrides:** Drop custom template files in `<UnityProject>/.monocle/templates/<templateId>.txt` using `$HEADER$`, `$NAMESPACE$`, `$CLASS$`, `$TARGET_TYPE$`, `$MENU_PATH$`, and `$END$` (cursor landing marker).
 
 ---
 
-## 6. Debugging & C# Language Server Troubleshooting
+## 6. First-Class `.asmdef`, `.asmref` & `package.json` Intelligence
 
-Monocle automatically injects an **`"Attach to Unity Editor"`** (`type: "vstuc"`) configuration into `<ProjectName>.code-workspace` if one is not already present. Press **`F5`** (or open the **Run and Debug** panel) to attach the debugger straight to your running Unity Editor.
+Opening any `.asmdef` or `.asmref` file gives you full IDE intelligence:
 
-If IntelliSense or solution loading ever gets out of sync:
+- **Inline GUID Inlay Hints:** Unity stores references like `"GUID:6055be8ebefd69e48b49212b09b47b2f"`. Monocle renders a clickable inline hint (`→ Unity.TextMeshPro`) right next to every GUID.
+- **`Cmd+Click` / `F12` Navigation & Rich Hover Cards:** Jump directly to referenced `.asmdef` files (or target `package.json` entries inside `"dependencies"`) and hover any reference to see its kind, `rootNamespace`, GUID, platforms, and owning UPM package.
+- **Visual Reference Manager (`+ Add / Manage Assembly References`):** Click the CodeLens above `"references"` in any writable `.asmdef` to check/uncheck project and UPM assemblies from a searchable multi-select list—automatically matching your project's preferred `GUID:...` or readable-name convention (`monocle.asmdef.referenceStyle`).
+- **Live Inspections & Quick Fixes (`Cmd+.`):**
+  - Filename vs `"name"` mismatch
+  - Self-references, duplicate references (even mixed Name + GUID pointing to the same assembly), and circular assembly dependency chains (`A → B → A`)
+  - Runtime assemblies referencing Editor-only assemblies (with Quick Fixes to restrict platforms or remove the reference)
+  - **Cross-Package UPM Check:** Warns when Package A's `.asmdef` references an assembly from Package B without listing Package B in `A/package.json` `"dependencies"`, offering a **one-click Quick Fix** to add `"<pkgB>": "<version>"` to `package.json`!
 
-- **In Unity:** Run **Assets > Monocle > Diagnose Solution & C# Dev Kit** to check `com.unity.ide.visualstudio`, `.slnx` / `.sln` generation, and whether every `.asmdef` in your local/embedded packages is linked in the solution.
-- **In Your IDE:** Open the Command Palette and run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** to clear stale `.vs` cache state and restart the Roslyn language server.
+---
+
+## 7. Live Unity Editor Bridge, Play Mode, Console & Test Runner
+
+While Unity Editor is open (`enableLiveBridge: true`), Monocle connects automatically over an authenticated loopback socket (`127.0.0.1`) that seamlessly survives Unity Domain Reloads:
+
+- **Zero-Switch Background Auto-Refresh:** Creating, renaming, or deleting `.cs`, `.asmdef`, `.asmref`, Shader/UI files, or UPM manifests automatically triggers `AssetDatabase.Refresh()` and `.csproj` regeneration in Unity in the background—no `Cmd+Tab` needed! (Skipped during active Play Mode by default so live sessions aren't interrupted.)
+- **Status Bar Play / Pause / Step Controls:** View live Unity connection & compilation status (`Unity 6000.0` / `Compiling...`) and toggle **Play / Stop**, **Pause**, and **Step Single Frame** directly from the IDE status bar.
+- **Highlight in Unity Editor:** Right-click any asset or script in Explorer or `UPM Packages` and choose **Highlight in Unity Editor** to ping and select it inside Unity's Project window.
+- **Interactive Unity Console Panel:** Open the **Unity Console** tab in the bottom panel to view real-time Info, Warning, Error, and Exception logs (with domain-reload history replay), severity counters, **Collapse** badges, **Clear on Play**, search filtering, and **clickable stack traces & compiler errors** (resolving even virtual `Packages/<id>/...` paths into external `Local` monorepo folders!).
+- **EditMode & PlayMode Test Runner (`Unity Tests`):** Open your IDE's native **Testing** sidebar (or click the inline ▶ **Run** / 🐞 **Debug** gutter icons next to `[Test]` and `[UnityTest]` methods in C# files) to run or debug Unity NUnit tests with live pass/fail durations and clickable failure stack locations.
+
+---
+
+## 8. Scene / Prefab YAML Usages & Unity C# Intelligence
+
+- **Scene, Prefab & `UnityEvent` Usage CodeLens:** Monocle indexes Force-Text `.unity` scenes, `.prefab`s, `.asset` ScriptableObjects, and `.controller` animators in a background `worker_threads` worker—reconstructing full GameObject hierarchy paths (e.g. `Canvas/HUD/HealthBar`) and displaying `4 asset usages (1 Scene, 3 Prefabs)` above `MonoBehaviour` / `ScriptableObject` classes and `2 UnityEvent usages` above UI callback methods. Click the CodeLens to **highlight the exact Hierarchy GameObject inside Unity** or jump straight to the YAML line!
+- **Safe `[FormerlySerializedAs]` Field Rename:** Place your cursor on any `[SerializeField]` or serialized `public` field, press `Cmd+.` (or right-click), and choose **Rename Serialized Field Safely (Add `[FormerlySerializedAs]`)...** to rename usages across your C# solution while preserving serialized Scene and Prefab Inspector data.
+- **Generate Unity Event Functions:** Press `Cmd+.` (or right-click) inside any `MonoBehaviour`, `ScriptableObject`, `StateMachineBehaviour`, `Editor`, `EditorWindow`, or `AssetPostprocessor` and choose **Generate Unity Event Functions...** to pick from 45+ official lifecycle callbacks.
+- **Magic-String Autocomplete:** Type `"` inside `CompareTag("...")`, `.tag == "..."`, `LayerMask.NameToLayer("...")`, `LayerMask.GetMask("...")`, `SortingLayer.NameToID("...")`, `SceneManager.LoadScene("...")`, `Input.GetAxis("...")`, `StartCoroutine("...")`, or `Invoke("...")` for instant completions sourced directly from `ProjectSettings/TagManager.asset`, `EditorBuildSettings.asset`, `InputManager.asset`, and your class's coroutines/methods.
+- **Version-Matched Unity Scripting Reference:** Hover any `UnityEngine` / `UnityEditor` type or Unity event method (or run **`Monocle: Open Unity Scripting Reference`**) to open local offline Unity HTML docs when installed or the exact `<major.minor>` page on `docs.unity3d.com`.
+
+---
+
+## 9. Multi-Repo Git Integration & Debugger Troubleshooting
+
+- **Headless Multi-Repo Git (Zero Duplicate Folders):** Enclosing Git repositories of writable UPM packages are opened headlessly in Source Control (`vscode.git`), displaying branch, ahead/behind, and **package-scoped dirty counts** on each package node with package-scoped **Stage / Unstage**, **Checkout Branch**, **Pull / Push**, and **Open Terminal at Repository Root** actions.
+- **Debugging & C# Cache Reset:** Press **`F5`** to attach via the auto-injected `"Attach to Unity Editor"` (`vstuc`) configuration. If your C# language server ever drifts out of sync, run **Assets > Monocle > Diagnose Solution & C# Dev Kit** in Unity or **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** in your IDE.

@@ -7,7 +7,7 @@ sidebar_position: 4
 
 # API, Settings & Commands Reference
 
-Complete reference for Monocle's Unity project configuration, Unity Editor menus and C# API, generated UPM index schema, and companion IDE extension settings and commands.
+Complete reference for Monocle's Unity project configuration, Unity Editor menus and C# APIs, generated index and IPC schemas, and companion IDE extension settings and commands.
 
 ---
 
@@ -26,6 +26,8 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
   "registerGitRepositoriesWithoutRemotes": false,
   "enforceReadOnlyPackages": true,
   "injectUnityAttachLaunchConfig": true,
+  "enableLiveBridge": true,
+  "enableUnityRoslynAnalyzers": true,
   "excludedPackages": [
     "com.moritzwundke.monocle"
   ]
@@ -37,12 +39,14 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
 | `autoSyncOnSlnGeneration` | `bool` | `true` | Automatically sync `.code-workspace` and `Library/Monocle/upm-packages.json` on editor load, UPM package registration changes, and `.sln` / `.csproj` generation. |
 | `includeEmbeddedPackages` | `bool` | `true` | Mount writable `Embedded` packages (`Packages/<pkg>`) as `[UPM]` top-level workspace folders alongside external `Local` packages. |
 | `includeReadOnlyPackages` | `bool` | `true` | Mount cached and built-in read-only UPM packages (`Library/PackageCache` & `BuiltInPackages`) as `[UPM] 🔒` workspace folders so they appear in Workspace Explorer and are indexed by Quick Open (`Ctrl+P`) and Find in Files (`Ctrl+Shift+F`). |
-| `includeTransitivePackages` | `bool` | `true` | When `includeReadOnlyPackages` is enabled, also mount transitive UPM dependencies (such as `ResourceManager` or `Scriptable Render Pipeline Core`) alongside direct `manifest.json` dependencies. |
+| `includeTransitivePackages` | `bool` | `true` | When `includeReadOnlyPackages` is enabled, also mount transitive UPM dependencies alongside direct `manifest.json` dependencies. |
 | `includeUnityModules` | `bool` | `false` | Include built-in engine module marker folders (`com.unity.modules.*`) in `.code-workspace`. Disabled by default because module folders contain no C# source files. |
 | `registerGitRepositories` | `bool` | `true` | Discover enclosing Git repositories of writable UPM packages and configure `git.openRepositoryInParentFolders` + headless Source Control registration. |
-| `registerGitRepositoriesWithoutRemotes` | `bool` | `false` | Include writable package Git repositories that have **no** configured Git remote in Source Control. When `false`, local-only repos without remotes are omitted from Source Control unless explicitly opened. |
+| `registerGitRepositoriesWithoutRemotes` | `bool` | `false` | Include writable package Git repositories that have **no** configured Git remote in Source Control. |
 | `enforceReadOnlyPackages` | `bool` | `true` | Inject `files.readonlyInclude` (`**/Library/PackageCache/**`, `**/Resources/PackageManager/BuiltInPackages/**`) and `files.readonlyExclude` (`**/Packages/**`) into `.code-workspace`. |
 | `injectUnityAttachLaunchConfig` | `bool` | `true` | Ensure a `vstuc` `"Attach to Unity Editor"` launch configuration exists in `.code-workspace`. |
+| `enableLiveBridge` | `bool` | `true` | Start the loopback IPC server (`MonocleBridgeServer` on `127.0.0.1`) for background `AssetDatabase.Refresh()`, Play Mode controls, live Unity Console streaming, asset highlighting, and EditMode/PlayMode test execution. |
+| `enableUnityRoslynAnalyzers` | `bool` | `true` | When `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` is installed, automatically inject `<Analyzer Include="..." />` into generated `.csproj` files via `OnGeneratedCSProject`. |
 | `excludedPackages` | `string[]` | `["com.moritzwundke.monocle"]` | Package names or trailing-wildcard prefixes (e.g. `"com.mycompany.internal.*"`) excluded from being mounted as `[UPM]` folders in `.code-workspace` and from missing-`.csproj` warnings. Excluded packages still appear in **UPM Packages**. |
 
 ---
@@ -53,19 +57,19 @@ All Unity menu items live under **`Assets > Monocle`**:
 
 | Menu Path | Action |
 | :--- | :--- |
-| `Assets/Monocle/Sync Workspace Now` | Immediately syncs `<ProjectName>.code-workspace` and `Library/Monocle/upm-packages.json` and logs a summary to the Unity Console. |
+| `Assets/Monocle/Sync Workspace Now` | Immediately syncs `<ProjectName>.code-workspace` and `Library/Monocle/upm-packages.json` (v2) and logs a summary to the Unity Console. |
 | `Assets/Monocle/Create or Edit Config` | Creates `ProjectSettings/Monocle.json` with default values if missing and opens it in the OS default editor. |
 | `Assets/Monocle/Diagnose Solution & C# Dev Kit` | Inspects `com.unity.ide.visualstudio`, warns if deprecated `com.unity.ide.vscode` is present, checks `.slnx` / `.sln`, and verifies that every `.asmdef` inside `Local` and `Embedded` packages is linked in the solution. |
 | `Assets/Monocle/Install or Update IDE Extension` | Packages `VSCodeExtension~/` into `Temp/monocle-vscode-<version>.vsix` and installs it into Unity's configured External Script Editor as well as detected Antigravity, GrokCode, Cursor, Windsurf, VSCodium, and VS Code installations. |
+| `Assets/Monocle/Restart Live IDE Bridge` | Rebinds `MonocleBridgeServer` on a fresh loopback port and updates `Library/Monocle/bridge.json`. |
+| `Assets/Monocle/Install or Update Unity Roslyn Analyzers` | Downloads the latest stable `Microsoft.Unity.Analyzers` NuGet package into `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` and regenerates `.csproj` files. |
 
 ---
 
-## Unity C# Editor API
+## Unity C# Editor APIs
 
-Namespace: **`MoritzWundke.Monocle.Editor`**  
-Assembly Definition: **`MoritzWundke.Monocle.Editor`** (Editor-only)
-
-### `MonocleWorkspaceSync`
+- **Core Assembly:** `MoritzWundke.Monocle.Editor` (`Editor/`)
+- **Optional Test Runner Sub-Assembly:** `MoritzWundke.Monocle.Editor.Testing` (`Editor/Testing/`, conditionally compiled via `versionDefines` when `com.unity.test-framework` is present)
 
 ```csharp
 namespace MoritzWundke.Monocle.Editor
@@ -73,30 +77,36 @@ namespace MoritzWundke.Monocle.Editor
     [InitializeOnLoad]
     public sealed class MonocleWorkspaceSync : AssetPostprocessor
     {
-        public static void SyncWorkspace(
-            bool silent,
-            string slnPathOverride,
-            string slnContentOverride);
-
+        public static void SyncWorkspace(bool silent, string slnPathOverride, string slnContentOverride);
         public static void SyncWorkspaceMenu();
         public static void CreateOrEditConfigMenu();
         public static void DiagnoseSlnMenu();
         public static void InstallVsCodeExtensionMenu();
+        public static void InstallUnityAnalyzersMenu();
 
         // Unity AssetPostprocessor callbacks
         public static string OnGeneratedSlnSolution(string path, string content);
+        public static string OnGeneratedCSProject(string path, string content);
         public static void OnGeneratedCSProjectFiles();
+    }
+
+    public interface IMonocleTestProvider
+    {
+        void DiscoverTestsAsync(Action<Dictionary<string, object>> onCompleted, Action<string> onError);
+        void RunTests(Dictionary<string, object> filterParams, out string runId, out string error);
+    }
+
+    [InitializeOnLoad]
+    public static class MonocleBridgeServer
+    {
+        public static IMonocleTestProvider TestProvider { get; set; }
+        public static void StartServer();
+        public static void RestartBridgeMenu();
+        public static void BroadcastEvent(string eventName, Dictionary<string, object> data);
+        public static void BroadcastStateSnapshot();
     }
 }
 ```
-
-| Method | Description |
-| :--- | :--- |
-| `SyncWorkspace(bool silent, string slnPathOverride, string slnContentOverride)` | Programmatically runs a full workspace and UPM index sync. Pass `silent: true` in automated build/editor pipelines to suppress informational console logs when nothing requires user attention, and `null` for `slnPathOverride` / `slnContentOverride` to auto-detect `<ProjectName>.slnx` or `<ProjectName>.sln` on disk. |
-| `SyncWorkspaceMenu()` | Menu handler equivalent to `SyncWorkspace(silent: false, null, null)`. |
-| `CreateOrEditConfigMenu()` | Ensures `ProjectSettings/Monocle.json` exists on disk and opens it. |
-| `DiagnoseSlnMenu()` | Runs C# solution diagnostics and writes the report to `Debug.Log`. |
-| `InstallVsCodeExtensionMenu()` | Builds the `.vsix` bundle from `VSCodeExtension~/` and installs it into detected editors (or reveals the `.vsix` in Finder/Explorer if no CLI is found). |
 
 ---
 
@@ -104,65 +114,102 @@ namespace MoritzWundke.Monocle.Editor
 
 Configure these in your editor's User Settings or `<ProjectName>.code-workspace` under `"settings"`:
 
+### Workspace, Explorer & `.meta` Settings
+
 | Setting | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `monocle.autoSwitch` | `boolean` | `true` | Automatically switch a single-folder Unity window into its matching `<ProjectName>.code-workspace` session on startup. |
-| `monocle.watchManifest` | `boolean` | `true` | Watch `Packages/manifest.json` and notify when dependencies are edited outside Unity so you know to focus Unity to re-resolve packages. |
-| `monocle.registerGitRepositories` | `boolean` | `true` | Headlessly open parent Git repositories of writable UPM packages in Source Control. Overrides `ProjectSettings/Monocle.json` when explicitly set in editor settings. |
-| `monocle.registerGitRepositoriesWithoutRemotes` | `boolean` | `false` | Include writable UPM package Git repositories without a configured Git remote in Source Control. Overrides `ProjectSettings/Monocle.json` when explicitly set. |
-| `monocle.upmView.defaultLayout` | `"hierarchy" \| "source"` | `"hierarchy"` | Default grouping mode for **UPM Packages** (`"hierarchy"` shows Direct / Implicit / Modules; `"source"` groups by Editable / Registry / Git & Tarball / Built-in / Modules). |
-| `monocle.upmView.showMetaFiles` | `boolean` | `false` | Display Unity `.meta` files inside the **UPM Packages** tree view. |
-| `monocle.upmView.autoRevealActiveFile` | `boolean` | `true` | Automatically select and reveal the active editor tab inside **UPM Packages** whenever the view is visible. |
+| `monocle.watchManifest` | `boolean` | `true` | Watch `Packages/manifest.json` and notify when dependencies are edited while Unity is offline. |
+| `monocle.registerGitRepositories` | `boolean` | `true` | Headlessly open parent Git repositories of writable UPM packages in Source Control. |
+| `monocle.registerGitRepositoriesWithoutRemotes` | `boolean` | `false` | Include writable UPM package Git repositories without a configured Git remote in Source Control. |
+| `monocle.upmView.defaultLayout` | `"hierarchy" \| "source"` | `"hierarchy"` | Default grouping mode for **UPM Packages** (`"hierarchy"` or `"source"`). |
+| `monocle.upmView.showMetaFiles` | `boolean` | `false` | Display Unity `.meta` files inside the **UPM Packages / Unity Explorer** tree view. |
+| `monocle.upmView.showProjectFolders` | `boolean` | `false` | Show `Assets/` and `ProjectSettings/` alongside `Packages` in a unified **Unity Explorer** layout. |
+| `monocle.upmView.autoRevealActiveFile` | `boolean` | `true` | Automatically select and reveal the active editor tab inside the tree whenever visible. |
+| `monocle.metaSync.enabled` | `boolean` | `true` | Automatically move, rename, or delete companion `.meta` files whenever assets or folders are renamed or deleted inside `Assets/` or editable UPM packages. |
+
+### Scaffolding, `.asmdef`, Live Bridge & C# Intelligence Settings
+
+| Setting | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `monocle.asmdef.referenceStyle` | `"auto" \| "name" \| "guid"` | `"auto"` | Format used when scaffolding or adding `.asmdef` / `.asmref` references (`"auto"` matches existing project style, falling back to readable assembly names). |
+| `monocle.asmdef.inlayHints` | `boolean` | `true` | Show clickable resolved assembly names inline next to `"GUID:..."` references in `.asmdef` and `.asmref` files. |
+| `monocle.asmdef.codeLens` | `boolean` | `true` | Show `+ Add / Manage Assembly References` CodeLens actions inside writable `.asmdef` and `.asmref` files. |
+| `monocle.templates.fileHeader` | `string` | `""` | Optional header comment prepended to newly created C# scripts and shaders (`$HEADER$`). |
+| `monocle.bridge.enabled` | `boolean` | `true` | Connect live to the running Unity Editor over loopback IPC for auto-refresh, Play Mode controls, Unity Console, and EditMode/PlayMode test execution. |
+| `monocle.bridge.autoRefreshOnStructuralChanges` | `boolean` | `true` | Automatically trigger background Unity `AssetDatabase.Refresh()` and `.csproj` updates when scripts, assemblies, or UPM manifests are created, renamed, or deleted. |
+| `monocle.bridge.autoRefreshDuringPlayMode` | `boolean` | `false` | Allow background auto-refresh triggers while Unity is actively in Play Mode. |
+| `monocle.yaml.assetUsageCodeLens` | `boolean` | `true` | Index Unity Force-Text `.unity`, `.prefab`, `.asset`, and `.controller` files in a background worker thread and show usage counts above classes and `UnityEvent` methods. |
+| `monocle.csharp.implicitUsageHints` | `boolean` | `true` | Display `Unity event` / `Unity callback` CodeLens indicators on engine-invoked Unity methods. |
+| `monocle.csharp.magicStringCompletions` | `boolean` | `true` | Provide C# string IntelliSense for Unity Tags, Layers, Sorting Layers, Build Settings Scenes, Input Axes, Coroutines, and `Invoke` methods. |
+| `monocle.csharp.unityDocsHoverLink` | `boolean` | `true` | Show a version-matched Unity Scripting Reference link when hovering `UnityEngine` / `UnityEditor` symbols and event functions. |
+| `monocle.csharp.includeEventXmlDocs` | `boolean` | `false` | Include XML `<summary>` comments when generating Unity Event Functions. |
 
 ---
 
 ## IDE Commands
 
-### Command Palette & View Toolbar Commands
+### Workspace, Explorer & UPM Lifecycle Commands
 
 | Command ID | Title | Description |
 | :--- | :--- | :--- |
-| `monocle.switchNow` | `Monocle: Switch to Unity .code-workspace` | Manually switch from a single-folder Unity project root to its `.code-workspace` file. |
-| `monocle.resetCSharpCache` | `Monocle: Reset C# Dev Kit & Roslyn Workspace Cache` | Deletes the `.vs` cache folder in the Unity root and runs `dotnet.restartServer`. |
-| `monocle.refreshUpmPackages` | `Monocle: Refresh UPM Packages` | Reloads `Library/Monocle/upm-packages.json` (or disk fallback) and refreshes Git statuses. |
-| `monocle.revealActiveFileInUpm` | `Monocle: Reveal Active File in UPM Packages` | Expands and focuses the currently active editor file inside **UPM Packages** (clearing the editable-only filter if needed). |
-| `monocle.toggleShowMetaFiles` | `Monocle: Toggle Unity .meta Files in UPM View` | Toggles `.meta` file visibility in the **UPM Packages** tree. |
-| `monocle.filterEditableOnlyOn` / `Off` | `Filter: Show Editable Packages Only` / `Show All` | Toggles the **UPM Packages** view between editable-only and all packages. |
-| `monocle.switchLayoutHierarchy` / `BySource` | `Layout: Dependency Hierarchy` / `Group Packages by Source` | Switches the **UPM Packages** grouping layout. |
+| `monocle.switchNow` | `Monocle: Switch to Unity .code-workspace` | Switch from a single-folder Unity root into its `.code-workspace` session. |
+| `monocle.resetCSharpCache` | `Monocle: Reset C# Dev Kit & Roslyn Workspace Cache` | Deletes `.vs` cache state and restarts the Roslyn language server. |
+| `monocle.refreshUpmPackages` | `Monocle: Refresh UPM Packages` | Reloads the UPM & Assembly index and refreshes Git statuses. |
+| `monocle.toggleShowProjectFolders` | `Monocle: Toggle Assets & ProjectSettings in View (Unity Explorer Mode)` | Switches between UPM-only view and full **Unity Explorer** (`Assets` + `Packages` + `ProjectSettings`). |
+| `monocle.toggleShowMetaFiles` | `Monocle: Toggle Unity .meta Files in UPM View` | Toggles `.meta` visibility in the tree. |
+| `monocle.auditOrphanMetaFiles` | `Monocle: Check & Clean Orphaned .meta Files` | Scans `Assets/` and editable packages for orphaned `.meta` files and removes selected items. |
+| `monocle.addUpmPackage` | `Monocle: Add or Create UPM Package...` | Add a package by Registry `name@version`, Git URL, existing Local `file:` folder, or scaffold a brand-new package. |
+| `monocle.removeUpmPackage` | `Monocle: Remove Package from manifest.json` | Removes a direct dependency from `Packages/manifest.json`. |
+| `monocle.embedPackage` | `Embed Copy into Packages/ (Make Editable)` | Copies a cached package from `Library/PackageCache/` into `Packages/<name>` and marks files writable. |
+| `monocle.unembedPackage` | `Un-Embed Package (Restore Managed Version)` | Moves an `Embedded` package to Trash and restores its managed version in `Packages/manifest.json`. |
+| `monocle.importUpmSample` | `Import Sample into Assets/Samples/...` | Copies a `Samples~` sample into `Assets/Samples/<DisplayName>/<Version>/<Sample>/` and marks files writable. |
 
-### Context-Menu Actions in `UPM Packages`
+### Scaffolding & `.asmdef` Intelligence Commands
 
-| Command ID | Context | Description |
+| Command ID | Title | Description |
 | :--- | :--- | :--- |
-| `monocle.findInPackage` | Any package or folder | Opens Find in Files scoped to the selected package or folder (bypassing `Library/` excludes for read-only packages). |
-| `monocle.openPackageJson` | Any package | Opens the package's `package.json` in the editor. |
-| `monocle.embedPackage` | Cached read-only package in `Library/PackageCache/` | Copies the cached package from `Library/PackageCache/` into `<UnityProject>/Packages/<name>` and marks all files writable (not shown on engine `Modules`). |
-| `monocle.navigateToDependency` | Dependency item under `Dependencies` | Reveals and focuses the target dependency package in **UPM Packages**. |
-| `monocle.newFileInPackage` / `newFolderInPackage` | Writable package or folder | Creates a new file (supporting relative subpaths) or folder inside the package. |
-| `monocle.renameInPackage` / `deleteInPackage` | Writable folder or file | Renames or deletes the item **and** its companion `.meta` file together. |
-| `monocle.gitFocusScm` | Package with Git repo | Explicitly opens the package's Git repository in Source Control and focuses the SCM view. |
-| `monocle.gitStagePackage` / `gitUnstagePackage` | Package with Git repo | Stages (`git add`) or unstages (`git reset HEAD`) changes strictly inside that package's directory. |
-| `monocle.gitCheckoutBranch` | Package with Git repo | Opens branch checkout for the package's Git repository. |
-| `monocle.gitPullRepo` / `gitPushRepo` | Package with Git repo + remote | Pulls or pushes the package's Git repository. |
-| `monocle.gitOpenTerminalAtRepoRoot` | Package with Git repo | Opens an integrated terminal at the package's enclosing Git repository root. |
-| `monocle.openTerminalAtPackage` | Any package, folder, or file | Opens an integrated terminal at the selected package or folder path. |
-| `monocle.revealInOS` | Any package, folder, or file | Reveals the path in Explorer / Finder / Linux file manager. |
-| `monocle.copyPackageName` / `copyPath` | Package, dependency, folder, or file | Copies the UPM package identifier or filesystem path to the clipboard. |
+| `monocle.newUnityItem` | `Monocle: New Unity Item... (All Templates)` | Context-ranked picker for Assemblies, C# Scripts, Editor Tools, NUnit Tests, Shaders, UI Toolkit files, and the UPM Package Wizard. |
+| `monocle.createUpmPackage` | `Monocle: Create New UPM Package...` | 4-step wizard generating `Embedded` or external `Local` UPM packages with pre-linked Runtime, Editor, and Test assemblies. |
+| `monocle.newRuntimeAsmdef` / `newEditorAsmdef` | `Monocle: Runtime / Editor Assembly (.asmdef)` | Scaffolds a Runtime or Editor `.asmdef` with auto-inferred namespace and sibling references. |
+| `monocle.newEditModeTestAsmdef` / `newPlayModeTestAsmdef` | `Monocle: EditMode / PlayMode Test Assembly (.asmdef)` | Scaffolds an NUnit test `.asmdef` with `TestRunner`, `nunit.framework.dll`, and `UNITY_INCLUDE_TESTS`. |
+| `monocle.newAsmref` | `Monocle: Assembly Definition Reference (.asmref)` | Scaffolds an `.asmref` pointing to an existing workspace assembly. |
+| `monocle.manageAsmdefReferences` | `Monocle: Manage Assembly References...` | Multi-select QuickPick to add/remove assembly references in an `.asmdef`. |
+| `monocle.changeAsmrefTarget` | `Monocle: Change Target Assembly...` | Retargets an `.asmref` file to another `.asmdef`. |
+| `monocle.convertAsmdefRefsToNames` / `ToGuids` | `Monocle: Convert Assembly References to Readable Names / GUIDs` | Converts all resolvable references in an `.asmdef` between assembly names and `"GUID:..."`. |
+
+### Live Unity Bridge, Console, Test Runner & C# Intelligence Commands
+
+| Command ID | Title | Description |
+| :--- | :--- | :--- |
+| `monocle.unityRefresh` | `Monocle: Refresh & Recompile Unity Editor` | Triggers `AssetDatabase.Refresh()` and `.csproj` regeneration over live IPC. |
+| `monocle.unityReconnect` | `Monocle: Reconnect to Unity Editor` | Retries live IPC connection via `Library/Monocle/bridge.json`. |
+| `monocle.unityTogglePlay` / `TogglePause` / `Step` | `Monocle: Unity: Play / Stop`, `Pause / Unpause`, `Step Single Frame` | Controls Unity Editor Play Mode directly from the IDE. |
+| `monocle.focusUnityConsole` / `clearUnityConsole` | `Monocle: Focus / Clear Unity Console` | Focuses or clears the interactive **Unity Console** bottom panel (and Unity's internal console). |
+| `monocle.discoverUnityTests` | `Monocle: Refresh Unity EditMode & PlayMode Tests` | Refreshes the native **Testing** sidebar from Unity's `TestRunnerApi` (or static C# fallback). |
+| `monocle.pingInUnity` | `Highlight in Unity Editor` | Selects and pings an asset or Hierarchy GameObject inside the running Unity Editor. |
+| `monocle.rebuildYamlIndex` | `Monocle: Rebuild Unity Scene & Prefab Usage Index` | Forces a full background rescan of `.unity`, `.prefab`, `.asset`, and `.controller` files. |
+| `monocle.renameSerializedField` | `Monocle: Rename Serialized Field Safely (Add [FormerlySerializedAs])...` | Renames a serialized C# field across the solution and attaches `[FormerlySerializedAs("<oldName>")]`. |
+| `monocle.generateUnityEventFunctions` | `Monocle: Generate Unity Event Functions...` | Multi-select picker inserting standard Unity lifecycle methods into the enclosing class. |
+| `monocle.openUnityDocs` | `Monocle: Open Unity Scripting Reference` | Opens local offline or version-matched `docs.unity3d.com` documentation for the symbol under cursor. |
+| `monocle.installUnityAnalyzers` | `Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)` | Downloads `Microsoft.Unity.Analyzers.dll` via Unity and wires `<Analyzer>` entries into `.csproj` files. |
 
 ---
 
-## Authoritative UPM Index Schema (`Library/Monocle/upm-packages.json`)
+## Generated Artifact Schemas
 
-Generated automatically by `MonocleWorkspaceSync.SyncWorkspace` (schema version `1`):
+### 1. Authoritative UPM & Assembly Index (`Library/Monocle/upm-packages.json` — Schema `v2`)
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "projectName": "MyUnityGame",
   "projectRoot": "/path/to/MyUnityGame",
   "unityVersion": "6000.0.28f1",
   "solutionFile": "MyUnityGame.slnx",
-  "editorBuiltInPackagesPath": "/path/to/Unity/Hub/Editor/6000.0.28f1/Editor/Data/Resources/PackageManager/BuiltInPackages",
+  "editorContentsPath": "/path/to/Unity/Hub/Editor/6000.0.28f1/Unity.app/Contents",
+  "editorBuiltInPackagesPath": "/path/to/Unity/Hub/Editor/6000.0.28f1/Unity.app/Contents/Resources/PackageManager/BuiltInPackages",
+  "hasUnityAnalyzers": true,
   "gitRepositories": [
     "/path/to/monorepo"
   ],
@@ -187,8 +234,49 @@ Generated automatically by `MonocleWorkspaceSync.SyncWorkspace` (schema version 
       "upmGitRevision": null,
       "dependencies": [
         { "name": "com.unity.inputsystem", "version": "1.11.2" }
+      ],
+      "assemblies": [
+        {
+          "name": "Studio.Gameplay",
+          "rawName": "Studio.Gameplay",
+          "fileName": "Studio.Gameplay",
+          "guid": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+          "path": "/path/to/monorepo/packages/com.studio.gameplay/Runtime/Studio.Gameplay.asmdef",
+          "rootNamespace": "Studio.Gameplay",
+          "references": ["Unity.InputSystem"],
+          "includePlatforms": [],
+          "excludePlatforms": [],
+          "defineConstraints": [],
+          "precompiledReferences": [],
+          "overrideReferences": false,
+          "autoReferenced": true,
+          "noEngineReferences": false,
+          "packageName": "com.studio.gameplay",
+          "packageDisplayName": "Core Gameplay",
+          "isProjectAsset": false,
+          "isReadOnly": false
+        }
       ]
     }
-  ]
+  ],
+  "assemblies": []
+}
+```
+
+### 2. Live IPC Bridge Discovery (`Library/Monocle/bridge.json`)
+
+Written atomically by `MonocleBridgeServer` while Unity Editor is running (and removed on Editor quit):
+
+```json
+{
+  "protocolVersion": 1,
+  "status": "listening",
+  "host": "127.0.0.1",
+  "port": 54812,
+  "pid": 41892,
+  "sessionToken": "64-char-random-hex-token",
+  "unityVersion": "6000.0.28f1",
+  "projectRoot": "/path/to/MyUnityGame",
+  "updatedAtUtc": "2026-12-18T14:30:00.0000000Z"
 }
 ```
