@@ -11,6 +11,8 @@ const { GitBridge } = require('./src/gitBridge');
 const { UpmDecorationProvider } = require('./src/upmDecorations');
 const { UpmTreeProvider } = require('./src/upmTreeProvider');
 const upmActions = require('./src/upmActions');
+const { registerMetaFileGuardian } = require('./src/metaGuard');
+const upmLifecycleActions = require('./src/upmLifecycleActions');
 
 const { AsmdefIndex } = require('./src/asmdef/asmdefIndex');
 const { AsmdefIntelligenceProviders } = require('./src/asmdef/asmdefProviders');
@@ -50,14 +52,14 @@ async function activate(context) {
     }
   }
 
-  // 2. Core services: GitBridge + UPM TreeView + FileDecorationProvider + Assembly/GUID Index
+  // 2. Core services: GitBridge + Assembly/GUID Index + UPM/Unity Explorer TreeView + FileDecorationProvider
   const gitBridge = new GitBridge();
-  const treeProvider = new UpmTreeProvider(gitBridge);
+  const asmdefIndex = new AsmdefIndex();
+  const treeProvider = new UpmTreeProvider(gitBridge, asmdefIndex);
   const decorationProvider = new UpmDecorationProvider(
     () => treeProvider.getPackagesMap(),
     gitBridge
   );
-  const asmdefIndex = new AsmdefIndex();
   const asmdefProviders = new AsmdefIntelligenceProviders(asmdefIndex);
   const asmdefDiagnostics = new AsmdefDiagnosticsManager(asmdefIndex);
 
@@ -67,10 +69,12 @@ async function activate(context) {
   );
   const initialEditableOnly = context.workspaceState.get('monocle.editableOnly', false);
   const initialShowMeta = config.get('upmView.showMetaFiles', false);
+  const initialShowProjectFolders = config.get('upmView.showProjectFolders', false);
 
   treeProvider.setLayoutMode(initialLayout);
   treeProvider.setEditableOnly(initialEditableOnly);
   treeProvider.setShowMetaFiles(initialShowMeta);
+  treeProvider.setShowProjectFolders(initialShowProjectFolders);
 
   await vscode.commands.executeCommand('setContext', 'monocle.layoutMode', treeProvider.getLayoutMode());
   await vscode.commands.executeCommand('setContext', 'monocle.editableOnly', treeProvider.getEditableOnly());
@@ -79,6 +83,11 @@ async function activate(context) {
     treeDataProvider: treeProvider,
     showCollapseAll: true
   });
+
+  const syncViewHeaderTitle = () => {
+    treeView.title = treeProvider.getShowProjectFolders() ? 'Unity Explorer' : 'UPM Packages';
+  };
+  syncViewHeaderTitle();
 
   context.subscriptions.push(
     gitBridge,
@@ -166,12 +175,21 @@ async function activate(context) {
     }
   };
 
-  // Refresh tree descriptions & badges whenever Git repository status changes
+  // Refresh tree descriptions & badges whenever Git status or Assembly boundaries change
   context.subscriptions.push(
     gitBridge.onDidChangeStatus(() => {
       treeProvider.refresh();
       decorationProvider.refreshAll();
-    })
+    }),
+    asmdefIndex.onDidChange(() => {
+      treeProvider.refresh();
+    }),
+    registerMetaFileGuardian(
+      vscode,
+      () => currentUnityRoot,
+      () => treeProvider.getPackagesMap(),
+      () => reloadUpmModel()
+    )
   );
 
   // 3. Register Commands
@@ -206,7 +224,11 @@ async function activate(context) {
 
     if (!node) {
       if (manualTrigger) {
-        vscode.window.showInformationMessage('Monocle: Active file does not belong to a registered UPM package.');
+        vscode.window.showInformationMessage(
+          treeProvider.getShowProjectFolders()
+            ? 'Monocle: Active file does not belong to Assets/, ProjectSettings/, or a registered UPM package.'
+            : 'Monocle: Active file does not belong to a registered UPM package (toggle Unity Explorer Mode to include Assets/).'
+        );
       }
       return;
     }
@@ -250,6 +272,74 @@ async function activate(context) {
         .getConfiguration('monocle')
         .update('upmView.showMetaFiles', next, vscode.ConfigurationTarget.Workspace);
     }),
+
+    vscode.commands.registerCommand('monocle.toggleShowProjectFolders', async () => {
+      const next = !treeProvider.getShowProjectFolders();
+      treeProvider.setShowProjectFolders(next);
+      syncViewHeaderTitle();
+      await vscode.workspace
+        .getConfiguration('monocle')
+        .update('upmView.showProjectFolders', next, vscode.ConfigurationTarget.Workspace);
+    }),
+
+    // Phase 3: UPM Lifecycle Actions (Add, Remove, Un-Embed, Import Sample)
+    vscode.commands.registerCommand('monocle.addUpmPackage', () =>
+      upmLifecycleActions.addUpmPackageInteractive(
+        vscode,
+        currentUnityRoot,
+        reloadUpmModel,
+        () =>
+          scaffoldingActions.runCreateUpmPackageWizard(
+            asmdefIndex,
+            currentUnityRoot,
+            refreshAfterScaffolding
+          )
+      )
+    ),
+    vscode.commands.registerCommand('monocle.removeUpmPackage', (node) =>
+      upmLifecycleActions.removeUpmPackageInteractive(
+        vscode,
+        node,
+        currentUnityRoot,
+        reloadUpmModel
+      )
+    ),
+    vscode.commands.registerCommand('monocle.unembedPackage', (node) =>
+      upmLifecycleActions.unembedPackageInteractive(
+        vscode,
+        node,
+        currentUnityRoot,
+        gitBridge,
+        reloadUpmModel
+      )
+    ),
+    vscode.commands.registerCommand('monocle.importUpmSample', (node) =>
+      upmLifecycleActions.importUpmSampleInteractive(
+        vscode,
+        node,
+        currentUnityRoot,
+        async (importedDir) => {
+          treeProvider.refresh();
+          const importedNode = treeProvider.findNodeForFsPath(importedDir);
+          if (importedNode) {
+            try {
+              await treeView.reveal(importedNode, { select: true, focus: true, expand: 1 });
+              return;
+            } catch {
+              // Fall back to native Explorer reveal
+            }
+          }
+          try {
+            await vscode.commands.executeCommand(
+              'revealInExplorer',
+              vscode.Uri.file(importedDir)
+            );
+          } catch {
+            // Ignore if Explorer hidden
+          }
+        }
+      )
+    ),
 
     vscode.commands.registerCommand('monocle.revealActiveFileInUpm', () =>
       revealEditorInUpm(vscode.window.activeTextEditor, true)
@@ -440,6 +530,13 @@ async function activate(context) {
           .getConfiguration('monocle')
           .get('upmView.showMetaFiles', false);
         treeProvider.setShowMetaFiles(show);
+      }
+      if (e.affectsConfiguration('monocle.upmView.showProjectFolders')) {
+        const showProj = vscode.workspace
+          .getConfiguration('monocle')
+          .get('upmView.showProjectFolders', false);
+        treeProvider.setShowProjectFolders(showProj);
+        syncViewHeaderTitle();
       }
       if (
         e.affectsConfiguration('monocle.asmdef.inlayHints') ||

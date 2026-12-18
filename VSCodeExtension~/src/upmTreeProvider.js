@@ -33,6 +33,19 @@ function formatSourceLabel(source) {
   }
 }
 
+function formatAsmdefBadgeLabel(kind) {
+  switch (kind) {
+    case 'editor':
+      return 'asmdef • editor';
+    case 'test-editmode':
+      return 'asmdef • editmode tests';
+    case 'test-playmode':
+      return 'asmdef • playmode tests';
+    default:
+      return 'asmdef • runtime';
+  }
+}
+
 function sortPackagesPriorityOrder(packages) {
   return [...packages].sort((a, b) => {
     // Editable packages first, then alphabetical by displayName
@@ -51,12 +64,27 @@ function sortPackagesAlphabetical(packages) {
   });
 }
 
+function packageHasImportableSamples(pkg) {
+  if (!pkg || !pkg.resolvedPath || pkg.isProjectFolder || pkg.isModule) return false;
+  const samplesDir = path.join(pkg.resolvedPath, 'Samples~');
+  try {
+    if (!fs.existsSync(samplesDir)) return false;
+    return fs
+      .readdirSync(samplesDir, { withFileTypes: true })
+      .some((e) => e.isDirectory() && !e.name.startsWith('.'));
+  } catch {
+    return false;
+  }
+}
+
 class UpmTreeProvider {
   /**
    * @param {import('./gitBridge').GitBridge} gitBridge
+   * @param {import('./asmdef/asmdefIndex').AsmdefIndex | null} [asmdefIndex]
    */
-  constructor(gitBridge) {
+  constructor(gitBridge, asmdefIndex = null) {
     this._gitBridge = gitBridge;
+    this._asmdefIndex = asmdefIndex;
     this._onDidChangeTreeData = new vscode.EventEmitter();
     this.onDidChangeTreeData = this._onDidChangeTreeData.event;
 
@@ -69,6 +97,7 @@ class UpmTreeProvider {
     /** @type {'hierarchy' | 'source'} */
     this._layoutMode = 'hierarchy';
     this._showMetaFiles = false;
+    this._showProjectFolders = false;
   }
 
   /**
@@ -123,6 +152,15 @@ class UpmTreeProvider {
     return this._showMetaFiles;
   }
 
+  setShowProjectFolders(val) {
+    this._showProjectFolders = Boolean(val);
+    this.refresh();
+  }
+
+  getShowProjectFolders() {
+    return this._showProjectFolders;
+  }
+
   refresh() {
     this._onDidChangeTreeData.fire(undefined);
   }
@@ -131,7 +169,42 @@ class UpmTreeProvider {
   // Node Builders (deterministic IDs & parent links for TreeView.reveal)
   // ---------------------------------------------------------------------------
 
-  _makeGroupNode(groupKey, label, description, packages, expandedByDefault = false) {
+  _makeProjectRootFolderNode(folderKey, label, fullPath, expandedByDefault) {
+    const pseudoPkg = {
+      name: `__project_${folderKey.toLowerCase()}__`,
+      displayName: label,
+      resolvedPath: normalizeFsPath(fullPath),
+      isReadOnly: false,
+      isProjectFolder: true
+    };
+    return {
+      kind: 'projectRootFolder',
+      id: `projRoot:${folderKey}`,
+      folderKey,
+      label,
+      pkg: pseudoPkg,
+      fsPath: pseudoPkg.resolvedPath,
+      expandedByDefault,
+      parent: null
+    };
+  }
+
+  _makePackagesContainerNode(description, childNodes) {
+    const container = {
+      kind: 'packagesContainer',
+      id: `root:packages:${this._layoutMode}`,
+      label: 'Packages',
+      description,
+      childrenNodes: childNodes,
+      parent: null
+    };
+    for (const child of childNodes) {
+      child.parent = container;
+    }
+    return container;
+  }
+
+  _makeGroupNode(groupKey, label, description, packages, expandedByDefault = false, parentNode = null) {
     return {
       kind: 'group',
       id: `group:${this._layoutMode}:${groupKey}`,
@@ -140,7 +213,7 @@ class UpmTreeProvider {
       description,
       packages,
       expandedByDefault,
-      parent: null
+      parent: parentNode
     };
   }
 
@@ -177,7 +250,14 @@ class UpmTreeProvider {
   _makeFolderNode(pkg, fullPath, parentNode) {
     const rel = path.relative(pkg.resolvedPath, fullPath).replace(/\\/g, '/');
     const name = path.basename(fullPath);
-    const isUnityIgnored = name.endsWith('~') || name.startsWith('.');
+    const relSegments = rel.split('/').filter(Boolean);
+    const isUnityIgnored = relSegments.some((s) => s.endsWith('~') || s.startsWith('.'));
+    const isSampleItem =
+      !pkg.isProjectFolder &&
+      relSegments.length === 2 &&
+      relSegments[0] === 'Samples~' &&
+      !name.startsWith('.');
+
     return {
       kind: 'folder',
       id: `dir:${pkg.name}:${rel}`,
@@ -185,6 +265,7 @@ class UpmTreeProvider {
       fsPath: fullPath,
       name,
       isUnityIgnored,
+      isSampleItem,
       parent: parentNode
     };
   }
@@ -203,20 +284,16 @@ class UpmTreeProvider {
   }
 
   // ---------------------------------------------------------------------------
-  // Root Grouping Logic (Hierarchy Mode vs Source Mode)
+  // Root Grouping Logic (UPM-only vs Full Unity Explorer Mode)
   // ---------------------------------------------------------------------------
 
-  _computeRootModel() {
-    if (!this._index || !Array.isArray(this._index.packages)) {
-      return { rootNodes: [], groupByPkgName: new Map() };
-    }
-
+  _computeUpmNodes() {
     const visiblePackages = this._editableOnly
       ? this._index.packages.filter((p) => !p.isReadOnly)
       : this._index.packages;
 
     const groupByPkgName = new Map();
-    const rootNodes = [];
+    const upmRootNodes = [];
 
     if (this._layoutMode === 'source') {
       const buckets = [
@@ -266,19 +343,18 @@ class UpmTreeProvider {
       for (const b of buckets) {
         if (b.items.length === 0) continue;
         const isReadOnlyBucket = b.key !== 'editable';
-        const desc = isReadOnlyBucket ? `${b.items.length} • read-only` : `${b.items.length} • writable`;
+        const desc = isReadOnlyBucket
+          ? `${b.items.length} • read-only`
+          : `${b.items.length} • writable`;
         const grp = this._makeGroupNode(b.key, b.label, desc, b.items, b.expanded);
-        rootNodes.push(grp);
+        upmRootNodes.push(grp);
         for (const p of b.items) groupByPkgName.set(p.name, grp);
       }
 
-      return { rootNodes, groupByPkgName };
+      return { upmRootNodes, groupByPkgName };
     }
 
     // Default: Hierarchy Layout
-    // - Direct dependencies (and all Editable Local/Embedded packages) at top level
-    // - Implicit / Transitive non-module packages in a collapsible group
-    // - Unity Built-in Modules in a collapsible 'Modules' group
     const directPkgs = sortPackagesPriorityOrder(
       visiblePackages.filter((p) => !p.isModule && (p.isDirectDependency || !p.isReadOnly))
     );
@@ -288,7 +364,7 @@ class UpmTreeProvider {
     const modulePkgs = sortPackagesAlphabetical(visiblePackages.filter((p) => p.isModule));
 
     for (const pkg of directPkgs) {
-      rootNodes.push(this._makePackageNode(pkg, null));
+      upmRootNodes.push(this._makePackageNode(pkg, null));
       groupByPkgName.set(pkg.name, null);
     }
 
@@ -300,7 +376,7 @@ class UpmTreeProvider {
         implicitPkgs,
         false
       );
-      rootNodes.push(implicitGrp);
+      upmRootNodes.push(implicitGrp);
       for (const p of implicitPkgs) groupByPkgName.set(p.name, implicitGrp);
     }
 
@@ -312,11 +388,79 @@ class UpmTreeProvider {
         modulePkgs,
         false
       );
-      rootNodes.push(modulesGrp);
+      upmRootNodes.push(modulesGrp);
       for (const p of modulePkgs) groupByPkgName.set(p.name, modulesGrp);
     }
 
-    return { rootNodes, groupByPkgName };
+    return { upmRootNodes, groupByPkgName };
+  }
+
+  _computeRootModel() {
+    if (!this._index || !Array.isArray(this._index.packages)) {
+      return {
+        rootNodes: [],
+        groupByPkgName: new Map(),
+        packagesContainer: null,
+        assetsRootNode: null,
+        settingsRootNode: null
+      };
+    }
+
+    const { upmRootNodes, groupByPkgName } = this._computeUpmNodes();
+    if (!this._showProjectFolders || !this._index.projectRoot) {
+      return {
+        rootNodes: upmRootNodes,
+        groupByPkgName,
+        packagesContainer: null,
+        assetsRootNode: null,
+        settingsRootNode: null
+      };
+    }
+
+    // Full Unity Explorer layout: Assets + Packages + ProjectSettings
+    const rootNodes = [];
+    let assetsRootNode = null;
+    let settingsRootNode = null;
+
+    const assetsDir = path.join(this._index.projectRoot, 'Assets');
+    if (fs.existsSync(assetsDir)) {
+      assetsRootNode = this._makeProjectRootFolderNode('Assets', 'Assets', assetsDir, true);
+      rootNodes.push(assetsRootNode);
+    }
+
+    const total = this._index.packages.length;
+    const editableCount = this._index.packages.filter((p) => !p.isReadOnly).length;
+    const pkgSummary = this._editableOnly
+      ? `${editableCount} editable`
+      : `${total} (${editableCount} editable)`;
+    const packagesContainer = this._makePackagesContainerNode(pkgSummary, upmRootNodes);
+    rootNodes.push(packagesContainer);
+
+    // For top-level packages that had parent=null, their parent is now packagesContainer
+    for (const [pkgName, grp] of groupByPkgName.entries()) {
+      if (!grp) {
+        groupByPkgName.set(pkgName, packagesContainer);
+      }
+    }
+
+    const settingsDir = path.join(this._index.projectRoot, 'ProjectSettings');
+    if (fs.existsSync(settingsDir)) {
+      settingsRootNode = this._makeProjectRootFolderNode(
+        'ProjectSettings',
+        'ProjectSettings',
+        settingsDir,
+        false
+      );
+      rootNodes.push(settingsRootNode);
+    }
+
+    return {
+      rootNodes,
+      groupByPkgName,
+      packagesContainer,
+      assetsRootNode,
+      settingsRootNode
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -337,6 +481,12 @@ class UpmTreeProvider {
     }
 
     switch (element.kind) {
+      case 'projectRootFolder':
+        return this._readDirectoryNodes(element.pkg, element.fsPath, element);
+
+      case 'packagesContainer':
+        return element.childrenNodes || [];
+
       case 'group':
         return element.packages.map((pkg) => this._makePackageNode(pkg, element));
 
@@ -411,6 +561,10 @@ class UpmTreeProvider {
 
   getTreeItem(element) {
     switch (element.kind) {
+      case 'projectRootFolder':
+        return this._buildProjectRootFolderTreeItem(element);
+      case 'packagesContainer':
+        return this._buildPackagesContainerTreeItem(element);
       case 'group':
         return this._buildGroupTreeItem(element);
       case 'package':
@@ -426,6 +580,43 @@ class UpmTreeProvider {
       default:
         return new vscode.TreeItem('Unknown');
     }
+  }
+
+  _buildProjectRootFolderTreeItem(node) {
+    const state = node.expandedByDefault
+      ? vscode.TreeItemCollapsibleState.Expanded
+      : vscode.TreeItemCollapsibleState.Collapsed;
+    const item = new vscode.TreeItem(node.label, state);
+    item.id = node.id;
+    item.resourceUri = vscode.Uri.file(node.fsPath);
+    if (node.folderKey === 'Assets') {
+      item.iconPath = new vscode.ThemeIcon(
+        'symbol-folder',
+        new vscode.ThemeColor('charts.orange')
+      );
+      item.description = 'project assets';
+      item.contextValue = 'upmProjectAssets.writable.root';
+      item.tooltip = `Unity Project Assets (${node.fsPath})`;
+    } else {
+      item.iconPath = new vscode.ThemeIcon('gear');
+      item.description = 'unity settings';
+      item.contextValue = 'upmProjectSettingsRoot';
+      item.tooltip = `Unity ProjectSettings (${node.fsPath})`;
+    }
+    return item;
+  }
+
+  _buildPackagesContainerTreeItem(node) {
+    const item = new vscode.TreeItem(node.label, vscode.TreeItemCollapsibleState.Expanded);
+    item.id = node.id;
+    item.description = node.description;
+    item.contextValue = 'upmPackagesContainer';
+    item.iconPath = new vscode.ThemeIcon(
+      'package',
+      new vscode.ThemeColor('charts.blue')
+    );
+    item.tooltip = 'Unity Package Manager (UPM) Packages';
+    return item;
   }
 
   _buildGroupTreeItem(node) {
@@ -456,7 +647,8 @@ class UpmTreeProvider {
     if (pkg.version) parts.push(pkg.version);
     parts.push(sourceLabel);
 
-    const gitStatus = !pkg.isReadOnly && this._gitBridge ? this._gitBridge.getPackageGitStatus(pkg) : null;
+    const gitStatus =
+      !pkg.isReadOnly && this._gitBridge ? this._gitBridge.getPackageGitStatus(pkg) : null;
     if (gitStatus && gitStatus.branch) {
       let branchPart = `⎇ ${gitStatus.branch}`;
       if (gitStatus.ahead > 0) branchPart += ` ↑${gitStatus.ahead}`;
@@ -470,7 +662,6 @@ class UpmTreeProvider {
 
     item.description = parts.join(' • ');
 
-    // Icon clearly distinguishes Editable (Local / Embedded) vs Read-Only (Locked)
     if (pkg.isReadOnly) {
       item.iconPath = new vscode.ThemeIcon(
         'lock',
@@ -490,6 +681,11 @@ class UpmTreeProvider {
       !pkg.isModule &&
       Boolean(packageCacheRoot && isPathInside(pkg.resolvedPath, packageCacheRoot));
 
+    const isEmbeddedSource = pkg.source === 'Embedded';
+    const isRemovableManifestDep =
+      Boolean(pkg.isDirectDependency) && pkg.source !== 'Embedded' && !pkg.isModule;
+    const hasSamples = packageHasImportableSamples(pkg);
+
     const rwTag = pkg.isReadOnly ? 'readonly' : 'writable';
     const embedTag = isEmbeddable ? 'embeddable' : 'nonEmbeddable';
     const hasRemote = gitStatus ? Boolean(gitStatus.hasRemote) : Boolean(pkg.gitHasRemote);
@@ -499,13 +695,22 @@ class UpmTreeProvider {
           ? 'hasGit.hasRemote'
           : 'hasGit.noRemote'
         : 'noGit';
-    item.contextValue = `upmPackage.${rwTag}.${embedTag}.${gitTag}`;
 
-    item.tooltip = this._buildPackageTooltip(pkg, gitStatus, isEmbeddable);
+    const extraTags = [];
+    if (isEmbeddedSource) extraTags.push('embeddedPkg');
+    if (isRemovableManifestDep) extraTags.push('removableDep');
+    if (hasSamples) extraTags.push('hasSamples');
+
+    item.contextValue = [
+      `upmPackage.${rwTag}.${embedTag}.${gitTag}`,
+      ...extraTags
+    ].join('.');
+
+    item.tooltip = this._buildPackageTooltip(pkg, gitStatus, isEmbeddable, hasSamples);
     return item;
   }
 
-  _buildPackageTooltip(pkg, gitStatus, isEmbeddable) {
+  _buildPackageTooltip(pkg, gitStatus, isEmbeddable, hasSamples) {
     const md = new vscode.MarkdownString('', true);
     md.isTrusted = false;
 
@@ -551,6 +756,12 @@ class UpmTreeProvider {
     if (isEmbeddable) {
       md.appendMarkdown(
         `\n$(info) *Right-click and choose **Embed Copy into Packages/** to make an editable project copy.*\n`
+      );
+    }
+
+    if (hasSamples) {
+      md.appendMarkdown(
+        `\n$(beaker) *Contains importable \`Samples~\` — right-click to import into \`Assets/Samples/\`.*\n`
       );
     }
 
@@ -622,15 +833,54 @@ class UpmTreeProvider {
     if (node.isUnityIgnored) {
       item.resourceUri = buildIgnoredFolderDecorationUri(node.fsPath);
       item.iconPath = new vscode.ThemeIcon(
-        'folder-library',
+        node.isSampleItem ? 'beaker' : 'folder-library',
         new vscode.ThemeColor('disabledForeground')
       );
-      item.description = 'unindexed';
-      item.contextValue = `upmFolder.${rwTag}.ignored`;
-    } else {
-      item.resourceUri = vscode.Uri.file(node.fsPath);
-      item.iconPath = vscode.ThemeIcon.Folder;
-      item.contextValue = `upmFolder.${rwTag}.normal`;
+      item.description = node.isSampleItem ? 'sample • unindexed' : 'unindexed';
+      item.contextValue = node.isSampleItem
+        ? `upmFolder.${rwTag}.ignored.sampleItem`
+        : `upmFolder.${rwTag}.ignored`;
+      if (node.isSampleItem) {
+        item.tooltip = `UPM Sample '${node.name}' — Right-click to import into Assets/Samples/`;
+      }
+      return item;
+    }
+
+    item.resourceUri = vscode.Uri.file(node.fsPath);
+    item.iconPath = vscode.ThemeIcon.Folder;
+    item.contextValue = `upmFolder.${rwTag}.normal`;
+
+    // Surface .asmdef / .asmref assembly boundary badges right on folders!
+    if (this._asmdefIndex) {
+      const directAsm = this._asmdefIndex.getDirectAssemblyInDir(node.fsPath);
+      if (directAsm) {
+        item.description = formatAsmdefBadgeLabel(directAsm.kind);
+        const iconColor =
+          directAsm.kind === 'test-editmode' || directAsm.kind === 'test-playmode'
+            ? new vscode.ThemeColor('charts.purple')
+            : directAsm.kind === 'editor'
+              ? new vscode.ThemeColor('charts.yellow')
+              : new vscode.ThemeColor('charts.green');
+        item.iconPath = new vscode.ThemeIcon(
+          directAsm.kind.startsWith('test-') ? 'beaker' : 'symbol-namespace',
+          iconColor
+        );
+        item.tooltip = `Assembly Boundary: ${directAsm.name} (${directAsm.kind})${
+          directAsm.rootNamespace ? `\nRoot Namespace: ${directAsm.rootNamespace}` : ''
+        }`;
+      } else {
+        const directAsmref = this._asmdefIndex.getDirectAsmrefInDir(node.fsPath);
+        if (directAsmref) {
+          const resolved = this._asmdefIndex.resolveReference(directAsmref.reference);
+          const targetName = (resolved && resolved.name) || directAsmref.reference;
+          item.description = `asmref → ${targetName}`;
+          item.iconPath = new vscode.ThemeIcon(
+            'references',
+            new vscode.ThemeColor('charts.blue')
+          );
+          item.tooltip = `Assembly Reference Folder → ${targetName}`;
+        }
+      }
     }
 
     return item;
@@ -656,7 +906,7 @@ class UpmTreeProvider {
   // ---------------------------------------------------------------------------
 
   /**
-   * Build a package node (with proper parent group link) for TreeView.reveal().
+   * Build a package node (with proper parent group/container link) for TreeView.reveal().
    * @param {string} packageName
    */
   findPackageNode(packageName) {
@@ -673,37 +923,16 @@ class UpmTreeProvider {
     return this._makePackageNode(pkg, parentGroup);
   }
 
-  /**
-   * Build the exact node chain from root -> group? -> package -> folders... -> file for TreeView.reveal().
-   * @param {string} targetFsPath
-   */
-  findNodeForFsPath(targetFsPath) {
-    if (!this._index || !targetFsPath) return null;
-    const normTarget = normalizeFsPath(targetFsPath);
-
-    // Find the owning UPM package with the longest matching resolvedPath
-    let owningPkg = null;
-    let bestLen = -1;
-    for (const pkg of this._index.packages) {
-      if (isPathInside(normTarget, pkg.resolvedPath) && pkg.resolvedPath.length > bestLen) {
-        owningPkg = pkg;
-        bestLen = pkg.resolvedPath.length;
-      }
+  _walkPathFromRootNode(rootNode, rootFsPath, normTarget) {
+    if (pathsEqual(normTarget, rootFsPath)) {
+      return rootNode;
     }
 
-    if (!owningPkg) return null;
-    const pkgNode = this.findPackageNode(owningPkg.name);
-    if (!pkgNode) return null;
-
-    if (pathsEqual(normTarget, owningPkg.resolvedPath)) {
-      return pkgNode;
-    }
-
-    const rel = path.relative(owningPkg.resolvedPath, normTarget);
+    const rel = path.relative(rootFsPath, normTarget);
     const segments = rel.split(path.sep).filter(Boolean);
 
-    let currentParent = pkgNode;
-    let currentPath = owningPkg.resolvedPath;
+    let currentParent = rootNode;
+    let currentPath = rootFsPath;
 
     for (let i = 0; i < segments.length; i++) {
       let seg = segments[i];
@@ -711,7 +940,6 @@ class UpmTreeProvider {
         return null;
       }
 
-      // Match exact on-disk entry casing on Windows & macOS so TreeItem IDs match getChildren()
       if (IS_CASE_INSENSITIVE_FS) {
         try {
           const entries = fs.readdirSync(currentPath);
@@ -735,15 +963,53 @@ class UpmTreeProvider {
       }
 
       if (isDir) {
-        currentParent = this._makeFolderNode(owningPkg, currentPath, currentParent);
+        currentParent = this._makeFolderNode(rootNode.pkg, currentPath, currentParent);
       } else if (isLast) {
-        return this._makeFileNode(owningPkg, currentPath, currentParent);
+        return this._makeFileNode(rootNode.pkg, currentPath, currentParent);
       } else {
         return null;
       }
     }
 
     return currentParent;
+  }
+
+  /**
+   * Build the exact node chain from root -> (Assets / ProjectSettings / UPM package) -> folders... -> file for TreeView.reveal().
+   * @param {string} targetFsPath
+   */
+  findNodeForFsPath(targetFsPath) {
+    if (!this._index || !targetFsPath) return null;
+    const normTarget = normalizeFsPath(targetFsPath);
+
+    // 1. Check UPM packages first (longest matching resolvedPath wins)
+    let owningPkg = null;
+    let bestLen = -1;
+    for (const pkg of this._index.packages) {
+      if (isPathInside(normTarget, pkg.resolvedPath) && pkg.resolvedPath.length > bestLen) {
+        owningPkg = pkg;
+        bestLen = pkg.resolvedPath.length;
+      }
+    }
+
+    if (owningPkg) {
+      const pkgNode = this.findPackageNode(owningPkg.name);
+      if (!pkgNode) return null;
+      return this._walkPathFromRootNode(pkgNode, owningPkg.resolvedPath, normTarget);
+    }
+
+    // 2. When Unity Explorer project folders (Assets / ProjectSettings) are enabled, reveal inside them too!
+    if (this._showProjectFolders && this._index.projectRoot) {
+      const { assetsRootNode, settingsRootNode } = this._computeRootModel();
+      if (assetsRootNode && isPathInside(normTarget, assetsRootNode.fsPath)) {
+        return this._walkPathFromRootNode(assetsRootNode, assetsRootNode.fsPath, normTarget);
+      }
+      if (settingsRootNode && isPathInside(normTarget, settingsRootNode.fsPath)) {
+        return this._walkPathFromRootNode(settingsRootNode, settingsRootNode.fsPath, normTarget);
+      }
+    }
+
+    return null;
   }
 
   dispose() {
@@ -753,5 +1019,7 @@ class UpmTreeProvider {
 
 module.exports = {
   UpmTreeProvider,
-  formatSourceLabel
+  formatSourceLabel,
+  formatAsmdefBadgeLabel,
+  packageHasImportableSamples
 };

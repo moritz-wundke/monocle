@@ -13,8 +13,8 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 
 ## Features
 
-- **Complete Project & Package Explorer:** Browse *every* package in your Unity project from a dedicated **UPM Packages** view in your IDE—local, embedded, registry, Git, tarball, transitive dependencies, and built-in Unity modules. Inspect dependency trees, search within any package, hide `.meta` noise, spot ignored folders (`Samples~`, `Documentation~`), and rename or delete files with automatic `.meta` file syncing.
-- **Read-Only Protection & One-Click Embed:** Instantly see which packages are editable and which are managed by Unity. Cached and built-in packages are marked with lock badges and protected from accidental edits in your editor, with a one-click **Embed Copy into `Packages/`** action whenever you want to customize a package locally.
+- **Complete Project & Package Explorer:** Browse *every* package in your Unity project from a dedicated **UPM Packages** view in your IDE—local, embedded, registry, Git, tarball, transitive dependencies, and built-in Unity modules—or toggle **Unity Explorer Mode** to browse `Assets/`, `Packages`, and `ProjectSettings/` together with `.asmdef` / `.asmref` folder boundary badges. Inspect dependency trees, search within any package, hide `.meta` noise, spot ignored folders (`Samples~`, `Documentation~`), and rename or delete files anywhere in `Assets/` or editable packages with automatic workspace-wide `.meta` file syncing and orphan `.meta` auditing.
+- **Read-Only Protection, Embed / Un-Embed & Full UPM Lifecycle:** Instantly see which packages are editable and which are managed by Unity. Cached and built-in packages are marked with lock badges and protected from accidental edits in your editor, with one-click **Embed Copy into `Packages/`**, **Un-Embed Package** (restore managed version), **Add / Remove UPM Dependencies** (Registry, Git URL, or Local `file:`), and one-click **Import Sample from `Samples~`** into `Assets/Samples/`.
 - **Clean Multi-Repo Git Integration:** Develop local packages and Git monorepos without duplicate workspace folders cluttering your sidebar. Monocle automatically connects your editable packages' Git repositories to your IDE's Source Control panel so diffs, blame, branch status, and package-level Git actions (*Stage Package Changes*, *Checkout Branch*, *Open Terminal at Repository Root*) just work.
 - **Unity Scaffolding, Assemblies & Templates (`New Unity`):** Right-click any folder in `Assets/` or an editable UPM package to scaffold **Runtime, Editor, EditMode Test, and PlayMode Test `.asmdef` assemblies** (with sibling & TestRunner references pre-wired), **`.asmref` files**, **full UPM packages** (Embedded or external Local `file:`), and **18+ namespace-aware C#, Shader, and UI Toolkit templates** (`MonoBehaviour`, `ScriptableObject`, `EditorWindow`, `CustomEditor`, `PropertyDrawer`, NUnit test fixtures, URP shaders, `.uxml`/`.uss`).
 - **First-Class `.asmdef` & `package.json` Intelligence:** Inline resolved assembly names next to `"GUID:..."` references, `Cmd+Click` / `Ctrl+Click` navigation and rich hover cards across `.asmdef`, `.asmref`, and `package.json`, a `+ Add / Manage Assembly References` CodeLens picker, bundled JSON schemas, and live inspections for name mismatches, circular references, Editor/Runtime platform leaks, and missing UPM `package.json` dependencies.
@@ -45,7 +45,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
     }
   ],
   "dependencies": {
-    "com.moritzwundke.monocle": "0.2.0"
+    "com.moritzwundke.monocle": "0.3.0"
   }
 }
 ```
@@ -54,7 +54,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
 Add directly to your Unity project's `Packages/manifest.json`:
 
 ```json
-"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.2.0"
+"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.3.0"
 ```
 
 ### 2. Companion IDE Extension

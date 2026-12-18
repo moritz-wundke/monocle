@@ -2,7 +2,7 @@
   "name": "monocle-vscode",
   "displayName": "Monocle",
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "moritzwundke",
   "license": "MIT",
   "homepage": "https://moritz-wundke.github.io/monocle/",
@@ -103,10 +103,20 @@
           "default": false,
           "description": "Show Unity .meta files inside the UPM Packages tree view."
         },
+        "monocle.upmView.showProjectFolders": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show Assets/ and ProjectSettings/ alongside UPM Packages in a unified Unity Explorer tree layout."
+        },
         "monocle.upmView.autoRevealActiveFile": {
           "type": "boolean",
           "default": true,
           "description": "Automatically select and reveal the active editor file inside UPM Packages when the view is visible."
+        },
+        "monocle.metaSync.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically move, rename, or delete companion Unity .meta files whenever assets or folders are renamed or deleted inside Assets/ or editable UPM packages."
         },
         "monocle.asmdef.referenceStyle": {
           "type": "string",
@@ -185,6 +195,37 @@
         "command": "monocle.toggleShowMetaFiles",
         "title": "Toggle Unity .meta Files in UPM View",
         "category": "Monocle"
+      },
+      {
+        "command": "monocle.toggleShowProjectFolders",
+        "title": "Toggle Assets & ProjectSettings in View (Unity Explorer Mode)",
+        "category": "Monocle",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "monocle.auditOrphanMetaFiles",
+        "title": "Check & Clean Orphaned .meta Files",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.addUpmPackage",
+        "title": "Add or Create UPM Package...",
+        "category": "Monocle",
+        "icon": "$(add)"
+      },
+      {
+        "command": "monocle.removeUpmPackage",
+        "title": "Remove Package from manifest.json",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.unembedPackage",
+        "title": "Un-Embed Package (Restore Managed Version)"
+      },
+      {
+        "command": "monocle.importUpmSample",
+        "title": "Import Sample into Assets/Samples/...",
+        "icon": "$(beaker)"
       },
       {
         "command": "monocle.revealActiveFileInUpm",
@@ -429,6 +470,14 @@
           "when": "false"
         },
         {
+          "command": "monocle.unembedPackage",
+          "when": "false"
+        },
+        {
+          "command": "monocle.importUpmSample",
+          "when": "false"
+        },
+        {
           "command": "monocle.newFileInPackage",
           "when": "false"
         },
@@ -522,6 +571,22 @@
         },
         {
           "command": "monocle.toggleShowMetaFiles",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.toggleShowProjectFolders",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.auditOrphanMetaFiles",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.addUpmPackage",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.removeUpmPackage",
           "when": "monocle.isUnityWorkspace"
         },
         {
@@ -666,7 +731,7 @@
       ],
       "view/title": [
         {
-          "command": "monocle.createUpmPackage",
+          "command": "monocle.addUpmPackage",
           "when": "view == monocle.upmPackagesView",
           "group": "navigation@0"
         },
@@ -696,6 +761,11 @@
           "group": "navigation@3"
         },
         {
+          "command": "monocle.toggleShowProjectFolders",
+          "when": "view == monocle.upmPackagesView",
+          "group": "1_view@0"
+        },
+        {
           "command": "monocle.revealActiveFileInUpm",
           "when": "view == monocle.upmPackagesView",
           "group": "1_view@1"
@@ -704,12 +774,32 @@
           "command": "monocle.toggleShowMetaFiles",
           "when": "view == monocle.upmPackagesView",
           "group": "1_view@2"
+        },
+        {
+          "command": "monocle.auditOrphanMetaFiles",
+          "when": "view == monocle.upmPackagesView",
+          "group": "1_view@3"
         }
       ],
       "view/item/context": [
         {
+          "command": "monocle.addUpmPackage",
+          "when": "view == monocle.upmPackagesView && viewItem == upmPackagesContainer",
+          "group": "inline@1"
+        },
+        {
+          "command": "monocle.addUpmPackage",
+          "when": "view == monocle.upmPackagesView && viewItem == upmPackagesContainer",
+          "group": "2_upm@1"
+        },
+        {
+          "command": "monocle.importUpmSample",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /\\.sampleItem(\\.|$)/",
+          "group": "inline@2"
+        },
+        {
           "command": "monocle.findInPackage",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\./",
+          "when": "view == monocle.upmPackagesView && (viewItem =~ /^upm(Package|Folder|ProjectAssets)\\./ || viewItem == upmProjectSettingsRoot)",
           "group": "inline@1"
         },
         {
@@ -724,17 +814,17 @@
         },
         {
           "submenu": "monocle.newUnitySubmenu",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\.writable\\b/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File|ProjectAssets)\\.writable\\b/",
           "group": "1_edit@0"
         },
         {
           "command": "monocle.newFileInPackage",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\.writable\\./",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|ProjectAssets)\\.writable\\./",
           "group": "1_edit@1"
         },
         {
           "command": "monocle.newFolderInPackage",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\.writable\\./",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|ProjectAssets)\\.writable\\./",
           "group": "1_edit@2"
         },
         {
@@ -764,13 +854,28 @@
         },
         {
           "command": "monocle.findInPackage",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder)\\./",
+          "when": "view == monocle.upmPackagesView && (viewItem =~ /^upm(Package|Folder|ProjectAssets)\\./ || viewItem == upmProjectSettingsRoot)",
           "group": "2_upm@2"
         },
         {
           "command": "monocle.embedPackage",
           "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\.readonly\\.embeddable\\./",
           "group": "2_upm@3"
+        },
+        {
+          "command": "monocle.unembedPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.embeddedPkg(\\.|$)/",
+          "group": "2_upm@3"
+        },
+        {
+          "command": "monocle.removeUpmPackage",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.removableDep(\\.|$)/",
+          "group": "2_upm@4"
+        },
+        {
+          "command": "monocle.importUpmSample",
+          "when": "view == monocle.upmPackagesView && (viewItem =~ /^upmPackage\\..*\\.hasSamples(\\.|$)/ || viewItem =~ /\\.sampleItem(\\.|$)/)",
+          "group": "2_upm@5"
         },
         {
           "command": "monocle.navigateToDependency",
@@ -799,12 +904,12 @@
         },
         {
           "command": "monocle.gitPullRepo",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit\\.hasRemote$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit\\.hasRemote(\\.|$)/",
           "group": "3_git@5"
         },
         {
           "command": "monocle.gitPushRepo",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit\\.hasRemote$/",
+          "when": "view == monocle.upmPackagesView && viewItem =~ /^upmPackage\\..*\\.hasGit\\.hasRemote(\\.|$)/",
           "group": "3_git@6"
         },
         {
@@ -814,12 +919,12 @@
         },
         {
           "command": "monocle.openTerminalAtPackage",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\./",
+          "when": "view == monocle.upmPackagesView && (viewItem =~ /^upm(Package|Folder|File|ProjectAssets)\\./ || viewItem == upmProjectSettingsRoot)",
           "group": "4_nav@1"
         },
         {
           "command": "monocle.revealInOS",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\./",
+          "when": "view == monocle.upmPackagesView && (viewItem =~ /^upm(Package|Folder|File|ProjectAssets)\\./ || viewItem == upmProjectSettingsRoot)",
           "group": "4_nav@2"
         },
         {
@@ -829,7 +934,7 @@
         },
         {
           "command": "monocle.copyPath",
-          "when": "view == monocle.upmPackagesView && viewItem =~ /^upm(Package|Folder|File)\\./",
+          "when": "view == monocle.upmPackagesView && (viewItem =~ /^upm(Package|Folder|File|ProjectAssets)\\./ || viewItem == upmProjectSettingsRoot)",
           "group": "5_copy@2"
         }
       ]

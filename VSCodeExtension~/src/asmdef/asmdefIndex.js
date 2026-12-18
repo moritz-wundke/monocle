@@ -448,6 +448,16 @@ class AsmdefIndex {
     return this._byPathKey.get(toPathKey(fsPath)) || null;
   }
 
+  getDirectAssemblyInDir(dirPath) {
+    if (!dirPath) return null;
+    return this._byDirKey.get(toPathKey(dirPath)) || null;
+  }
+
+  getDirectAsmrefInDir(dirPath) {
+    if (!dirPath) return null;
+    return this._asmrefByDirKey.get(toPathKey(dirPath)) || null;
+  }
+
   getAssemblyByGuid(guid) {
     if (!guid) return null;
     return this._byGuid.get(String(guid).toLowerCase()) || null;
