@@ -5,7 +5,9 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
+using Unity.CodeEditor;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using UnityEngine;
@@ -21,6 +23,8 @@ namespace MoritzWundke.Monocle.Editor
         private const string UnityAttachConfigName = "Attach to Unity Editor";
         private const string ConfigRelativePath = "ProjectSettings/Monocle.json";
         private const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
+        private const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
+        private const string FallbackAnalyzerVersion = "1.22.0";
 
         [Serializable]
         private sealed class SyncConfig
@@ -35,6 +39,7 @@ namespace MoritzWundke.Monocle.Editor
             public bool enforceReadOnlyPackages = true;
             public bool injectUnityAttachLaunchConfig = true;
             public bool enableLiveBridge = true;
+            public bool enableUnityRoslynAnalyzers = true;
             public List<string> excludedPackages = new List<string>
             {
                 "com.moritzwundke.monocle"
@@ -67,6 +72,44 @@ namespace MoritzWundke.Monocle.Editor
         {
             SyncIfAutoEnabled(slnPathOverride: path, slnContentOverride: content);
             return content;
+        }
+
+        public static string OnGeneratedCSProject(string path, string content)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(content)) return content;
+                string projectRoot = GetProjectRoot();
+                SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: false);
+                if (config == null || !config.enableUnityRoslynAnalyzers) return content;
+
+                string analyzerFullPath = Path.Combine(projectRoot, AnalyzerDllRelativePath);
+                if (!File.Exists(analyzerFullPath)) return content;
+                if (content.IndexOf("Microsoft.Unity.Analyzers.dll", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return content;
+                }
+
+                string csprojDir = !string.IsNullOrEmpty(path)
+                    ? (Path.GetDirectoryName(Path.GetFullPath(path)) ?? projectRoot)
+                    : projectRoot;
+                string relAnalyzerPath = Path.GetRelativePath(csprojDir, analyzerFullPath).Replace('\\', '/');
+
+                int closeIdx = content.LastIndexOf("</Project>", StringComparison.OrdinalIgnoreCase);
+                if (closeIdx < 0) return content;
+
+                string eol = content.Contains("\r\n") ? "\r\n" : "\n";
+                string analyzerBlock =
+                    $"  <ItemGroup>{eol}" +
+                    $"    <Analyzer Include=\"{EscapeXml(relAnalyzerPath)}\" />{eol}" +
+                    $"  </ItemGroup>{eol}";
+
+                return content.Insert(closeIdx, analyzerBlock);
+            }
+            catch
+            {
+                return content;
+            }
         }
 
         public static void OnGeneratedCSProjectFiles()
@@ -142,6 +185,107 @@ namespace MoritzWundke.Monocle.Editor
             catch (Exception ex)
             {
                 Debug.LogWarning($"[Monocle] Failed to package/install IDE extension: {ex.Message}");
+            }
+        }
+
+        [MenuItem("Assets/Monocle/Install or Update Unity Roslyn Analyzers", priority = 1055)]
+        public static void InstallUnityAnalyzersMenu()
+        {
+            string projectRoot = GetProjectRoot();
+            if (TryDownloadUnityAnalyzers(projectRoot, out string version, out string error))
+            {
+                try
+                {
+                    CodeEditor.CurrentEditor?.SyncAll();
+                }
+                catch
+                {
+                    // Ignore if no external editor active
+                }
+                SyncWorkspace(silent: true, slnPathOverride: null, slnContentOverride: null);
+                Debug.Log($"[Monocle] Installed Microsoft.Unity.Analyzers v{version} into '{AnalyzerDllRelativePath}' and updated .csproj files.");
+            }
+            else
+            {
+                Debug.LogWarning($"[Monocle] Failed to install Microsoft.Unity.Analyzers: {error}");
+            }
+        }
+
+        internal static bool TryDownloadUnityAnalyzers(string projectRoot, out string installedVersion, out string error)
+        {
+            installedVersion = null;
+            error = null;
+
+            try
+            {
+                using var http = new HttpClient
+                {
+                    Timeout = TimeSpan.FromSeconds(25)
+                };
+
+                string targetVersion = FallbackAnalyzerVersion;
+                try
+                {
+                    string indexJson = http
+                        .GetStringAsync("https://api.nuget.org/v3-flatcontainer/microsoft.unity.analyzers/index.json")
+                        .GetAwaiter()
+                        .GetResult();
+                    if (MiniJson.Deserialize(indexJson) is Dictionary<string, object> indexObj &&
+                        indexObj.TryGetValue("versions", out object versObj) &&
+                        versObj is List<object> versList)
+                    {
+                        string latestStable = versList
+                            .OfType<string>()
+                            .LastOrDefault(v => !string.IsNullOrWhiteSpace(v) && !v.Contains("-"));
+                        if (!string.IsNullOrEmpty(latestStable))
+                        {
+                            targetVersion = latestStable.Trim();
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fall back to known stable version if NuGet version index call fails
+                }
+
+                string lowerVer = targetVersion.ToLowerInvariant();
+                string nupkgUrl = $"https://api.nuget.org/v3-flatcontainer/microsoft.unity.analyzers/{lowerVer}/microsoft.unity.analyzers.{lowerVer}.nupkg";
+                byte[] nupkgBytes = http.GetByteArrayAsync(nupkgUrl).GetAwaiter().GetResult();
+
+                using var ms = new MemoryStream(nupkgBytes);
+                using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+                ZipArchiveEntry dllEntry = zip.Entries.FirstOrDefault(e =>
+                    e.FullName.EndsWith("/Microsoft.Unity.Analyzers.dll", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(e.FullName, "Microsoft.Unity.Analyzers.dll", StringComparison.OrdinalIgnoreCase));
+
+                if (dllEntry == null)
+                {
+                    error = "Could not locate Microsoft.Unity.Analyzers.dll inside downloaded NuGet archive.";
+                    return false;
+                }
+
+                string destDllPath = Path.Combine(projectRoot, AnalyzerDllRelativePath);
+                string destDir = Path.GetDirectoryName(destDllPath)!;
+                Directory.CreateDirectory(destDir);
+
+                string tmpPath = destDllPath + ".tmp";
+                using (Stream entryStream = dllEntry.Open())
+                using (FileStream outStream = new FileStream(tmpPath, FileMode.Create, FileAccess.Write))
+                {
+                    entryStream.CopyTo(outStream);
+                }
+
+                if (File.Exists(destDllPath)) File.Delete(destDllPath);
+                File.Move(tmpPath, destDllPath);
+                File.WriteAllText(Path.Combine(destDir, "version.txt"), targetVersion + "\n", new UTF8Encoding(false));
+
+                installedVersion = targetVersion;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
             }
         }
 
@@ -527,7 +671,9 @@ namespace MoritzWundke.Monocle.Editor
                 ["projectRoot"] = projectRoot,
                 ["unityVersion"] = Application.unityVersion,
                 ["solutionFile"] = slnFileName,
+                ["editorContentsPath"] = !string.IsNullOrEmpty(editorContentsRoot) && Directory.Exists(editorContentsRoot) ? editorContentsRoot : null,
                 ["editorBuiltInPackagesPath"] = Directory.Exists(builtInPackagesRoot) ? builtInPackagesRoot : null,
+                ["hasUnityAnalyzers"] = File.Exists(Path.Combine(projectRoot, AnalyzerDllRelativePath)),
                 ["gitRepositories"] = sortedGitRepos,
                 ["packages"] = indexPackageEntries,
                 ["assemblies"] = allAssemblyEntries
@@ -1108,7 +1254,7 @@ namespace MoritzWundke.Monocle.Editor
             string publisher = "moritzwundke";
             string displayName = "Monocle";
             string description = "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.";
-            extVersion = "0.4.0";
+            extVersion = "0.5.0";
 
             if (File.Exists(pkgJsonPath) &&
                 MiniJson.Deserialize(StripJsonComments(File.ReadAllText(pkgJsonPath, Encoding.UTF8))) is Dictionary<string, object> pkg)

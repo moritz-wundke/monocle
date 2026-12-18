@@ -520,8 +520,16 @@ class UnityBridgeClient extends EventEmitter {
     return this.request('clearConsole');
   }
 
-  pingAsset(assetPath) {
-    return this.request('pingAsset', { assetPath });
+  pingAsset(assetPath, options = {}) {
+    return this.request('pingAsset', {
+      assetPath,
+      gameObjectName: options.gameObjectName || undefined,
+      openScene: Boolean(options.openScene)
+    });
+  }
+
+  installAnalyzers() {
+    return this.request('installAnalyzers', {}, 45000);
   }
 
   discoverTests() {

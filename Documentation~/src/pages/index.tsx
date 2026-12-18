@@ -85,10 +85,12 @@ function HeroSection(): React.ReactElement {
             <p className={styles.heroSubtitle}>
               Monocle connects Unity with your favorite code editor through a
               lightweight <strong>UPM Editor package</strong> and companion{' '}
-              <strong>IDE extension</strong>—giving you a complete UPM package
-              explorer, read-only cache protection, duplicate-free multi-repo
-              Git, and automatic C# workspace &amp; debugger sync across any
-              modern VSIX / <code>.code-workspace</code> editor.
+              <strong>IDE extension</strong>—giving you a complete UPM &amp;
+              Unity Explorer, assembly &amp; script scaffolding,{' '}
+              <code>.asmdef</code> GUID intelligence, live Play Mode, Unity
+              Console &amp; Test Runner, Scene/Prefab YAML usage CodeLenses, and
+              duplicate-free multi-repo Git across any VSIX /{' '}
+              <code>.code-workspace</code> editor.
             </p>
 
             <div className={styles.ctaRow}>
@@ -117,8 +119,8 @@ function HeroSection(): React.ReactElement {
               </div>
               <div className={styles.statDivider} />
               <div className={styles.statItem}>
-                <strong>.slnx + .sln</strong>
-                <span>Unity 6 &amp; C# Dev Kit ready</span>
+                <strong>Live Bridge</strong>
+                <span>Play, Console &amp; NUnit Tests</span>
               </div>
             </div>
           </div>
@@ -137,11 +139,12 @@ function HeroSection(): React.ReactElement {
                 <span className={styles.termDim}>1.4.0 • local •</span>{' '}
                 <span className={styles.termOk}>⎇ feat/combat ↑1 • 2✎</span>{'\n'}
                 {'    '}<span className={styles.termDim}>▸ Dependencies (4)</span>{'\n'}
-                {'    '}<span className={styles.termDim}>▾ Runtime/</span>{'\n'}
+                {'    '}<span className={styles.termDim}>▾ Runtime/</span>{' '}
+                <span className={styles.termOk}>asmdef • runtime</span>{'\n'}
                 {'      '}<span className={styles.termAccent}>C#</span> CombatDirector.cs{' '}
                 <span className={styles.termWarn}>M</span>{'\n'}
                 {'    '}<span className={styles.termDim}>▸ Samples~</span>{' '}
-                <span className={styles.termDim}>(unindexed)</span>{'\n'}
+                <span className={styles.termDim}>(sample • importable)</span>{'\n'}
                 {'  '}<span className={styles.termAccent}>✎</span> <strong>Shared UI Kit</strong>{' '}
                 <span className={styles.termDim}>0.9.2 • embedded •</span>{' '}
                 <span className={styles.termOk}>⎇ main</span>{'\n'}
@@ -153,7 +156,8 @@ function HeroSection(): React.ReactElement {
                 <span className={styles.termWarn}>[RO]</span>{'\n'}
                 {'  '}<span className={styles.termDim}>▸ Implicit Packages (18)</span>{'\n'}
                 {'  '}<span className={styles.termDim}>▸ Modules (20)</span>{'\n\n'}
-                <span className={styles.termOk}>[Monocle]</span> Synced Project.code-workspace, 3 Git repos &amp; Unity Attach
+                <span className={styles.termOk}>● Unity 6000.0</span>{' '}
+                <span className={styles.termAccent}>▶ Play</span> · Console · 24 Tests Passed · 4 Prefab Usages
               </code>
             </pre>
           </div>
@@ -171,28 +175,40 @@ type FeatureItem = {
 
 const FEATURES: FeatureItem[] = [
   {
-    badge: 'UPM Vision',
-    title: 'Complete Package & Dependency Explorer',
+    badge: 'UPM & Unity Explorer',
+    title: 'Complete Package Explorer & Global .meta Guardian',
     description:
-      'Browse every local, embedded, registry, Git, tarball, transitive, and built-in package right inside your IDE. Traverse dependency graphs, search inside any package, hide .meta clutter, inspect *~ folders, and rename or delete with automatic .meta GUID syncing.',
+      'Browse every local, embedded, registry, Git, transitive, and built-in package—or toggle Unity Explorer Mode to view Assets/, Packages, and ProjectSettings/ together with .asmdef boundary badges and automatic workspace-wide .meta rename/delete syncing.',
+  },
+  {
+    badge: 'Scaffolding & .asmdef',
+    title: 'Assemblies, Package Wizard & GUID Intelligence',
+    description:
+      'Scaffold Runtime, Editor, EditMode Test, and PlayMode Test .asmdefs, .asmrefs, full UPM packages, and 18+ namespace-aware C#/Shader/UI templates—paired with inline GUID inlay hints, Cmd+Click navigation, a visual reference picker, and package.json cross-checks.',
+  },
+  {
+    badge: 'Live Unity Bridge',
+    title: 'Auto-Refresh, Play Mode, Console & Test Runner',
+    description:
+      'Eliminate Cmd+Tab: background AssetDatabase.Refresh() and .csproj updates run automatically, with Play/Pause/Step status bar controls, an interactive Unity Console with clickable stack traces, and native EditMode & PlayMode NUnit test execution.',
+  },
+  {
+    badge: 'YAML & C# Intelligence',
+    title: 'Scene/Prefab Usages, Safe Renames & Analyzers',
+    description:
+      'Worker-thread YAML indexing surfaces Scene, Prefab, and UnityEvent usage CodeLenses (click to highlight GameObjects in Unity), safe [FormerlySerializedAs] field renames, Unity event generators, TagManager magic-string completions, and Microsoft.Unity.Analyzers.',
   },
   {
     badge: 'Safe Customization',
-    title: 'Read-Only Protection & One-Click Embed',
+    title: 'Read-Only Protection, Embed / Un-Embed & Samples~',
     description:
-      'Cached and built-in Unity packages are marked with lock badges and protected via native files.readonlyInclude workspace rules. Need to customize a cached package? Right-click to Embed Copy into Packages/ in one step.',
+      'Cached and built-in Unity packages are protected via native files.readonlyInclude rules. Customize with one-click Embed Copy into Packages/, Un-Embed back to a managed version, add/remove manifest.json packages, or import Samples~ directly.',
   },
   {
     badge: 'Headless Multi-Repo Git',
-    title: 'Zero Duplicate Workspace Folders',
+    title: 'Zero Duplicate Workspace Folders & .slnx Sync',
     description:
-      'Develop external file: packages and Git monorepos cleanly. Monocle registers editable package repositories directly with your IDE Source Control so branch badges, diffs, blame, and package-scoped Git actions work without duplicate sidebar roots.',
-  },
-  {
-    badge: 'IDE-Agnostic Sync',
-    title: 'Automatic Workspace, C# & Debugger Setup',
-    description:
-      'Works across Antigravity, GrokCode, Cursor, Windsurf, VSCodium, VS Code, and any VSIX-compatible editor—non-destructively syncing .code-workspace, dotnet.defaultSolution (.slnx and .sln), search paths, and Unity Attach debugging.',
+      'Registers editable package Git repositories directly with Source Control without duplicate sidebar roots, while keeping .code-workspace, Unity 6 .slnx / .sln solutions, and Unity Attach debugging synced across Antigravity, Cursor, Windsurf, and VS Code.',
   },
 ];
 
@@ -227,7 +243,7 @@ function FeaturesSection(): React.ReactElement {
 const QUICK_INSTALL_SNIPPET = `# 1. Install the Unity package via OpenUPM (or UPM Git URL):
 openupm add com.moritzwundke.monocle
 #    or in Packages/manifest.json:
-#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.1.0"
+#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.5.0"
 
 # 2. In Unity Editor, install the companion IDE extension in one click:
 #    Assets > Monocle > Install or Update IDE Extension

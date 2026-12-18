@@ -2,7 +2,7 @@
   "name": "monocle-vscode",
   "displayName": "Monocle",
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "moritzwundke",
   "license": "MIT",
   "homepage": "https://moritz-wundke.github.io/monocle/",
@@ -181,6 +181,31 @@
           "type": "boolean",
           "default": false,
           "description": "Allow background auto-refresh triggers while Unity is actively in Play Mode."
+        },
+        "monocle.yaml.assetUsageCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Index Unity Force-Text .unity scenes, .prefabs, .assets, and .controllers in the background and display asset usage counts above MonoBehaviour/ScriptableObject classes and UnityEvent callback methods."
+        },
+        "monocle.csharp.implicitUsageHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Display 'Unity event' CodeLens indicators on engine-invoked Unity event functions and [RuntimeInitializeOnLoadMethod] callbacks."
+        },
+        "monocle.csharp.magicStringCompletions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Provide IntelliSense completions inside C# strings for Unity Tags, Layers, Sorting Layers, Build Settings Scenes, Input Axes, Coroutines, and Invoke methods."
+        },
+        "monocle.csharp.unityDocsHoverLink": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a version-matched Unity Scripting Reference link when hovering UnityEngine/UnityEditor types and event functions."
+        },
+        "monocle.csharp.includeEventXmlDocs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include XML <summary> comments when generating Unity Event Functions."
         }
       }
     },
@@ -503,6 +528,36 @@
         "command": "monocle.pingInUnity",
         "title": "Highlight in Unity Editor",
         "icon": "$(target)"
+      },
+      {
+        "command": "monocle.showYamlUsages",
+        "title": "Show Unity Scene & Prefab Asset Usages"
+      },
+      {
+        "command": "monocle.rebuildYamlIndex",
+        "title": "Rebuild Unity Scene & Prefab Usage Index",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.renameSerializedField",
+        "title": "Rename Serialized Field Safely (Add [FormerlySerializedAs])...",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.generateUnityEventFunctions",
+        "title": "Generate Unity Event Functions...",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.openUnityDocs",
+        "title": "Open Unity Scripting Reference",
+        "category": "Monocle",
+        "icon": "$(book)"
+      },
+      {
+        "command": "monocle.installUnityAnalyzers",
+        "title": "Install or Update Microsoft.Unity.Analyzers (Roslyn)",
+        "category": "Monocle"
       }
     ],
     "menus": {
@@ -616,6 +671,10 @@
           "when": "false"
         },
         {
+          "command": "monocle.showYamlUsages",
+          "when": "false"
+        },
+        {
           "command": "monocle.newMonoBehaviour",
           "when": "false"
         },
@@ -712,6 +771,26 @@
           "when": "monocle.isUnityWorkspace"
         },
         {
+          "command": "monocle.rebuildYamlIndex",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.renameSerializedField",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.generateUnityEventFunctions",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.openUnityDocs",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.installUnityAnalyzers",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
           "command": "monocle.newUnityItem",
           "when": "monocle.isUnityWorkspace"
         },
@@ -769,6 +848,21 @@
         }
       ],
       "editor/context": [
+        {
+          "command": "monocle.generateUnityEventFunctions",
+          "when": "monocle.isUnityWorkspace && resourceExtname == .cs",
+          "group": "1_modification@10"
+        },
+        {
+          "command": "monocle.renameSerializedField",
+          "when": "monocle.isUnityWorkspace && resourceExtname == .cs",
+          "group": "1_modification@11"
+        },
+        {
+          "command": "monocle.openUnityDocs",
+          "when": "monocle.isUnityWorkspace && resourceExtname == .cs",
+          "group": "navigation@99"
+        },
         {
           "command": "monocle.manageAsmdefReferences",
           "when": "monocle.isUnityWorkspace && resourceExtname == .asmdef",

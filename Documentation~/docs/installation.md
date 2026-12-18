@@ -9,7 +9,7 @@ sidebar_position: 2
 
 Monocle consists of two companion pieces that ship together in the same repository:
 
-1. **`com.moritzwundke.monocle`** — Unity Editor UPM package
+1. **`com.moritzwundke.monocle`** — Unity Editor UPM package (`Editor/` + conditional `Editor/Testing/` NUnit adapter)
 2. **`monocle-vscode`** — Companion IDE extension for any VSIX / `.code-workspace`-compatible editor, including **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **Visual Studio Code** (bundled inside `VSCodeExtension~/`)
 
 ---
@@ -18,10 +18,11 @@ Monocle consists of two companion pieces that ship together in the same reposito
 
 - **Unity:** `2021.3` LTS or newer (including **Unity 6** `.slnx` and legacy `.sln` projects)
 - **Unity Project Generator Package:** `com.unity.ide.visualstudio` (`2.0.22+` recommended for modern SDK-style `.csproj` generation; remove the deprecated `com.unity.ide.vscode` package if installed)
+- **Unity Test Framework *(Optional)*:** `com.unity.test-framework` (when installed, Monocle automatically activates its EditMode & PlayMode test runner adapter via `versionDefines`)
 - **Code Editor / IDE:** Any VSIX-compatible editor supporting API `^1.85.0` (Antigravity, GrokCode, Cursor, Windsurf, VSCodium, VS Code, etc.)
-- **Recommended C# & Unity Extensions in Your IDE:**
-  - **C#** (`ms-dotnettools.csharp`) & **C# Dev Kit** (`ms-dotnettools.csdevkit`, or DotRush / OmniSharp depending on your editor distribution)
-  - **Unity** (`visualstudiotoolsforunity.vstuc`) for attaching the `"Attach to Unity Editor"` (`vstuc`) debugger
+- **Recommended C# & Debugger Extensions in Your IDE:**
+  - Any Roslyn-based C# language server (**C#** / **C# Dev Kit**, **DotRush**, or **OmniSharp**)
+  - A Unity debugger extension (such as `visualstudiotoolsforunity.vstuc` or DotRush Unity debugger) if you want `F5` / Debug Test breakpoint attachment
 
 ---
 
@@ -49,7 +50,7 @@ Or configure the **OpenUPM** scoped registry directly in Unity (**Edit > Project
     }
   ],
   "dependencies": {
-    "com.moritzwundke.monocle": "0.1.0"
+    "com.moritzwundke.monocle": "0.5.0"
   }
 }
 ```
@@ -61,7 +62,7 @@ Add `com.moritzwundke.monocle` to your Unity project's `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.1.0"
+    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.5.0"
   }
 }
 ```
@@ -70,7 +71,7 @@ Or inside Unity Editor:
 
 1. Open **Window > Package Manager**.
 2. Click **`+` > Add package from git URL...**.
-3. Paste `https://github.com/moritz-wundke/monocle.git#v0.1.0` (or omit `#v0.1.0` to track `main`) and click **Add**.
+3. Paste `https://github.com/moritz-wundke/monocle.git#v0.5.0` (or omit `#v0.5.0` to track `main`) and click **Add**.
 
 ### Option C — Local or Embedded Package
 
@@ -116,3 +117,14 @@ To ensure C# IntelliSense, Go to Definition, and debugging work across your loca
 4. Click **Regenerate project files**.
 
 You can verify everything at any time by running **Assets > Monocle > Diagnose Solution & C# Dev Kit** and checking the Unity Console report.
+
+---
+
+## Step 4: Enable `Microsoft.Unity.Analyzers` *(Optional, Recommended)*
+
+To get Unity-specific performance and best-practice warnings + Quick Fixes (`UNT0001`–`UNT0039`, such as `CompareTag`, `GetComponent` / `Camera.main` checks, `UnityEngine.Object` null-coalescing lifetime bugs, and empty `Update()` methods) in **every** Roslyn-based editor without proprietary plugins:
+
+- **From Unity:** Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers**, *or*
+- **From Your IDE (when connected to Unity):** Run **`Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)`** from the Command Palette.
+
+Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/` (keeping your repository free of committed binaries) and automatically wires `<Analyzer Include="..." />` into Unity's generated `.csproj` files whenever `enableUnityRoslynAnalyzers` is `true` in `ProjectSettings/Monocle.json`.
