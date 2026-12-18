@@ -1,6 +1,6 @@
 {
   "name": "com.moritzwundke.monocle",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "displayName": "Monocle",
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
   "unity": "2021.3",

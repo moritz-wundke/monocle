@@ -33,6 +33,24 @@ const { UnityStatusBarController } = require('./src/bridge/unityStatusBar');
 const { UnityConsoleViewProvider } = require('./src/console/unityConsoleView');
 const { UnityTestController } = require('./src/testing/unityTestController');
 
+const { YamlUsageIndex, isYamlAssetPath } = require('./src/yaml/yamlUsageIndex');
+const {
+  UnityCSharpCodeLensAndActionsProvider,
+  showYamlUsagesQuickPick,
+  renameSerializedFieldInteractive
+} = require('./src/csharp/unityCodeLensAndRefactor');
+const { generateUnityEventFunctionsInteractive } = require('./src/csharp/unityMessages');
+const { UnityMagicStringsCompletionProvider } = require('./src/csharp/magicStringsProvider');
+const {
+  UnityDocsHoverProvider,
+  openUnityDocsInteractive
+} = require('./src/csharp/unityDocsProvider');
+
+const CSHARP_DOCUMENT_SELECTOR = [
+  { scheme: 'file', language: 'csharp' },
+  { scheme: 'file', pattern: '**/*.cs' }
+];
+
 const ASM_DOCUMENT_SELECTOR = [
   { scheme: 'file', pattern: '**/*.asmdef' },
   { scheme: 'file', pattern: '**/*.asmref' }
@@ -97,6 +115,16 @@ async function activate(context) {
     () => treeProvider.getPackagesMap()
   );
 
+  // Phase 6 & 7: YAML Scene/Prefab Usage Index + Unity C# CodeLens, Refactor, Magic Strings & Docs
+  const yamlUsageIndex = new YamlUsageIndex();
+  const csharpProvider = new UnityCSharpCodeLensAndActionsProvider(yamlUsageIndex);
+  const magicStringsProvider = new UnityMagicStringsCompletionProvider(() => currentUnityRoot);
+  const unityDocsHoverProvider = new UnityDocsHoverProvider(
+    vscode,
+    () => treeProvider.getIndex(),
+    () => currentUnityRoot
+  );
+
   const initialLayout = context.workspaceState.get(
     'monocle.layoutMode',
     config.get('upmView.defaultLayout', 'hierarchy')
@@ -143,6 +171,8 @@ async function activate(context) {
     unityStatusBar,
     unityConsoleProvider,
     unityTestController,
+    yamlUsageIndex,
+    csharpProvider,
     vscode.window.registerFileDecorationProvider(decorationProvider),
     vscode.window.registerWebviewViewProvider('monocle.unityConsoleView', unityConsoleProvider, {
       webviewOptions: { retainContextWhenHidden: true }
@@ -157,7 +187,20 @@ async function activate(context) {
         vscode.CodeActionKind.QuickFix,
         vscode.CodeActionKind.RefactorRewrite
       ]
-    })
+    }),
+    vscode.languages.registerCodeLensProvider(CSHARP_DOCUMENT_SELECTOR, csharpProvider),
+    vscode.languages.registerCodeActionsProvider(CSHARP_DOCUMENT_SELECTOR, csharpProvider, {
+      providedCodeActionKinds: [
+        vscode.CodeActionKind.RefactorRewrite,
+        vscode.CodeActionKind.Source
+      ]
+    }),
+    vscode.languages.registerCompletionItemProvider(
+      CSHARP_DOCUMENT_SELECTOR,
+      magicStringsProvider,
+      '"'
+    ),
+    vscode.languages.registerHoverProvider(CSHARP_DOCUMENT_SELECTOR, unityDocsHoverProvider)
   );
 
   const maybeScheduleUnityAutoRefresh = () => {
@@ -205,6 +248,7 @@ async function activate(context) {
       lastUpmSignature = '';
       treeProvider.setIndex(null);
       asmdefIndex.rebuild(null, null);
+      yamlUsageIndex.rebuild(null, null);
       decorationProvider.refreshAll();
       updateViewSummary(null);
       return;
@@ -216,6 +260,11 @@ async function activate(context) {
     asmdefIndex.rebuild(currentUnityRoot, indexData);
     decorationProvider.refreshAll();
     updateViewSummary(indexData);
+
+    // Kick off non-blocking background YAML scene/prefab usage scan if enabled
+    if (vscode.workspace.getConfiguration('monocle').get('yaml.assetUsageCodeLens', true)) {
+      yamlUsageIndex.rebuild(currentUnityRoot, treeProvider.getPackagesMap()).catch(() => {});
+    }
 
     await gitBridge.syncFromIndex(indexData);
   };
@@ -680,6 +729,53 @@ async function activate(context) {
       }
     }),
 
+    // Phase 6 & 7: YAML Asset Usages, [FormerlySerializedAs], Event Generator, Docs & Roslyn Analyzers
+    vscode.commands.registerCommand('monocle.showYamlUsages', (payload) =>
+      showYamlUsagesQuickPick(payload, unityBridge)
+    ),
+    vscode.commands.registerCommand('monocle.rebuildYamlIndex', async () => {
+      if (!currentUnityRoot) return;
+      vscode.window.setStatusBarMessage('$(sync~spin) Monocle: Indexing Unity scenes & prefabs...', 2500);
+      await yamlUsageIndex.rebuild(currentUnityRoot, treeProvider.getPackagesMap());
+      vscode.window.showInformationMessage('Monocle: Rebuilt Unity Scene & Prefab usage index.');
+    }),
+    vscode.commands.registerCommand('monocle.renameSerializedField', (uriArg, lineArg) =>
+      renameSerializedFieldInteractive(uriArg, lineArg)
+    ),
+    vscode.commands.registerCommand('monocle.generateUnityEventFunctions', (uriArg, lineArg) =>
+      generateUnityEventFunctionsInteractive(vscode, uriArg, lineArg)
+    ),
+    vscode.commands.registerCommand('monocle.openUnityDocs', (symbolArg) =>
+      openUnityDocsInteractive(
+        vscode,
+        symbolArg,
+        () => treeProvider.getIndex(),
+        () => currentUnityRoot
+      )
+    ),
+    vscode.commands.registerCommand('monocle.installUnityAnalyzers', async () => {
+      if (!unityBridge.isConnected()) {
+        vscode.window.showInformationMessage(
+          'Monocle: Connect to the Unity Editor first (or run Assets > Monocle > Install or Update Unity Roslyn Analyzers inside Unity).'
+        );
+        return;
+      }
+      try {
+        vscode.window.setStatusBarMessage(
+          '$(sync~spin) Monocle: Downloading Microsoft.Unity.Analyzers and updating .csproj files...',
+          6000
+        );
+        const res = await unityBridge.installAnalyzers();
+        vscode.window.showInformationMessage(
+          `Monocle: Installed Microsoft.Unity.Analyzers v${res.version} and wired it into Unity .csproj files.`
+        );
+      } catch (err) {
+        vscode.window.showErrorMessage(
+          `Monocle: Failed to install Microsoft.Unity.Analyzers: ${err.message}`
+        );
+      }
+    }),
+
     // Git Actions
     vscode.commands.registerCommand('monocle.gitFocusScm', (node) =>
       gitBridge.focusScm(node && node.pkg)
@@ -748,6 +844,19 @@ async function activate(context) {
         e.affectsConfiguration('monocle.asmdef.codeLens')
       ) {
         asmdefProviders.refreshHintsAndLenses();
+      }
+      if (
+        e.affectsConfiguration('monocle.yaml.assetUsageCodeLens') ||
+        e.affectsConfiguration('monocle.csharp.implicitUsageHints')
+      ) {
+        if (
+          e.affectsConfiguration('monocle.yaml.assetUsageCodeLens') &&
+          vscode.workspace.getConfiguration('monocle').get('yaml.assetUsageCodeLens', true) &&
+          currentUnityRoot
+        ) {
+          yamlUsageIndex.rebuild(currentUnityRoot, treeProvider.getPackagesMap()).catch(() => {});
+        }
+        csharpProvider.refreshCodeLenses();
       }
       if (
         e.affectsConfiguration('monocle.registerGitRepositories') ||
@@ -850,7 +959,7 @@ async function activate(context) {
     })
   );
 
-  // 5. Initialize Git bridge, load initial UPM + Assembly index, discover offline tests, and watch files
+  // 5. Initialize Git bridge, load initial UPM + Assembly + YAML index, discover offline tests, and watch files
   await gitBridge.initialize();
   await reloadUpmModel();
   unityTestController.rebuildOfflineTests();
@@ -861,7 +970,8 @@ async function activate(context) {
     reloadUpmModel,
     checkAndReloadIfChanged,
     () => asmdefIndex.rebuild(currentUnityRoot, treeProvider.getIndex()),
-    maybeScheduleUnityAutoRefresh
+    maybeScheduleUnityAutoRefresh,
+    yamlUsageIndex
   );
 }
 
@@ -924,7 +1034,8 @@ function setupUpmWatchers(
   reloadUpmModel,
   checkAndReloadIfChanged,
   rebuildAsmdefOnly,
-  tryAutoRefreshUnity
+  tryAutoRefreshUnity,
+  yamlUsageIndex
 ) {
   let reloadTimer = null;
   const scheduleReload = (delayMs = 250) => {
@@ -962,6 +1073,28 @@ function setupUpmWatchers(
   asmWatcher.onDidCreate(() => scheduleAsmRebuild(), null, context.subscriptions);
   asmWatcher.onDidDelete(() => scheduleAsmRebuild(), null, context.subscriptions);
   context.subscriptions.push(asmWatcher);
+
+  if (yamlUsageIndex) {
+    const yamlWatcher = vscode.workspace.createFileSystemWatcher(
+      '**/*.{unity,prefab,asset,controller,overrideController}'
+    );
+    yamlWatcher.onDidChange((uri) => {
+      if (uri && uri.scheme === 'file' && isYamlAssetPath(uri.fsPath)) {
+        yamlUsageIndex.refreshSingleFile(uri.fsPath);
+      }
+    }, null, context.subscriptions);
+    yamlWatcher.onDidCreate((uri) => {
+      if (uri && uri.scheme === 'file' && isYamlAssetPath(uri.fsPath)) {
+        yamlUsageIndex.refreshSingleFile(uri.fsPath);
+      }
+    }, null, context.subscriptions);
+    yamlWatcher.onDidDelete((uri) => {
+      if (uri && uri.scheme === 'file') {
+        yamlUsageIndex.removeSingleFile(uri.fsPath);
+      }
+    }, null, context.subscriptions);
+    context.subscriptions.push(yamlWatcher);
+  }
 
   // 2. Native OS directory watcher for Library/Monocle (bypasses VS Code's files.exclude on "Library/")
   let nativeMonocleWatcher = null;

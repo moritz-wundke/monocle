@@ -19,6 +19,7 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 - **Unity Scaffolding, Assemblies & Templates (`New Unity`):** Right-click any folder in `Assets/` or an editable UPM package to scaffold **Runtime, Editor, EditMode Test, and PlayMode Test `.asmdef` assemblies** (with sibling & TestRunner references pre-wired), **`.asmref` files**, **full UPM packages** (Embedded or external Local `file:`), and **18+ namespace-aware C#, Shader, and UI Toolkit templates** (`MonoBehaviour`, `ScriptableObject`, `EditorWindow`, `CustomEditor`, `PropertyDrawer`, NUnit test fixtures, URP shaders, `.uxml`/`.uss`).
 - **First-Class `.asmdef` & `package.json` Intelligence:** Inline resolved assembly names next to `"GUID:..."` references, `Cmd+Click` / `Ctrl+Click` navigation and rich hover cards across `.asmdef`, `.asmref`, and `package.json`, a `+ Add / Manage Assembly References` CodeLens picker, bundled JSON schemas, and live inspections for name mismatches, circular references, Editor/Runtime platform leaks, and missing UPM `package.json` dependencies.
 - **Live Unity Editor Bridge, Play Mode, Console & Test Runner:** Zero-dependency loopback IPC connects your IDE directly to the running Unity Editor—triggering background `AssetDatabase.Refresh()` and `.csproj` regeneration without `Cmd+Tab`, controlling **Play / Pause / Step** from the status bar, streaming logs to an interactive **Unity Console** panel with clickable stack traces (even into external `file:` packages), highlighting assets inside Unity, and running or debugging **EditMode & PlayMode NUnit tests** from inline C# gutter icons and the native Testing sidebar.
+- **Scene / Prefab YAML Usages & Unity C# Intelligence:** Background worker-thread YAML indexing shows live **Scene & Prefab usage CodeLenses** (`4 asset usages (1 Scene, 3 Prefabs)` and `UnityEvent` callbacks) with one-click Hierarchy GameObject highlighting in Unity, safe **`[FormerlySerializedAs]`** field renaming, a **Generate Unity Event Functions** QuickPick, implicit `Unity event` hints, `TagManager` / `EditorBuildSettings` / `InputManager` / Coroutine magic-string completions, version-matched offline/online **Unity Scripting Reference** links, and one-click **`Microsoft.Unity.Analyzers`** Roslyn `.csproj` integration.
 - **Automatic Workspace, C# & Debugger Sync:** Keeps your `.code-workspace`, C# solution (`.sln` and Unity 6 `.slnx`), Quick Open (`Ctrl+P` / `Cmd+P`) search paths, and **"Attach to Unity Editor"** debugger setup automatically in sync whenever packages or scripts change—plus built-in diagnostics for C# Dev Kit.
 
 ## Installation
@@ -46,7 +47,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
     }
   ],
   "dependencies": {
-    "com.moritzwundke.monocle": "0.4.0"
+    "com.moritzwundke.monocle": "0.5.0"
   }
 }
 ```
@@ -55,7 +56,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
 Add directly to your Unity project's `Packages/manifest.json`:
 
 ```json
-"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.4.0"
+"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.5.0"
 ```
 
 ### 2. Companion IDE Extension
@@ -76,6 +77,7 @@ Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectS
   "enforceReadOnlyPackages": true,
   "injectUnityAttachLaunchConfig": true,
   "enableLiveBridge": true,
+  "enableUnityRoslynAnalyzers": true,
   "excludedPackages": [
     "com.moritzwundke.monocle"
   ]

@@ -167,8 +167,9 @@ function parseCSharpUnityDocument(text) {
 
   for (let lineIdx = 0; lineIdx < maskedLines.length; lineIdx++) {
     const rawLine = rawLines[lineIdx];
-    const masked = maskedLines[lineIdx];
-    const trimmed = masked.trim();
+    let masked = maskedLines[lineIdx];
+    let trimmed = masked.trim();
+    const trueLeadingIndent = (/^(\s*)/.exec(rawLine) || ['', ''])[1];
 
     // 1. Top-level usings & namespace
     const uMatch = USING_REGEX.exec(masked);
@@ -187,12 +188,23 @@ function parseCSharpUnityDocument(text) {
       }
     }
 
-    // 2. Attribute lines (`[SerializeField]`, `[FormerlySerializedAs("...")]`, etc.)
+    // 2. Attribute lines — supports BOTH standalone `[SerializeField]` lines AND inline `[SerializeField] private int x;`!
     if (trimmed.startsWith('[') && !trimmed.startsWith('[assembly:')) {
-      if (pendingAttrStartLine < 0) pendingAttrStartLine = lineIdx;
-      pendingAttrRawLines.push(rawLine);
-      // If the line is purely attribute(s) (ends with `]`), continue accumulating
-      if (trimmed.endsWith(']')) {
+      const leadingAttrsMatch = /^(\s*(?:\[[^\]]*\]\s*)+)(.*)$/.exec(masked);
+      if (leadingAttrsMatch) {
+        if (pendingAttrStartLine < 0) pendingAttrStartLine = lineIdx;
+        const attrLen = leadingAttrsMatch[1].length;
+        pendingAttrRawLines.push(rawLine.slice(0, attrLen));
+        const remainder = leadingAttrsMatch[2];
+        if (!remainder.trim()) {
+          continue;
+        }
+        // Mask out the leading `[...]` prefix with spaces so exact column indices & brace positions are preserved!
+        masked = ' '.repeat(attrLen) + remainder;
+        trimmed = remainder.trim();
+      } else if (trimmed.endsWith(']')) {
+        if (pendingAttrStartLine < 0) pendingAttrStartLine = lineIdx;
+        pendingAttrRawLines.push(rawLine);
         continue;
       }
     }
@@ -200,7 +212,7 @@ function parseCSharpUnityDocument(text) {
     // 3. Class / Struct declaration
     const typeMatch = TYPE_DECL_REGEX.exec(masked);
     if (typeMatch) {
-      const indent = typeMatch[1] || '';
+      const indent = trueLeadingIndent;
       const kind = typeMatch[2];
       const name = typeMatch[3];
       const basesRaw = typeMatch[4] || '';
@@ -251,7 +263,7 @@ function parseCSharpUnityDocument(text) {
           mMatch[4] !== 'return' &&
           mMatch[4] !== 'new'
         ) {
-          const indent = mMatch[1] || activeType.memberIndent;
+          const indent = trueLeadingIndent || activeType.memberIndent;
           const visibility = mMatch[2] || 'private';
           const modifier = mMatch[3] || '';
           const returnType = mMatch[4];
@@ -283,7 +295,7 @@ function parseCSharpUnityDocument(text) {
             !CSHARP_CONTROL_KEYWORDS.has(fMatch[5]) &&
             fMatch[4] !== 'return'
           ) {
-            const indent = fMatch[1] || activeType.memberIndent;
+            const indent = trueLeadingIndent || activeType.memberIndent;
             const visibility = fMatch[2] || 'private';
             const preField = masked.slice(0, masked.indexOf(fMatch[5]));
             const isStatic = /\bstatic\b/.test(preField);
