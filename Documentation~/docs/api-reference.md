@@ -28,6 +28,10 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
   "injectUnityAttachLaunchConfig": true,
   "enableLiveBridge": true,
   "enableUnityRoslynAnalyzers": true,
+  "enableAgentIntegration": true,
+  "autoConfigureMcp": true,
+  "harvestPackageSkills": true,
+  "autoConfigureUnityCli": true,
   "excludedPackages": [
     "com.moritzwundke.monocle"
   ]
@@ -47,6 +51,10 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
 | `injectUnityAttachLaunchConfig` | `bool` | `true` | Ensure a `vstuc` `"Attach to Unity Editor"` launch configuration exists in `.code-workspace`. |
 | `enableLiveBridge` | `bool` | `true` | Start the loopback IPC server (`MonocleBridgeServer` on `127.0.0.1`) for background `AssetDatabase.Refresh()`, Play Mode controls, live Unity Console streaming, asset highlighting, and EditMode/PlayMode test execution. |
 | `enableUnityRoslynAnalyzers` | `bool` | `true` | When `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` is installed, automatically inject `<Analyzer Include="..." />` into generated `.csproj` files via `OnGeneratedCSProject`. |
+| `enableAgentIntegration` | `bool` | `true` | Sync the built-in `monocle-unity` MCP server (`Library/Monocle/mcp/monocle-mcp.js`), generate `Library/Monocle/agent-context.md`, and maintain `.agents/skills/monocle-unity/SKILL.md`. |
+| `autoConfigureMcp` | `bool` | `true` | Non-destructively register `monocle-unity` in `.agents/plugins/monocle-unity/mcp_config.json`, `.mcp.json`, and (when present/active) `.cursor/mcp.json` & `.vscode/mcp.json`. |
+| `harvestPackageSkills` | `bool` | `true` | Scan installed UPM packages for `Skills~/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, or root `SKILL.md` and sync them into `.agents/skills/` with automatic cleanup when packages are removed. |
+| `autoConfigureUnityCli` | `bool` | `true` | Detect the official `unity` CLI and automatically wire `unity-cli` (`unity mcp`) alongside `monocle-unity` when `com.unity.pipeline` is installed. |
 | `excludedPackages` | `string[]` | `["com.moritzwundke.monocle"]` | Package names or trailing-wildcard prefixes (e.g. `"com.mycompany.internal.*"`) excluded from being mounted as `[UPM]` folders in `.code-workspace` and from missing-`.csproj` warnings. Excluded packages still appear in **UPM Packages**. |
 
 ---
@@ -63,6 +71,8 @@ All Unity menu items live under **`Assets > Monocle`**:
 | `Assets/Monocle/Install or Update IDE Extension` | Packages `VSCodeExtension~/` into `Temp/monocle-vscode-<version>.vsix` and installs it into Unity's configured External Script Editor as well as detected Antigravity, GrokCode, Cursor, Windsurf, VSCodium, and VS Code installations. |
 | `Assets/Monocle/Restart Live IDE Bridge` | Rebinds `MonocleBridgeServer` on a fresh loopback port and updates `Library/Monocle/bridge.json`. |
 | `Assets/Monocle/Install or Update Unity Roslyn Analyzers` | Downloads the latest stable `Microsoft.Unity.Analyzers` NuGet package into `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` and regenerates `.csproj` files. |
+| `Assets/Monocle/Configure AI Agents & Unity CLI` | Syncs `Library/Monocle/mcp/`, `agent-context.md`, workspace MCP configs, and harvested UPM skills; offers one-click `com.unity.pipeline` installation on Unity 6+ and refreshes `unity skill` installs when the official `unity` CLI is detected. |
+| `Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode` | Logs a health report covering `monocle-mcp.js`, Node.js runtime, MCP config files, harvested skills, official `unity` CLI & `com.unity.pipeline`, and script compilation health. |
 
 ---
 
@@ -144,6 +154,7 @@ Configure these in your editor's User Settings or `<ProjectName>.code-workspace`
 | `monocle.csharp.magicStringCompletions` | `boolean` | `true` | Provide C# string IntelliSense for Unity Tags, Layers, Sorting Layers, Build Settings Scenes, Input Axes, Coroutines, and `Invoke` methods. |
 | `monocle.csharp.unityDocsHoverLink` | `boolean` | `true` | Show a version-matched Unity Scripting Reference link when hovering `UnityEngine` / `UnityEditor` symbols and event functions. |
 | `monocle.csharp.includeEventXmlDocs` | `boolean` | `false` | Include XML `<summary>` comments when generating Unity Event Functions. |
+| `monocle.agents.autoSync` | `boolean` | `true` | Automatically sync `Library/Monocle/mcp/monocle-mcp.js`, `Library/Monocle/agent-context.md`, workspace MCP server configs, and harvested UPM package skills (`.agents/skills/`). |
 
 ---
 
@@ -193,6 +204,9 @@ Configure these in your editor's User Settings or `<ProjectName>.code-workspace`
 | `monocle.generateUnityEventFunctions` | `Monocle: Generate Unity Event Functions...` | Multi-select picker inserting standard Unity lifecycle methods into the enclosing class. |
 | `monocle.openUnityDocs` | `Monocle: Open Unity Scripting Reference` | Opens local offline or version-matched `docs.unity3d.com` documentation for the symbol under cursor. |
 | `monocle.installUnityAnalyzers` | `Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)` | Downloads `Microsoft.Unity.Analyzers.dll` via Unity and wires `<Analyzer>` entries into `.csproj` files. |
+| `monocle.configureAgents` | `Monocle: Configure AI Agents, MCP & Unity CLI...` | Interactive setup menu to sync workspace MCP & UPM package skills, install `com.unity.pipeline` (Unity 6+), configure global AI clients via `unity` CLI, or open the Agent Context Map. |
+| `monocle.diagnoseUnityCliAndAgents` | `Monocle: Diagnose AI Agents, Unity CLI & Safe Mode` | Opens a diagnostic report for `monocle-mcp`, MCP configs, harvested UPM skills, official `unity` CLI / Pipeline, and Safe Mode blocking `CS####` compiler errors. |
+| `monocle.openAgentContext` | `Monocle: Open AI Agent Project Context Map` | Opens `Library/Monocle/agent-context.md` inside the editor. |
 
 ---
 

@@ -55,8 +55,9 @@ Want a single asset-centric tree free of root `.csproj` and `.sln` clutter? Open
 Monocle prevents accidental edits inside `Library/PackageCache` via lock badges (`RO`) and `files.readonlyInclude` workspace rules, while giving you full Package Manager control directly inside your IDE:
 
 - **Add or Create UPM Package (`+` Toolbar Button):**
-  - **Add Registry Package:** Enter `com.unity.addressables@1.22.2` (or package ID + version).
-  - **Add Package from Git URL:** Supports HTTPS/SSH Git URLs with `?path=...` and `#tag` revisions.
+  - **Search Unity Registry & OpenUPM:** Live registry search across both the **Unity Registry** (when connected to Unity Editor) and **OpenUPM** (3,500+ community packages, even offline!), with version selection, automatic `package.openupm.com` `scopedRegistries` setup, and live installation via `UnityEditor.PackageManager.Client.AddAndRemove`.
+  - **Add Registry Package by Exact ID / Version:** Enter `com.unity.cinemachine` or `com.unity.addressables@1.22.2`.
+  - **Add Package from Git URL:** Supports HTTPS/SSH Git URLs with `?path=...` and `#tag` revisions (resolving automatically in one step when Unity is connected).
   - **Link Existing Local Folder (`file:...`):** Pick an existing package folder on disk; Monocle writes a portable relative `file:` entry to `Packages/manifest.json`.
   - **Scaffold Brand-New UPM Package:** Launches the 4-step Package Wizard.
 - **Embed Copy into `Packages/` (Make Editable):** Right-click any cached `Registry`, `Git`, or `LocalTarball` package to copy it into `<UnityProject>/Packages/<name>` and mark all files writable.
@@ -134,3 +135,14 @@ While Unity Editor is open (`enableLiveBridge: true`), Monocle connects automati
 
 - **Headless Multi-Repo Git (Zero Duplicate Folders):** Enclosing Git repositories of writable UPM packages are opened headlessly in Source Control (`vscode.git`), displaying branch, ahead/behind, and **package-scoped dirty counts** on each package node with package-scoped **Stage / Unstage**, **Checkout Branch**, **Pull / Push**, and **Open Terminal at Repository Root** actions.
 - **Debugging & C# Cache Reset:** Press **`F5`** to attach via the auto-injected `"Attach to Unity Editor"` (`vstuc`) configuration. If your C# language server ever drifts out of sync, run **Assets > Monocle > Diagnose Solution & C# Dev Kit** in Unity or **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** in your IDE.
+
+---
+
+## 10. Zero-Config AI Agents, Built-in MCP Server, UPM `Skills~` Harvester & Unity CLI
+
+AI coding agents inside Antigravity, Claude Code, Cursor, Windsurf, VS Code, and Codex traditionally struggle with Unity projects because external `file:` packages live outside the project folder, cached `Library/PackageCache/` files get edited by mistake, shell `mv`/`rm` commands break `.meta` GUIDs, and UPM/CLI tooling must be wired up by hand. Monocle wires the entire AI workflow automatically:
+
+- **Built-in `monocle-unity` MCP Server (`Library/Monocle/mcp/monocle-mcp.js`):** Zero npm dependencies, works across **Unity 2021.3+ through Unity 6**, and auto-registers into `.agents/plugins/monocle-unity/mcp_config.json` (Antigravity workspace plugin), `.mcp.json` (Claude Code / standard MCP), `.cursor/mcp.json`, and `.vscode/mcp.json`. Provides 12 Unity-aware tools (`unity_project_overview`, `unity_list_upm_packages`, `unity_search_upm_packages`, `unity_manage_upm_packages`, `unity_refresh_and_compile`, `unity_get_console_logs`, `unity_set_play_mode`, `unity_run_tests`, `unity_find_yaml_usages`, `unity_inspect_assemblies`, `unity_move_or_delete_asset`, and `unity_cli_doctor`).
+- **Authoritative Agent Context Map (`Library/Monocle/agent-context.md`):** Auto-updated Markdown summary listing your Unity version, render pipeline, `.sln`/`.slnx` path, writable `.asmdef` boundaries, and the exact `resolvedPath` + read-only status of every `Local`, `Embedded`, and direct `Registry`/`Git` UPM package. Run **`Monocle: Open AI Agent Project Context Map`** anytime to inspect it.
+- **UPM Package `Skills~` Harvester:** Any `SKILL.md` skills bundled inside your installed UPM packages (`Skills~/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, or package-root `SKILL.md`) are automatically harvested into `.agents/skills/`—never overwriting your own project skills and automatically cleaning up when a package is uninstalled.
+- **Official Unity CLI (`unity`), Pipeline (`com.unity.pipeline`) & Safe Mode Doctor:** Run **`Monocle: Configure AI Agents, MCP & Unity CLI...`** (or **Assets > Monocle > Configure AI Agents & Unity CLI** in Unity) to install `com.unity.pipeline` on Unity 6+, wire `unity mcp` and global client skills, or run **`Monocle: Diagnose AI Agents, Unity CLI & Safe Mode`** to inspect blocking `CS####` compiler errors when Unity is stuck in Safe Mode.

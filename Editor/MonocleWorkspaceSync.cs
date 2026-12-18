@@ -27,7 +27,7 @@ namespace MoritzWundke.Monocle.Editor
         private const string FallbackAnalyzerVersion = "1.22.0";
 
         [Serializable]
-        private sealed class SyncConfig
+        internal sealed class SyncConfig
         {
             public bool autoSyncOnSlnGeneration = true;
             public bool includeEmbeddedPackages = true;
@@ -40,6 +40,10 @@ namespace MoritzWundke.Monocle.Editor
             public bool injectUnityAttachLaunchConfig = true;
             public bool enableLiveBridge = true;
             public bool enableUnityRoslynAnalyzers = true;
+            public bool enableAgentIntegration = true;
+            public bool autoConfigureMcp = true;
+            public bool harvestPackageSkills = true;
+            public bool autoConfigureUnityCli = true;
             public List<string> excludedPackages = new List<string>
             {
                 "com.moritzwundke.monocle"
@@ -687,6 +691,27 @@ namespace MoritzWundke.Monocle.Editor
                 File.WriteAllText(upmIndexPath, serializedIndex, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             }
 
+            if (config.enableAgentIntegration)
+            {
+                try
+                {
+                    MonocleAgentSync.SyncAgentEnvironmentFromWorkspaceSync(
+                        projectRoot,
+                        config,
+                        packages,
+                        allAssemblyEntries,
+                        slnFileName,
+                        silent: silent);
+                }
+                catch (Exception ex)
+                {
+                    if (!silent)
+                    {
+                        Debug.LogWarning($"[Monocle] Agent & CLI sync warning: {ex.Message}");
+                    }
+                }
+            }
+
             if (!silent)
             {
                 Debug.Log(workspaceChanged || indexChanged
@@ -724,15 +749,18 @@ namespace MoritzWundke.Monocle.Editor
             return false;
         }
 
-        private static bool IsWindows => Application.platform == RuntimePlatform.WindowsEditor;
-        private static bool IsMacOS => Application.platform == RuntimePlatform.OSXEditor;
-        private static bool IsCaseInsensitiveOS => IsWindows || IsMacOS;
+        internal static bool IsWindows => Application.platform == RuntimePlatform.WindowsEditor;
+        internal static bool IsMacOS => Application.platform == RuntimePlatform.OSXEditor;
+        internal static bool IsCaseInsensitiveOS => IsWindows || IsMacOS;
 
-        private static StringComparison PathStringComparison =>
+        internal static StringComparison PathStringComparison =>
             IsCaseInsensitiveOS ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        private static StringComparer PathStringComparer =>
+        internal static StringComparer PathStringComparer =>
             IsCaseInsensitiveOS ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+        internal static bool IsSubPathOf(string candidatePath, string parentDirPath) =>
+            IsPathInside(candidatePath, parentDirPath);
 
         private static bool IsPathInside(string candidatePath, string parentDirPath)
         {
@@ -1089,7 +1117,7 @@ namespace MoritzWundke.Monocle.Editor
             return false;
         }
 
-        private static SyncConfig LoadOrCreateConfig(string projectRoot, bool createIfMissing)
+        internal static SyncConfig LoadOrCreateConfig(string projectRoot, bool createIfMissing)
         {
             string fullPath = Path.Combine(projectRoot, ConfigRelativePath);
             if (File.Exists(fullPath))
@@ -1254,7 +1282,7 @@ namespace MoritzWundke.Monocle.Editor
             string publisher = "moritzwundke";
             string displayName = "Monocle";
             string description = "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.";
-            extVersion = "0.5.0";
+            extVersion = "0.6.0";
 
             if (File.Exists(pkgJsonPath) &&
                 MiniJson.Deserialize(StripJsonComments(File.ReadAllText(pkgJsonPath, Encoding.UTF8))) is Dictionary<string, object> pkg)
@@ -1664,13 +1692,29 @@ namespace MoritzWundke.Monocle.Editor
             }
         }
 
-        private static string ToWorkspaceRelativePath(string projectRoot, string targetFullPath)
+        internal static string ResolveMonocleExtensionSourceDir(string projectRoot)
+        {
+            UnityEditor.PackageManager.PackageInfo monoclePkg = UnityEditor.PackageManager.PackageInfo
+                .GetAllRegisteredPackages()
+                .FirstOrDefault(p => p.name == "com.moritzwundke.monocle");
+
+            string extSourceDir = monoclePkg != null && !string.IsNullOrEmpty(monoclePkg.resolvedPath)
+                ? Path.Combine(monoclePkg.resolvedPath, "VSCodeExtension~")
+                : Path.Combine(projectRoot, "Packages", "com.moritzwundke.monocle", "VSCodeExtension~");
+
+            return Directory.Exists(extSourceDir) ? NormalizePath(extSourceDir) : null;
+        }
+
+        internal static string ResolveSolutionFileNameForRoot(string projectRoot) =>
+            Path.GetFileName(ResolveSolutionFilePath(projectRoot));
+
+        internal static string ToWorkspaceRelativePath(string projectRoot, string targetFullPath)
         {
             string rel = Path.GetRelativePath(projectRoot, targetFullPath).Replace('\\', '/');
             return string.IsNullOrEmpty(rel) ? "." : rel;
         }
 
-        private static string NormalizePath(string path)
+        internal static string NormalizePath(string path)
         {
             string full = Path.GetFullPath(path);
             string root = Path.GetPathRoot(full) ?? string.Empty;
@@ -1681,7 +1725,7 @@ namespace MoritzWundke.Monocle.Editor
             return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         }
 
-        private static string StripJsonComments(string jsonc)
+        internal static string StripJsonComments(string jsonc)
         {
             var sb = new StringBuilder(jsonc.Length);
             bool inString = false, inLineComment = false, inBlockComment = false;

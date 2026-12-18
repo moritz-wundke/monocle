@@ -2,7 +2,7 @@
   "name": "monocle-vscode",
   "displayName": "Monocle",
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "moritzwundke",
   "license": "MIT",
   "homepage": "https://moritz-wundke.github.io/monocle/",
@@ -206,6 +206,11 @@
           "type": "boolean",
           "default": false,
           "description": "Include XML <summary> comments when generating Unity Event Functions."
+        },
+        "monocle.agents.autoSync": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically sync Monocle's zero-dependency MCP server (Library/Monocle/mcp), UPM Agent Context Map (Library/Monocle/agent-context.md), workspace MCP server configs, and harvested UPM package skills (.agents/skills/)."
         }
       }
     },
@@ -558,6 +563,24 @@
         "command": "monocle.installUnityAnalyzers",
         "title": "Install or Update Microsoft.Unity.Analyzers (Roslyn)",
         "category": "Monocle"
+      },
+      {
+        "command": "monocle.configureAgents",
+        "title": "Configure AI Agents, MCP & Unity CLI...",
+        "category": "Monocle",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "monocle.diagnoseUnityCliAndAgents",
+        "title": "Diagnose AI Agents, Unity CLI & Safe Mode",
+        "category": "Monocle",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "monocle.openAgentContext",
+        "title": "Open AI Agent Project Context Map",
+        "category": "Monocle",
+        "icon": "$(book)"
       }
     ],
     "menus": {
@@ -791,6 +814,18 @@
           "when": "monocle.isUnityWorkspace"
         },
         {
+          "command": "monocle.configureAgents",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.diagnoseUnityCliAndAgents",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.openAgentContext",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
           "command": "monocle.newUnityItem",
           "when": "monocle.isUnityWorkspace"
         },
@@ -1000,6 +1035,16 @@
           "command": "monocle.auditOrphanMetaFiles",
           "when": "view == monocle.upmPackagesView",
           "group": "1_view@3"
+        },
+        {
+          "command": "monocle.configureAgents",
+          "when": "view == monocle.upmPackagesView",
+          "group": "1_view@4"
+        },
+        {
+          "command": "monocle.openAgentContext",
+          "when": "view == monocle.upmPackagesView",
+          "group": "1_view@5"
         }
       ],
       "view/item/context": [

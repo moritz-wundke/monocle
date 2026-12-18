@@ -45,6 +45,13 @@ const {
   UnityDocsHoverProvider,
   openUnityDocsInteractive
 } = require('./src/csharp/unityDocsProvider');
+const { syncAgentEnvironmentOnDisk } = require('./src/agent/agentSync');
+const {
+  openAgentContextInteractive,
+  configureAgentsInteractive,
+  diagnoseUnityCliAndAgentsInteractive,
+  disposeAgentOutputChannel
+} = require('./src/agent/agentActions');
 
 const CSHARP_DOCUMENT_SELECTOR = [
   { scheme: 'file', language: 'csharp' },
@@ -266,6 +273,20 @@ async function activate(context) {
       yamlUsageIndex.rebuild(currentUnityRoot, treeProvider.getPackagesMap()).catch(() => {});
     }
 
+    // Keep AI Agent MCP bundle, context map, MCP configs, and harvested UPM skills in sync
+    if (vscode.workspace.getConfiguration('monocle').get('agents.autoSync', true)) {
+      try {
+        syncAgentEnvironmentOnDisk(currentUnityRoot, {
+          extensionRoot: context.extensionPath,
+          upmIndex: indexData,
+          asmdefIndex,
+          appName: vscode.env.appName
+        });
+      } catch {
+        // Non-fatal background agent sync
+      }
+    }
+
     await gitBridge.syncFromIndex(indexData);
   };
 
@@ -449,7 +470,8 @@ async function activate(context) {
             asmdefIndex,
             currentUnityRoot,
             refreshAfterScaffolding
-          )
+          ),
+        unityBridge
       )
     ),
     vscode.commands.registerCommand('monocle.removeUpmPackage', (node) =>
@@ -457,7 +479,8 @@ async function activate(context) {
         vscode,
         node,
         currentUnityRoot,
-        reloadAndAutoRefresh
+        reloadAndAutoRefresh,
+        unityBridge
       )
     ),
     vscode.commands.registerCommand('monocle.unembedPackage', (node) =>
@@ -775,6 +798,32 @@ async function activate(context) {
         );
       }
     }),
+
+    // Phase 8: AI Agents, MCP, UPM Skill Harvester & Official Unity CLI Integration
+    vscode.commands.registerCommand('monocle.configureAgents', () =>
+      configureAgentsInteractive(vscode, currentUnityRoot, {
+        extensionRoot: context.extensionPath,
+        unityBridge,
+        getUpmIndex: () => treeProvider.getIndex(),
+        asmdefIndex,
+        onReload: reloadAndAutoRefresh
+      })
+    ),
+    vscode.commands.registerCommand('monocle.diagnoseUnityCliAndAgents', () =>
+      diagnoseUnityCliAndAgentsInteractive(vscode, currentUnityRoot, {
+        extensionRoot: context.extensionPath,
+        unityBridge,
+        getUpmIndex: () => treeProvider.getIndex(),
+        asmdefIndex
+      })
+    ),
+    vscode.commands.registerCommand('monocle.openAgentContext', () =>
+      openAgentContextInteractive(vscode, currentUnityRoot, {
+        extensionRoot: context.extensionPath,
+        upmIndex: treeProvider.getIndex(),
+        asmdefIndex
+      })
+    ),
 
     // Git Actions
     vscode.commands.registerCommand('monocle.gitFocusScm', (node) =>
@@ -1261,7 +1310,9 @@ async function resetCSharpDevKitCache() {
   }
 }
 
-function deactivate() {}
+function deactivate() {
+  disposeAgentOutputChannel();
+}
 
 module.exports = {
   activate,

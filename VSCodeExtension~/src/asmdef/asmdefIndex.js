@@ -443,6 +443,10 @@ class AsmdefIndex {
     return list;
   }
 
+  getAllAsmrefs() {
+    return Array.from(this._asmrefByDirKey.values());
+  }
+
   getAssemblyByPath(fsPath) {
     if (!fsPath) return null;
     return this._byPathKey.get(toPathKey(fsPath)) || null;

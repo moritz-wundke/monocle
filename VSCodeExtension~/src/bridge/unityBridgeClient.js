@@ -54,6 +54,7 @@ class UnityBridgeClient extends EventEmitter {
       isPaused: false,
       isCompiling: false,
       isUpdating: false,
+      scriptCompilationFailed: false,
       hasTestFramework: false
     };
 
@@ -215,6 +216,10 @@ class UnityBridgeClient extends EventEmitter {
         typeof partial.isUpdating === 'boolean'
           ? partial.isUpdating
           : this._unityState.isUpdating,
+      scriptCompilationFailed:
+        typeof partial.scriptCompilationFailed === 'boolean'
+          ? partial.scriptCompilationFailed
+          : this._unityState.scriptCompilationFailed,
       hasTestFramework:
         typeof partial.hasTestFramework === 'boolean'
           ? partial.hasTestFramework
@@ -538,6 +543,30 @@ class UnityBridgeClient extends EventEmitter {
 
   runTests(filterParams) {
     return this.request('runTests', filterParams, 30000);
+  }
+
+  getConsoleLogs(filterParams = {}) {
+    return this.request('getConsoleLogs', filterParams, 10000);
+  }
+
+  getCompilationState() {
+    return this.request('getCompilationState', {}, 10000);
+  }
+
+  upmSearch(searchParams = {}) {
+    return this.request('upmSearch', searchParams, 65000);
+  }
+
+  upmAddAndRemove(upmParams = {}) {
+    return this.request('upmAddAndRemove', upmParams, 310000);
+  }
+
+  moveOrDeleteAsset(assetParams = {}) {
+    return this.request('moveOrDeleteAsset', assetParams, 20000);
+  }
+
+  syncAgents() {
+    return this.request('syncAgents', {}, 25000);
   }
 
   /**
