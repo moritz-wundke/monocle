@@ -12,7 +12,9 @@ using System.Threading;
 using Unity.CodeEditor;
 using UnityEditor;
 using UnityEditor.Compilation;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Debug = UnityEngine.Debug;
 
 namespace MoritzWundke.Monocle.Editor
@@ -497,18 +499,74 @@ namespace MoritzWundke.Monocle.Editor
                 case "pingAsset":
                 {
                     string assetPath = reqParams.TryGetValue("assetPath", out object apObj) ? apObj as string : null;
+                    string gameObjectName = reqParams.TryGetValue("gameObjectName", out object goObj) ? goObj as string : null;
+                    bool openSceneIfNeeded = reqParams.TryGetValue("openScene", out object osObj) && osObj is bool osb && osb;
                     bool found = false;
+
                     if (!string.IsNullOrEmpty(assetPath))
                     {
-                        UnityEngine.Object target = AssetDatabase.LoadMainAssetAtPath(assetPath);
-                        if (target != null)
+                        if (assetPath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrEmpty(gameObjectName))
                         {
-                            Selection.activeObject = target;
-                            EditorGUIUtility.PingObject(target);
-                            found = true;
+                            Scene targetScene = SceneManager.GetSceneByPath(assetPath);
+                            if (!targetScene.IsValid() && openSceneIfNeeded && !EditorApplication.isPlaying)
+                            {
+                                if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                                {
+                                    targetScene = EditorSceneManager.OpenScene(assetPath, OpenSceneMode.Single);
+                                }
+                            }
+
+                            if (targetScene.IsValid() && targetScene.isLoaded)
+                            {
+                                GameObject matchedGo = FindGameObjectInScene(targetScene, gameObjectName);
+                                if (matchedGo != null)
+                                {
+                                    Selection.activeGameObject = matchedGo;
+                                    EditorGUIUtility.PingObject(matchedGo);
+                                    found = true;
+                                }
+                            }
+                        }
+
+                        if (!found)
+                        {
+                            UnityEngine.Object target = AssetDatabase.LoadMainAssetAtPath(assetPath);
+                            if (target != null)
+                            {
+                                Selection.activeObject = target;
+                                EditorGUIUtility.PingObject(target);
+                                found = true;
+                            }
                         }
                     }
                     SendRpcResult(session, idObj, new Dictionary<string, object> { ["found"] = found });
+                    break;
+                }
+
+                case "installAnalyzers":
+                {
+                    string root = _projectRoot ?? MonocleWorkspaceSync.GetProjectRoot();
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        if (MonocleWorkspaceSync.TryDownloadUnityAnalyzers(root, out string version, out string dlError))
+                        {
+                            EnqueueOnMainThread(() =>
+                            {
+                                try { CodeEditor.CurrentEditor?.SyncAll(); } catch { }
+                                MonocleWorkspaceSync.SyncWorkspace(silent: true, slnPathOverride: null, slnContentOverride: null);
+                                SendRpcResult(session, idObj, new Dictionary<string, object>
+                                {
+                                    ["ok"] = true,
+                                    ["version"] = version
+                                });
+                            });
+                        }
+                        else
+                        {
+                            SendRpcError(session, idObj, dlError ?? "Failed to download Microsoft.Unity.Analyzers.");
+                        }
+                    });
                     break;
                 }
 
@@ -557,6 +615,57 @@ namespace MoritzWundke.Monocle.Editor
                     SendRpcError(session, idObj, $"Unsupported method '{method}'.");
                     break;
             }
+        }
+
+        private static GameObject FindGameObjectInScene(Scene scene, string targetPathOrName)
+        {
+            if (!scene.IsValid() || !scene.isLoaded || string.IsNullOrEmpty(targetPathOrName)) return null;
+            string clean = targetPathOrName.Trim();
+            string[] pathParts = clean.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            GameObject[] roots = scene.GetRootGameObjects();
+
+            // 1. Try full hierarchy path match (e.g. "Canvas/HUD/HealthBar")
+            if (pathParts.Length > 1)
+            {
+                foreach (GameObject root in roots)
+                {
+                    if (!string.Equals(root.name, pathParts[0], StringComparison.Ordinal)) continue;
+                    Transform current = root.transform;
+                    bool matched = true;
+                    for (int i = 1; i < pathParts.Length; i++)
+                    {
+                        current = current.Find(pathParts[i]);
+                        if (current == null)
+                        {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (matched && current != null) return current.gameObject;
+                }
+            }
+
+            // 2. Fallback: breadth-first search by leaf GameObject name
+            string leafName = pathParts.Length > 0 ? pathParts[pathParts.Length - 1] : clean;
+            var queue = new Queue<Transform>();
+            foreach (GameObject root in roots)
+            {
+                queue.Enqueue(root.transform);
+            }
+            while (queue.Count > 0)
+            {
+                Transform t = queue.Dequeue();
+                if (string.Equals(t.name, leafName, StringComparison.Ordinal))
+                {
+                    return t.gameObject;
+                }
+                for (int i = 0; i < t.childCount; i++)
+                {
+                    queue.Enqueue(t.GetChild(i));
+                }
+            }
+
+            return null;
         }
 
         private static void TryClearUnityEditorConsole()
