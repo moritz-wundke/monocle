@@ -18,6 +18,7 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 - **Clean Multi-Repo Git Integration:** Develop local packages and Git monorepos without duplicate workspace folders cluttering your sidebar. Monocle automatically connects your editable packages' Git repositories to your IDE's Source Control panel so diffs, blame, branch status, and package-level Git actions (*Stage Package Changes*, *Checkout Branch*, *Open Terminal at Repository Root*) just work.
 - **Unity Scaffolding, Assemblies & Templates (`New Unity`):** Right-click any folder in `Assets/` or an editable UPM package to scaffold **Runtime, Editor, EditMode Test, and PlayMode Test `.asmdef` assemblies** (with sibling & TestRunner references pre-wired), **`.asmref` files**, **full UPM packages** (Embedded or external Local `file:`), and **18+ namespace-aware C#, Shader, and UI Toolkit templates** (`MonoBehaviour`, `ScriptableObject`, `EditorWindow`, `CustomEditor`, `PropertyDrawer`, NUnit test fixtures, URP shaders, `.uxml`/`.uss`).
 - **First-Class `.asmdef` & `package.json` Intelligence:** Inline resolved assembly names next to `"GUID:..."` references, `Cmd+Click` / `Ctrl+Click` navigation and rich hover cards across `.asmdef`, `.asmref`, and `package.json`, a `+ Add / Manage Assembly References` CodeLens picker, bundled JSON schemas, and live inspections for name mismatches, circular references, Editor/Runtime platform leaks, and missing UPM `package.json` dependencies.
+- **Live Unity Editor Bridge, Play Mode, Console & Test Runner:** Zero-dependency loopback IPC connects your IDE directly to the running Unity Editor—triggering background `AssetDatabase.Refresh()` and `.csproj` regeneration without `Cmd+Tab`, controlling **Play / Pause / Step** from the status bar, streaming logs to an interactive **Unity Console** panel with clickable stack traces (even into external `file:` packages), highlighting assets inside Unity, and running or debugging **EditMode & PlayMode NUnit tests** from inline C# gutter icons and the native Testing sidebar.
 - **Automatic Workspace, C# & Debugger Sync:** Keeps your `.code-workspace`, C# solution (`.sln` and Unity 6 `.slnx`), Quick Open (`Ctrl+P` / `Cmd+P`) search paths, and **"Attach to Unity Editor"** debugger setup automatically in sync whenever packages or scripts change—plus built-in diagnostics for C# Dev Kit.
 
 ## Installation
@@ -45,7 +46,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
     }
   ],
   "dependencies": {
-    "com.moritzwundke.monocle": "0.3.0"
+    "com.moritzwundke.monocle": "0.4.0"
   }
 }
 ```
@@ -54,7 +55,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
 Add directly to your Unity project's `Packages/manifest.json`:
 
 ```json
-"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.3.0"
+"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.4.0"
 ```
 
 ### 2. Companion IDE Extension
@@ -74,6 +75,7 @@ Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectS
   "registerGitRepositoriesWithoutRemotes": false,
   "enforceReadOnlyPackages": true,
   "injectUnityAttachLaunchConfig": true,
+  "enableLiveBridge": true,
   "excludedPackages": [
     "com.moritzwundke.monocle"
   ]

@@ -2,7 +2,7 @@
   "name": "monocle-vscode",
   "displayName": "Monocle",
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "moritzwundke",
   "license": "MIT",
   "homepage": "https://moritz-wundke.github.io/monocle/",
@@ -18,7 +18,9 @@
   },
   "categories": [
     "Other",
-    "SCM Providers"
+    "SCM Providers",
+    "Testing",
+    "Debuggers"
   ],
   "activationEvents": [
     "onStartupFinished",
@@ -51,6 +53,15 @@
         "url": "./schemas/upm-package.schema.json"
       }
     ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "monocle.unityConsoleContainer",
+          "title": "Unity Console",
+          "icon": "$(terminal)"
+        }
+      ]
+    },
     "views": {
       "explorer": [
         {
@@ -58,6 +69,14 @@
           "name": "UPM Packages",
           "icon": "$(package)",
           "contextualTitle": "UPM Packages",
+          "when": "monocle.isUnityWorkspace"
+        }
+      ],
+      "monocle.unityConsoleContainer": [
+        {
+          "type": "webview",
+          "id": "monocle.unityConsoleView",
+          "name": "Unity Console",
           "when": "monocle.isUnityWorkspace"
         }
       ]
@@ -147,6 +166,21 @@
           "type": "string",
           "default": "",
           "description": "Optional header comment prepended to newly created C# scripts and shaders ($HEADER$)."
+        },
+        "monocle.bridge.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Connect live to the running Unity Editor for background AssetDatabase.Refresh, Play Mode controls, Unity Console streaming, and EditMode/PlayMode test execution."
+        },
+        "monocle.bridge.autoRefreshOnStructuralChanges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically trigger Unity AssetDatabase.Refresh() and .csproj regeneration in the background when creating, renaming, or deleting scripts, assemblies, or UPM manifests."
+        },
+        "monocle.bridge.autoRefreshDuringPlayMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow background auto-refresh triggers while Unity is actively in Play Mode."
         }
       }
     },
@@ -417,6 +451,58 @@
       {
         "command": "monocle.addDependencyToPackageJson",
         "title": "Add UPM Dependency to package.json"
+      },
+      {
+        "command": "monocle.unityRefresh",
+        "title": "Refresh & Recompile Unity Editor",
+        "category": "Monocle",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "monocle.unityReconnect",
+        "title": "Reconnect to Unity Editor",
+        "category": "Monocle"
+      },
+      {
+        "command": "monocle.unityTogglePlay",
+        "title": "Unity: Play / Stop",
+        "category": "Monocle",
+        "icon": "$(play)"
+      },
+      {
+        "command": "monocle.unityTogglePause",
+        "title": "Unity: Pause / Unpause",
+        "category": "Monocle",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "monocle.unityStep",
+        "title": "Unity: Step Single Frame",
+        "category": "Monocle",
+        "icon": "$(debug-step-over)"
+      },
+      {
+        "command": "monocle.focusUnityConsole",
+        "title": "Focus Unity Console",
+        "category": "Monocle",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "monocle.clearUnityConsole",
+        "title": "Clear Unity Console",
+        "category": "Monocle",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "monocle.discoverUnityTests",
+        "title": "Refresh Unity EditMode & PlayMode Tests",
+        "category": "Monocle",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "monocle.pingInUnity",
+        "title": "Highlight in Unity Editor",
+        "icon": "$(target)"
       }
     ],
     "menus": {
@@ -526,6 +612,10 @@
           "when": "false"
         },
         {
+          "command": "monocle.pingInUnity",
+          "when": "false"
+        },
+        {
           "command": "monocle.newMonoBehaviour",
           "when": "false"
         },
@@ -590,6 +680,38 @@
           "when": "monocle.isUnityWorkspace"
         },
         {
+          "command": "monocle.unityRefresh",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.unityReconnect",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.unityTogglePlay",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.unityTogglePause",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.unityStep",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.focusUnityConsole",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.clearUnityConsole",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.discoverUnityTests",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
           "command": "monocle.newUnityItem",
           "when": "monocle.isUnityWorkspace"
         },
@@ -639,6 +761,11 @@
           "submenu": "monocle.newUnitySubmenu",
           "when": "monocle.isUnityWorkspace",
           "group": "navigation@20"
+        },
+        {
+          "command": "monocle.pingInUnity",
+          "when": "monocle.isUnityWorkspace && monocle.unityBridgeConnected",
+          "group": "4_search@99"
         }
       ],
       "editor/context": [
@@ -926,6 +1053,11 @@
           "command": "monocle.revealInOS",
           "when": "view == monocle.upmPackagesView && (viewItem =~ /^upm(Package|Folder|File|ProjectAssets)\\./ || viewItem == upmProjectSettingsRoot)",
           "group": "4_nav@2"
+        },
+        {
+          "command": "monocle.pingInUnity",
+          "when": "view == monocle.upmPackagesView && monocle.unityBridgeConnected && viewItem =~ /^upm(Package|Folder|File|ProjectAssets)\\./",
+          "group": "4_nav@3"
         },
         {
           "command": "monocle.copyPackageName",

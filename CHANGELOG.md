@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] - 2026-12-18
+- **Live Unity Editor IPC Bridge (`MonocleBridgeServer`):** Added an authenticated, domain-reload-resilient loopback IPC bridge (`127.0.0.1` + `Library/Monocle/bridge.json`) connecting Unity directly to your IDE. Creating, renaming, or deleting scripts, `.asmdef`s, or UPM manifests automatically triggers `AssetDatabase.Refresh()` and `.csproj` regeneration in the background without `Cmd+Tab`—plus a **Highlight in Unity Editor** context action.
+- **Play / Pause / Step Status Bar Toolbar:** Live status bar indicator displaying Unity connection/compilation state alongside one-click **Play / Stop**, **Pause**, and **Step Frame** controls synced bidirectionally with the Unity Editor.
+- **Interactive Webview Unity Console:** Dedicated **Unity Console** bottom panel streaming live Info, Warning, Error, and Exception logs (with domain-reload ring-buffer replay), severity filter pills & counters, Collapse, Clear on Play, instant search, and clickable file:line stack traces & compiler diagnostics resolving across `Assets/` and virtual `Packages/<id>/...` UPM paths.
+- **EditMode & PlayMode Unity Test Runner (`TestController`):** Optional `MoritzWundke.Monocle.Editor.Testing` sub-assembly (`versionDefines` on `com.unity.test-framework`) paired with a native VS Code `TestController` (`Unity Tests`) providing static offline `[Test]` / `[UnityTest]` discovery, live `TestRunnerApi` hierarchy sync, inline C# gutter Run/Debug icons, real-time failure stack locations, and auto-attach Unity debugging.
+
 ## [0.3.0] - 2026-12-18
 - **Workspace-Wide `.meta` File Guardian & Orphan Auditor:** Hooks `onWillRenameFiles` and `onWillDeleteFiles` across `Assets/` and all editable UPM packages (`Embedded` and external `Local`) so renames, folder moves, drag-and-drop, and deletions from the standard Explorer, refactorings, or AI agents automatically move or delete companion `.meta` files without breaking Unity GUIDs—plus a **Check & Clean Orphaned `.meta` Files** command.
 - **Unity Explorer Mode & `.asmdef` Folder Badges:** Added an optional toggle (`monocle.upmView.showProjectFolders`) transforming the sidebar view into a unified **Unity Explorer** (`Assets` + `Packages` + `ProjectSettings`) with live `.asmdef` (`runtime`, `editor`, `editmode tests`, `playmode tests`) and `.asmref` boundary badges directly on folders.
