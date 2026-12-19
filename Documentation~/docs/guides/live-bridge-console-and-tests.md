@@ -39,14 +39,15 @@ With `monocle.bridge.autoRefreshOnStructuralChanges` (`true` by default):
 ## Status Bar Toolbar & Highlight in Unity Editor
 
 ### Status Bar Play / Pause / Step Controls
-Monocle adds a compact Unity toolbar on the left side of your IDE's status bar:
+Monocle adds a color-coded Unity toolbar on the left side of your IDE's status bar so Unity connection health and Play Mode controls stand out at a glance:
 
-| Status Bar State | Indicator & Controls | Click Action |
+| Status Bar State | Indicator & Color | Click Action |
 | :--- | :--- | :--- |
-| **Offline** | `⊘ Unity Offline` | Retries connection to `Library/Monocle/bridge.json`. |
-| **Compiling / Reloading** | `⟳ Unity Compiling...` / `Unity Reloading...` | Focuses the **Unity Console** panel so you can watch compiler diagnostics live. |
-| **Connected (Edit Mode)** | `✓ Unity 6000.0` · `▶ Play` · `⏸` | Refresh Unity assets, enter **Play Mode**, or pre-pause before playing. |
-| **Connected (Play Mode)** | `✓ Unity 6000.0` · `■ Stop` · `⏸` / `▶ Paused` · `↷` | Highlighted Play Mode toolbar with **Stop**, **Pause / Unpause**, and **Step Single Frame** (`↷`). |
+| **Offline** | `⊘ Unity Offline` *(muted)* | Retries connection to `Library/Monocle/bridge.json`. |
+| **Compiling / Reloading** | `⟳ Unity Compiling...` / `Unity Reloading...` *(amber)* | Focuses the **Unity Console** panel so you can watch compiler diagnostics live. |
+| **Compile Errors** | `⊗ Unity 6000.0 (Compile Errors)` *(red error badge)* | Focuses the **Unity Console** panel on blocking `CS####` script errors. |
+| **Connected (Edit Mode)** | `✓ Unity 6000.0` *(green)* · `▶ Play` · `⏸` *(blue)* | Refresh Unity assets, enter **Play Mode**, or pre-pause before playing. |
+| **Connected (Play Mode)** | `✓ Unity 6000.0` *(green)* · `■ Stop` *(warning badge)* · `⏸` / `▶ Paused` · `↷` *(blue)* | Highlighted Play Mode toolbar with **Stop**, **Pause / Unpause**, and **Step Single Frame** (`↷`). |
 
 ### Highlight in Unity Editor (`monocle.pingInUnity`)
 Right-click any asset, folder, script, or UPM package item in either the native Explorer or **UPM Packages / Unity Explorer** and select **`Highlight in Unity Editor`**. Unity selects and yellow-pings the target asset in the Project window—even for assets inside `Packages/<package-id>/...`!
