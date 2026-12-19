@@ -11,6 +11,22 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 
 **[Documentation & Guides →](https://moritz-wundke.github.io/monocle/)** *(offline source in [`Documentation~/`](./Documentation~/docs/index.md))*
 
+![Monocle IDE Integration Overview](./Documentation~/static/img/screenshots/workspace-overview.png)
+
+## Visual Usage Guides
+
+- **[Installation & Setup](./Documentation~/docs/installation.md)** — OpenUPM / Git installation, multi-IDE `.vsix` installer, External Tools setup, and `Microsoft.Unity.Analyzers`.
+- **[Getting Started & Workspace Sync](./Documentation~/docs/getting-started.md)** — Automatic `.code-workspace` sync, Unity 6 `.slnx` / `.sln`, and `F5` Unity debugger setup.
+- **[UPM Packages, Unity Explorer & `.meta` Guardian](./Documentation~/docs/guides/upm-and-unity-explorer.md)** — Unified `Assets` + `Packages` + `ProjectSettings` tree, `.asmdef` badges, workspace-wide `.meta` sync, and orphan `.meta` cleanup.
+- **[Package Lifecycle, Read-Only Protection & `Samples~`](./Documentation~/docs/guides/package-lifecycle-and-samples.md)** — Live Unity Registry & OpenUPM search, read-only cache guardrails, Embed / Un-Embed, and `Samples~` importer.
+- **[Multi-Repo Git Integration](./Documentation~/docs/guides/multi-repo-git.md)** — Headless `vscode.git` monorepo registration with zero duplicate workspace folders and package-scoped Git actions.
+- **[Unity Scaffolding, Package Wizard & Templates](./Documentation~/docs/guides/scaffolding-and-templates.md)** — 4-step UPM Package Wizard, `.asmdef` / `.asmref` scaffolding, and 20 namespace-aware C#, Shader & UI Toolkit templates.
+- **[`.asmdef`, `.asmref` & `package.json` Intelligence](./Documentation~/docs/guides/asmdef-intelligence.md)** — Inline GUID inlay hints, `Cmd+Click` navigation, visual reference picker, and cross-package Quick Fixes.
+- **[Live Unity Bridge, Play Mode, Console & Test Runner](./Documentation~/docs/guides/live-bridge-console-and-tests.md)** — Zero-switch auto-refresh, Play / Pause / Step toolbar, interactive Unity Console, and EditMode & PlayMode NUnit Test Runner.
+- **[Scene & Prefab YAML Usages & Unity C# Intelligence](./Documentation~/docs/guides/yaml-usages-and-csharp-intelligence.md)** — Background YAML asset & `UnityEvent` usage CodeLenses, safe `[FormerlySerializedAs]` renames, 60+ Unity Event Function generator, magic-string completions, and Unity Docs lookup.
+- **[AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI](./Documentation~/docs/guides/ai-agents-mcp-and-unity-cli.md)** — Zero-config `monocle-unity` MCP server (12 tools), `agent-context.md`, UPM `Skills~` harvesting, official `unity` CLI, and Safe Mode `CS####` diagnostics.
+- **[API, Settings & Commands Reference](./Documentation~/docs/api-reference.md)** — Full `Monocle.json`, C# API, MCP tools, Schema v2, NDJSON IPC protocol, and IDE command reference.
+
 ## Features
 
 - **Complete Project & Package Explorer:** Browse *every* package in your Unity project from a dedicated **UPM Packages** view in your IDE—local, embedded, registry, Git, tarball, transitive dependencies, and built-in Unity modules—or toggle **Unity Explorer Mode** to browse `Assets/`, `Packages`, and `ProjectSettings/` together with `.asmdef` / `.asmref` folder boundary badges. Inspect dependency trees, search within any package, hide `.meta` noise, spot ignored folders (`Samples~`, `Documentation~`), and rename or delete files anywhere in `Assets/` or editable packages with automatic workspace-wide `.meta` file syncing and orphan `.meta` auditing.

@@ -7,6 +7,15 @@ This folder follows the Unity Package Manager (UPM) `Documentation~` convention 
 - [Overview](./docs/index.md)
 - [Installation](./docs/installation.md)
 - [Getting Started](./docs/getting-started.md)
+- **Usage Guides (with Screenshots):**
+  - [UPM Packages, Unity Explorer & `.meta` Guardian](./docs/guides/upm-and-unity-explorer.md)
+  - [Package Lifecycle, Read-Only Protection & `Samples~`](./docs/guides/package-lifecycle-and-samples.md)
+  - [Multi-Repo Git Integration](./docs/guides/multi-repo-git.md)
+  - [Unity Scaffolding, Package Wizard & Templates](./docs/guides/scaffolding-and-templates.md)
+  - [`.asmdef`, `.asmref` & `package.json` Intelligence](./docs/guides/asmdef-intelligence.md)
+  - [Live Unity Bridge, Play Mode, Console & Test Runner](./docs/guides/live-bridge-console-and-tests.md)
+  - [Scene & Prefab YAML Usages & Unity C# Intelligence](./docs/guides/yaml-usages-and-csharp-intelligence.md)
+  - [AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI](./docs/guides/ai-agents-mcp-and-unity-cli.md)
 - [API, Settings & Commands Reference](./docs/api-reference.md)
 - [Changelog](./docs/changelog.mdx)
 

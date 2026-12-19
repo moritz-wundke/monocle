@@ -95,6 +95,11 @@ const config: Config = {
           position: 'left',
         },
         {
+          to: '/docs/guides',
+          label: 'Usage Guides',
+          position: 'left',
+        },
+        {
           to: '/docs/api-reference',
           label: 'API & Config',
           position: 'left',
@@ -136,6 +141,7 @@ const config: Config = {
             {label: 'Overview', to: '/docs'},
             {label: 'Installation', to: '/docs/installation'},
             {label: 'Getting Started', to: '/docs/getting-started'},
+            {label: 'Usage Guides', to: '/docs/guides'},
           ],
         },
         {

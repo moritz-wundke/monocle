@@ -10,7 +10,9 @@ sidebar_position: 2
 Monocle consists of two companion pieces that ship together in the same repository:
 
 1. **`com.moritzwundke.monocle`** — Unity Editor UPM package (`Editor/` + conditional `Editor/Testing/` NUnit adapter)
-2. **`monocle-vscode`** — Companion IDE extension for any VSIX / `.code-workspace`-compatible editor, including **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **Visual Studio Code** (bundled inside `VSCodeExtension~/`)
+2. **`monocle-vscode`** — Companion IDE extension & built-in `monocle-unity` MCP server for any VSIX / `.code-workspace`-compatible editor, including **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **Visual Studio Code** (bundled inside `VSCodeExtension~/`)
+
+![Unity Editor Assets > Monocle menu and Solution / IDE installation report](/img/screenshots/unity-monocle-menu.png)
 
 ---
 
@@ -19,6 +21,7 @@ Monocle consists of two companion pieces that ship together in the same reposito
 - **Unity:** `2021.3` LTS or newer (including **Unity 6** `.slnx` and legacy `.sln` projects)
 - **Unity Project Generator Package:** `com.unity.ide.visualstudio` (`2.0.22+` recommended for modern SDK-style `.csproj` generation; remove the deprecated `com.unity.ide.vscode` package if installed)
 - **Unity Test Framework *(Optional)*:** `com.unity.test-framework` (when installed, Monocle automatically activates its EditMode & PlayMode test runner adapter via `versionDefines`)
+- **Node.js *(Optional, for `monocle-unity` MCP Server)*:** Node.js `18+` when using AI coding agents via `Library/Monocle/mcp/monocle-mcp.js`
 - **Code Editor / IDE:** Any VSIX-compatible editor supporting API `^1.85.0` (Antigravity, GrokCode, Cursor, Windsurf, VSCodium, VS Code, etc.)
 - **Recommended C# & Debugger Extensions in Your IDE:**
   - Any Roslyn-based C# language server (**C#** / **C# Dev Kit**, **DotRush**, or **OmniSharp**)
@@ -128,3 +131,10 @@ To get Unity-specific performance and best-practice warnings + Quick Fixes (`UNT
 - **From Your IDE (when connected to Unity):** Run **`Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)`** from the Command Palette.
 
 Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/` (keeping your repository free of committed binaries) and automatically wires `<Analyzer Include="..." />` into Unity's generated `.csproj` files whenever `enableUnityRoslynAnalyzers` is `true` in `ProjectSettings/Monocle.json`.
+
+---
+
+## Next Steps
+
+- Continue to **[Getting Started](./getting-started.md)** to see how `.code-workspace` syncing, `.slnx` / `.sln` solutions, and `F5` Unity debugging work.
+- Dive straight into the **[Visual Usage Guides](./guides/upm-and-unity-explorer.md)**.

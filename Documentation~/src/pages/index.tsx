@@ -171,6 +171,7 @@ type FeatureItem = {
   badge: string;
   title: string;
   description: string;
+  guideUrl: string;
 };
 
 const FEATURES: FeatureItem[] = [
@@ -179,36 +180,42 @@ const FEATURES: FeatureItem[] = [
     title: 'Complete Package Explorer & Global .meta Guardian',
     description:
       'Browse every local, embedded, registry, Git, transitive, and built-in package—or toggle Unity Explorer Mode to view Assets/, Packages, and ProjectSettings/ together with .asmdef boundary badges and automatic workspace-wide .meta rename/delete syncing.',
+    guideUrl: '/docs/guides/upm-and-unity-explorer',
   },
   {
     badge: 'Scaffolding & .asmdef',
     title: 'Assemblies, Package Wizard & GUID Intelligence',
     description:
-      'Scaffold Runtime, Editor, EditMode Test, and PlayMode Test .asmdefs, .asmrefs, full UPM packages, and 18+ namespace-aware C#/Shader/UI templates—paired with inline GUID inlay hints, Cmd+Click navigation, a visual reference picker, and package.json cross-checks.',
+      'Scaffold Runtime, Editor, EditMode Test, and PlayMode Test .asmdefs, .asmrefs, full UPM packages, and 20 namespace-aware C#/Shader/UI templates—paired with inline GUID inlay hints, Cmd+Click navigation, a visual reference picker, and package.json cross-checks.',
+    guideUrl: '/docs/guides/scaffolding-and-templates',
   },
   {
     badge: 'Live Unity Bridge',
     title: 'Auto-Refresh, Play Mode, Console & Test Runner',
     description:
       'Eliminate Cmd+Tab: background AssetDatabase.Refresh() and .csproj updates run automatically, with Play/Pause/Step status bar controls, an interactive Unity Console with clickable stack traces, and native EditMode & PlayMode NUnit test execution.',
+    guideUrl: '/docs/guides/live-bridge-console-and-tests',
   },
   {
     badge: 'YAML & C# Intelligence',
     title: 'Scene/Prefab Usages, Safe Renames & Analyzers',
     description:
       'Worker-thread YAML indexing surfaces Scene, Prefab, and UnityEvent usage CodeLenses (click to highlight GameObjects in Unity), safe [FormerlySerializedAs] field renames, Unity event generators, TagManager magic-string completions, and Microsoft.Unity.Analyzers.',
+    guideUrl: '/docs/guides/yaml-usages-and-csharp-intelligence',
   },
   {
-    badge: 'Safe Customization',
-    title: 'Read-Only Protection, Embed / Un-Embed & Samples~',
+    badge: 'Safe Customization & OpenUPM',
+    title: 'Read-Only Protection, Live Registry Search & Samples~',
     description:
-      'Cached and built-in Unity packages are protected via native files.readonlyInclude rules. Customize with one-click Embed Copy into Packages/, Un-Embed back to a managed version, add/remove manifest.json packages, or import Samples~ directly.',
+      'Search Unity Registry & OpenUPM live with automatic scopedRegistries wiring, protect cached packages via files.readonlyInclude, Embed or Un-Embed copies, or import Samples~ directly into Assets/Samples/.',
+    guideUrl: '/docs/guides/package-lifecycle-and-samples',
   },
   {
-    badge: 'Headless Multi-Repo Git',
-    title: 'Zero Duplicate Workspace Folders & .slnx Sync',
+    badge: 'AI Agents, MCP & Multi-Repo Git',
+    title: 'Zero-Config MCP Server, UPM Skills~ & Headless Git',
     description:
-      'Registers editable package Git repositories directly with Source Control without duplicate sidebar roots, while keeping .code-workspace, Unity 6 .slnx / .sln solutions, and Unity Attach debugging synced across Antigravity, Cursor, Windsurf, and VS Code.',
+      'Syncs a zero-dependency monocle-unity MCP server (12 tools), agent-context.md, harvested UPM Skills~, official Unity CLI + Safe Mode Doctor, and duplicate-free multi-repo Git across Antigravity, Claude, Cursor, Windsurf, and VS Code.',
+    guideUrl: '/docs/guides/ai-agents-mcp-and-unity-cli',
   },
 ];
 
@@ -232,6 +239,9 @@ function FeaturesSection(): React.ReactElement {
                 {item.title}
               </Heading>
               <p className={styles.featureDesc}>{item.description}</p>
+              <Link className={styles.featureLink} to={item.guideUrl}>
+                View Usage Guide &amp; Screenshots →
+              </Link>
             </div>
           ))}
         </div>
@@ -243,7 +253,7 @@ function FeaturesSection(): React.ReactElement {
 const QUICK_INSTALL_SNIPPET = `# 1. Install the Unity package via OpenUPM (or UPM Git URL):
 openupm add com.moritzwundke.monocle
 #    or in Packages/manifest.json:
-#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.5.0"
+#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.6.0"
 
 # 2. In Unity Editor, install the companion IDE extension in one click:
 #    Assets > Monocle > Install or Update IDE Extension
