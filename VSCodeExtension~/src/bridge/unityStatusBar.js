@@ -1,7 +1,7 @@
 const vscode = require('vscode');
 
 /**
- * Rider-style Unity connection indicator + Play / Pause / Step toolbar in the VS Code status bar.
+ * Rider-style color-coded Unity connection indicator + Play / Pause / Step toolbar in the status bar.
  */
 class UnityStatusBarController {
   /**
@@ -45,6 +45,7 @@ class UnityStatusBarController {
       this._connItem.tooltip =
         'Unity Editor is not connected. Open this project in Unity (or click to retry connection).';
       this._connItem.command = 'monocle.unityReconnect';
+      this._connItem.color = new vscode.ThemeColor('descriptionForeground');
       this._connItem.backgroundColor = undefined;
       this._connItem.show();
 
@@ -63,6 +64,7 @@ class UnityStatusBarController {
       this._connItem.text = `$(sync~spin) ${label}`;
       this._connItem.tooltip = 'Unity Editor is compiling scripts or reloading domain';
       this._connItem.command = 'monocle.focusUnityConsole';
+      this._connItem.color = new vscode.ThemeColor('charts.yellow');
       this._connItem.backgroundColor = undefined;
       this._connItem.show();
 
@@ -78,12 +80,14 @@ class UnityStatusBarController {
       this._connItem.tooltip =
         'Unity Editor has C# script compilation errors — Click to view Unity Console';
       this._connItem.command = 'monocle.focusUnityConsole';
+      this._connItem.color = new vscode.ThemeColor('statusBarItem.errorForeground');
       this._connItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
     } else {
       this._connItem.text = `$(pass-filled) Unity${shortVer ? ` ${shortVer}` : ''}`;
       this._connItem.tooltip =
         'Connected to Unity Editor — Click to Refresh Assets & Regenerate .csproj Files';
       this._connItem.command = 'monocle.unityRefresh';
+      this._connItem.color = new vscode.ThemeColor('testing.iconPassed');
       this._connItem.backgroundColor = undefined;
     }
     this._connItem.show();
@@ -91,10 +95,12 @@ class UnityStatusBarController {
     if (state.isPlaying) {
       this._playItem.text = '$(debug-stop) Stop';
       this._playItem.tooltip = 'Exit Unity Play Mode';
+      this._playItem.color = new vscode.ThemeColor('statusBarItem.warningForeground');
       this._playItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     } else {
       this._playItem.text = '$(play) Play';
       this._playItem.tooltip = 'Enter Unity Play Mode';
+      this._playItem.color = new vscode.ThemeColor('charts.blue');
       this._playItem.backgroundColor = undefined;
     }
     this._playItem.command = 'monocle.unityTogglePlay';
@@ -103,10 +109,12 @@ class UnityStatusBarController {
     if (state.isPaused) {
       this._pauseItem.text = '$(debug-continue) Paused';
       this._pauseItem.tooltip = 'Unpause Unity Editor';
+      this._pauseItem.color = new vscode.ThemeColor('statusBarItem.warningForeground');
       this._pauseItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     } else {
       this._pauseItem.text = '$(debug-pause)';
       this._pauseItem.tooltip = 'Pause Unity Editor';
+      this._pauseItem.color = new vscode.ThemeColor('charts.blue');
       this._pauseItem.backgroundColor = undefined;
     }
     this._pauseItem.command = 'monocle.unityTogglePause';
@@ -116,6 +124,8 @@ class UnityStatusBarController {
       this._stepItem.text = '$(debug-step-over)';
       this._stepItem.tooltip = 'Step Single Frame in Unity Editor';
       this._stepItem.command = 'monocle.unityStep';
+      this._stepItem.color = new vscode.ThemeColor('charts.blue');
+      this._stepItem.backgroundColor = undefined;
       this._stepItem.show();
     } else {
       this._stepItem.hide();

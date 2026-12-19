@@ -306,10 +306,23 @@
 }
 
 .featureDesc {
-  margin: 0;
+  margin: 0 0 0.9rem;
   font-size: 0.96rem;
   line-height: 1.6;
   opacity: 0.85;
+}
+
+.featureLink {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ifm-color-primary);
+  text-decoration: none !important;
+}
+
+.featureLink:hover {
+  text-decoration: underline !important;
 }
 
 .quickSection {

@@ -66,3 +66,19 @@
 .navbar-github-star svg {
   display: none;
 }
+
+/* Crisp Retina screenshot framing inside documentation & guides */
+.markdown img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.25rem auto 1.6rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32);
+}
+
+[data-theme='light'] .markdown img {
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
+}
