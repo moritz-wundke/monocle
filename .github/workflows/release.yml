@@ -25,6 +25,10 @@ jobs:
         with:
           node-version: 22
 
+      - name: Run extension & MCP automated test suite
+        shell: bash
+        run: node --test VSCodeExtension~/test/*.test.js
+
       - name: Validate UPM manifest, versions, and Unity .meta files
         id: meta
         shell: bash
@@ -142,6 +146,10 @@ jobs:
               "package/Editor/MoritzWundke.Monocle.Editor.asmdef.meta",
               "package/Editor/MonocleBridgeServer.cs",
               "package/Editor/MonocleBridgeServer.cs.meta",
+              "package/Editor/MonocleAgentSync.cs",
+              "package/Editor/MonocleAgentSync.cs.meta",
+              "package/Editor/MonocleStyleSync.cs",
+              "package/Editor/MonocleStyleSync.cs.meta",
               "package/Editor/Testing.meta",
               "package/Editor/Testing/MoritzWundke.Monocle.Editor.Testing.asmdef",
               "package/Editor/Testing/MoritzWundke.Monocle.Editor.Testing.asmdef.meta",
@@ -149,12 +157,16 @@ jobs:
               "package/Editor/Testing/MonocleUnityTestProvider.cs.meta",
               "package/VSCodeExtension~/package.json",
               "package/VSCodeExtension~/extension.js",
+              "package/VSCodeExtension~/monocle-mcp.js",
               "package/VSCodeExtension~/schemas/asmdef.schema.json",
+              "package/VSCodeExtension~/schemas/monocle-style.schema.json",
+              "package/VSCodeExtension~/schemas/monocle-config.schema.json",
           }
           missing = sorted(required - names)
           forbidden = sorted(
               n for n in names
               if n.startswith("package/.github/")
+              or n.startswith("package/VSCodeExtension~/test/")
               or n == "package/Documentation~/package-lock.json"
               or "/node_modules/" in n
           )
@@ -238,7 +250,12 @@ jobs:
                   if not path.is_file():
                       continue
                   rel = path.relative_to(ext_dir).as_posix()
-                  if rel.startswith(".git/") or rel.startswith("node_modules/") or rel.endswith(".vsix"):
+                  if (
+                      rel.startswith(".git/")
+                      or rel.startswith("node_modules/")
+                      or rel.startswith("test/")
+                      or rel.endswith(".vsix")
+                  ):
                       continue
                   zf.write(path, f"extension/{rel}")
 
