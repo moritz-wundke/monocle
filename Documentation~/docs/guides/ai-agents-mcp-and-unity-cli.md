@@ -1,7 +1,7 @@
 ---
 id: ai-agents-mcp-and-unity-cli
 title: AI Agents, Built-in MCP Server, UPM Skills~ & Unity CLI
-description: Zero-config monocle-unity MCP server (12 tools, Unity 2021.3–6), Agent Project & UPM Context Map, automatic UPM Skills~ harvesting, official Unity CLI, and Safe Mode CS#### compiler diagnostics.
+description: Zero-config monocle-unity MCP server (14 tools, Unity 2021.3–6), Agent Project & UPM Context Map, automatic UPM Skills~ harvesting, Style Guides, official Unity CLI, and Safe Mode CS#### compiler diagnostics.
 sidebar_label: AI Agents, MCP & Unity CLI
 sidebar_position: 8
 ---
@@ -31,7 +31,7 @@ Library/Monocle/mcp/monocle-mcp.js
   - **`.mcp.json`** *(Claude Code & standard workspace MCP clients)*
   - **`.cursor/mcp.json`** & **`.vscode/mcp.json`** *(when active or present)*
 
-### All 12 `monocle-unity` MCP Tools & Resources
+### All 14 `monocle-unity` MCP Tools, Resources & Prompts
 
 | MCP Tool / Resource | Purpose |
 | :--- | :--- |
@@ -47,8 +47,13 @@ Library/Monocle/mcp/monocle-mcp.js
 | `unity_inspect_assemblies` | Lists all `.asmdef` / `.asmref` assemblies and runs Monocle's 7 live diagnostics (cycles, platform leaks, unresolved GUIDs, missing cross-package `package.json` dependencies). |
 | `unity_move_or_delete_asset` | Moves, renames, or deletes Unity assets/folders safely—using `AssetDatabase.MoveAsset` / `MoveAssetToTrash` when connected or syncing companion `.meta` files atomically offline so GUIDs never break! |
 | `unity_cli_doctor` | Runs full health diagnostics on `monocle-mcp`, Node.js, official `unity` CLI, `com.unity.pipeline`, and scans `Editor.log` for blocking Safe Mode `CS####` errors. |
+| `unity_get_style_guide` | Returns active C# Style Guide rules, UPM `MonocleStyle~` packs, and the exact enclosing `.asmdef` (`rootNamespace`, `isEditorOnly`, read-only scope) for any target path. See [Style Guides & Verification](./style-guides-and-verification.md). |
+| `unity_verify_style` | Runs unified `.meta` GUID pairing, read-only boundary, `rootNamespace` / `UnityEditor` leak, optional `rigor` CLI (`.monocle/topology.json`), and live Unity/Roslyn (`CS####`/`UNT####`) verification. |
 | `monocle://project/agent-context` | MCP resource serving `Library/Monocle/agent-context.md`. |
 | `monocle://project/upm-packages` | MCP resource serving `Library/Monocle/upm-packages.json` (schema v2). |
+| `monocle://project/style-guide` | MCP resource serving compiled canonical Unity C# & multi-agent rules + `.editorconfig`. |
+| `monocle://project/topology` | MCP resource serving `.monocle/topology.json` (editable/read-only roots, `.asmdef` DAG, Rigor rule packs). |
+| `unity-style-guide` *(Prompt)* | MCP prompt returning pre-edit C# conventions and assembly `rootNamespace` context for an optional `filePath`. |
 
 ### One-Shot Terminal CLI Mode
 Terminal scripts and shell-based coding agents can also invoke `monocle-mcp.js` directly without an MCP client:

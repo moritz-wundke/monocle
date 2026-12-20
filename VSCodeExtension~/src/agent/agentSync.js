@@ -14,6 +14,7 @@ const {
   detectUnityCli,
   readProjectUnityVersion
 } = require('./unityCliIntegration');
+const { syncStyleGuideOnDisk } = require('../style/styleSync');
 
 const MCP_BUNDLE_REL_DIR = 'Library/Monocle/mcp';
 const MCP_ENTRY_REL_PATH = 'Library/Monocle/mcp/monocle-mcp.js';
@@ -129,10 +130,10 @@ function sanitizeSkillFolderName(raw) {
 function buildWorkspaceAgentRulesMarkdown() {
   return (
     '# Monocle Unity Workspace Rules\n\n' +
-    '- Read `Library/Monocle/agent-context.md` (or call the `unity_project_overview` MCP tool from `monocle-unity`) to locate UPM packages (`Packages/`, external `file:` repositories, and read-only `Library/PackageCache/` paths) and `.asmdef` assembly boundaries.\n' +
+    '- Read `AGENTS.md` (when present) and `Library/Monocle/agent-context.md` (or call `unity_project_overview` / `unity_get_style_guide` from `monocle-unity` MCP) to locate UPM packages (`Packages/`, external `file:` repositories, and read-only `Library/PackageCache/` paths), `.asmdef` assembly boundaries, and C# coding conventions.\n' +
     '- Never edit files inside `Library/PackageCache/` or built-in Unity Editor folders directly; embed a UPM package copy into `Packages/` first if edits are needed.\n' +
     '- Preserve Unity `.meta` GUIDs: use `unity_move_or_delete_asset` (or move/delete the companion `.meta` file alongside any tracked asset or folder in `Assets/` and editable packages).\n' +
-    '- After editing C# scripts, `.asmdef` files, or UPM dependencies, run `unity_refresh_and_compile` or `unity_get_console_logs` from `monocle-unity` MCP to verify compilation cleanly.\n'
+    '- After editing C# scripts, `.asmdef` files, or UPM dependencies, run `unity_verify_style` or `unity_refresh_and_compile` from `monocle-unity` MCP to verify style, `.meta` pairing, and compilation cleanly.\n'
   );
 }
 
@@ -156,7 +157,8 @@ function buildMonocleUnitySkillMarkdown() {
     '- **`unity_find_yaml_usages`**: Queries Monocle\'s Force-Text `.unity`, `.prefab`, `.asset`, and `.controller` index for MonoBehaviour/ScriptableObject script usages and `UnityEvent` callbacks before renaming or deleting code.\n' +
     '- **`unity_inspect_assemblies`**: Validates `.asmdef` / `.asmref` graphs for circular dependencies, Editor/Runtime leaks, unresolved GUIDs, and missing UPM `package.json` dependencies.\n' +
     '- **`unity_search_upm_packages` / `unity_manage_upm_packages`**: Searches Unity Registry & OpenUPM and adds/removes UPM packages cleanly via `UnityEditor.PackageManager.Client.AddAndRemove` (with automatic scoped registry wiring).\n' +
-    '- **`unity_move_or_delete_asset`**: Moves, renames, or deletes Unity assets/folders while preserving `.meta` GUIDs via `AssetDatabase` (live) or Monocle\'s `.meta` planner (offline).\n\n' +
+    '- **`unity_move_or_delete_asset`**: Moves, renames, or deletes Unity assets/folders while preserving `.meta` GUIDs via `AssetDatabase` (live) or Monocle\'s `.meta` planner (offline).\n' +
+    '- **`unity_get_style_guide` / `unity_verify_style`**: Queries active C# style rules and exact `.asmdef` `rootNamespace` for a target file, and verifies `.meta` GUID pairing, read-only boundaries, assembly namespaces, Roslyn `UNT*` diagnostics, and Rigor invariants.\n\n' +
     '## 3. Live Scene & GameObject Editing (`unity` CLI + `com.unity.pipeline`)\n' +
     '- On Unity 6+ with `unity` CLI and `com.unity.pipeline` installed, prefer live Editor commands (`unity status`, `unity command`) over hand-editing `.unity` or `.prefab` YAML while Unity is open.\n' +
     '- If `unity status` / live bridge cannot connect even though Unity is open, call `unity_cli_doctor` (or `unity pipeline list`) to check if C# compile errors forced Unity into **Safe Mode**, fix the `error CS####` source files, and relaunch/focus Unity.\n'
@@ -258,12 +260,12 @@ function syncWorkspaceAndPackageSkills(projectRoot, packages, harvestExternalPac
   if (!fs.existsSync(builtInDir) || fs.existsSync(builtInMarker)) {
     fs.mkdirSync(builtInDir, { recursive: true });
     writeTextIfChanged(path.join(builtInDir, 'SKILL.md'), buildMonocleUnitySkillMarkdown());
-    writeHarvestMarker(builtInMarker, 'com.moritzwundke.monocle', '0.6.0', 'builtin:monocle-unity');
+    writeHarvestMarker(builtInMarker, 'com.moritzwundke.monocle', '0.7.0', 'builtin:monocle-unity');
     activeManagedKeys.add(BUILTIN_SKILL_NAME.toLowerCase());
     harvestedEntries.push({
       skillName: BUILTIN_SKILL_NAME,
       packageName: 'com.moritzwundke.monocle',
-      packageVersion: '0.6.0',
+      packageVersion: '0.7.0',
       relativePath: `.agents/skills/${BUILTIN_SKILL_NAME}/SKILL.md`,
       builtIn: true
     });
@@ -714,6 +716,13 @@ function syncAgentEnvironmentOnDisk(projectRoot, options = {}) {
       })
     : [];
 
+  const styleGuideSummary = syncStyleGuideOnDisk(normRoot, {
+    upmIndex,
+    asmdefIndex: asmIndex,
+    appName: options.appName || '',
+    forceAllTargets: Boolean(options.forceAllIdeConfigs)
+  });
+
   writeAgentContextMarkdownIfNeeded(
     normRoot,
     upmIndex,
@@ -737,7 +746,8 @@ function syncAgentEnvironmentOnDisk(projectRoot, options = {}) {
     hasUnityPipeline: hasPipeline,
     wiredMcpConfigs,
     harvestedSkillCount: harvestedSkills.length,
-    harvestedSkills
+    harvestedSkills,
+    styleGuide: styleGuideSummary
   };
 
   const statusPath = path.join(normRoot, AGENT_STATUS_REL_PATH);

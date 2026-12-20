@@ -654,6 +654,25 @@ namespace MoritzWundke.Monocle.Editor
                     break;
                 }
 
+                case "syncStyleGuide":
+                {
+                    string root = _projectRoot ?? MonocleWorkspaceSync.GetProjectRoot();
+                    bool forceAll = reqParams.TryGetValue("forceAllTargets", out object faObj) && faObj is bool fab && fab;
+                    Dictionary<string, object> summary = MonocleStyleSync.SyncStyleGuide(root, forceAllTargets: forceAll, silent: true);
+                    SendRpcResult(session, idObj, summary);
+                    break;
+                }
+
+                case "verifyStyle":
+                {
+                    RefreshCachedEditorFlags();
+                    string root = _projectRoot ?? MonocleWorkspaceSync.GetProjectRoot();
+                    Dictionary<string, object> result = BuildCompilationStateResult();
+                    result["projectRoot"] = root;
+                    SendRpcResult(session, idObj, result);
+                    break;
+                }
+
                 default:
                     SendRpcError(session, idObj, $"Unsupported method '{method}'.");
                     break;
@@ -752,15 +771,23 @@ namespace MoritzWundke.Monocle.Editor
                     string msg = entry.TryGetValue("message", out object mVal) ? mVal?.ToString() ?? string.Empty : string.Empty;
                     if (string.IsNullOrEmpty(msg)) continue;
 
-                    bool looksLikeCompilerMsg =
+                    bool isCompilerError =
                         msg.IndexOf(": error CS", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        msg.IndexOf(": warning CS", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        msg.IndexOf(": error UNT", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        msg.IndexOf(": error IDE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        msg.IndexOf(": error CA", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         msg.IndexOf("error CS", StringComparison.OrdinalIgnoreCase) >= 0;
 
-                    if (!looksLikeCompilerMsg) continue;
+                    bool isCompilerWarning =
+                        msg.IndexOf(": warning CS", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        msg.IndexOf(": warning UNT", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        msg.IndexOf(": warning IDE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        msg.IndexOf(": warning CA", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    if (!isCompilerError && !isCompilerWarning) continue;
 
                     string lvl = entry.TryGetValue("level", out object lVal) ? lVal?.ToString() ?? "info" : "info";
-                    if (lvl == "error" || lvl == "exception" || msg.IndexOf("error CS", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (lvl == "error" || lvl == "exception" || isCompilerError)
                     {
                         compilerErrors.Add(msg);
                     }

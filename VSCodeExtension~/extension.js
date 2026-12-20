@@ -52,6 +52,15 @@ const {
   diagnoseUnityCliAndAgentsInteractive,
   disposeAgentOutputChannel
 } = require('./src/agent/agentActions');
+const { syncStyleGuideOnDisk } = require('./src/style/styleSync');
+const { verifyProjectStyle } = require('./src/style/styleVerifier');
+const {
+  publishDiagnosticsToProblemsPanel,
+  initializeStyleGuideInteractive,
+  syncStyleGuideInteractive,
+  verifyStyleInteractive,
+  disposeStyleResources
+} = require('./src/style/styleActions');
 
 const CSHARP_DOCUMENT_SELECTOR = [
   { scheme: 'file', language: 'csharp' },
@@ -273,7 +282,7 @@ async function activate(context) {
       yamlUsageIndex.rebuild(currentUnityRoot, treeProvider.getPackagesMap()).catch(() => {});
     }
 
-    // Keep AI Agent MCP bundle, context map, MCP configs, and harvested UPM skills in sync
+    // Keep AI Agent MCP bundle, context map, MCP configs, harvested UPM skills, and active Style Guides in sync
     if (vscode.workspace.getConfiguration('monocle').get('agents.autoSync', true)) {
       try {
         syncAgentEnvironmentOnDisk(currentUnityRoot, {
@@ -284,6 +293,16 @@ async function activate(context) {
         });
       } catch {
         // Non-fatal background agent sync
+      }
+    } else {
+      try {
+        syncStyleGuideOnDisk(currentUnityRoot, {
+          upmIndex: indexData,
+          asmdefIndex,
+          appName: vscode.env.appName
+        });
+      } catch {
+        // Non-fatal background style sync
       }
     }
 
@@ -825,6 +844,35 @@ async function activate(context) {
       })
     ),
 
+    // Phase 9: Unity Style Guides, Multi-Agent Rule Fan-Out & Rigor / Topology Verification
+    vscode.commands.registerCommand('monocle.initializeStyleGuide', () =>
+      initializeStyleGuideInteractive(vscode, currentUnityRoot, {
+        unityBridge,
+        getUpmIndex: () => treeProvider.getIndex(),
+        asmdefIndex,
+        runCreateUpmPackageWizard: () =>
+          scaffoldingActions.runCreateUpmPackageWizard(
+            asmdefIndex,
+            currentUnityRoot,
+            refreshAfterScaffolding
+          )
+      })
+    ),
+    vscode.commands.registerCommand('monocle.syncStyleGuide', () =>
+      syncStyleGuideInteractive(vscode, currentUnityRoot, {
+        unityBridge,
+        getUpmIndex: () => treeProvider.getIndex(),
+        asmdefIndex
+      })
+    ),
+    vscode.commands.registerCommand('monocle.verifyStyle', () =>
+      verifyStyleInteractive(vscode, currentUnityRoot, {
+        unityBridge,
+        getUpmIndex: () => treeProvider.getIndex(),
+        asmdefIndex
+      })
+    ),
+
     // Git Actions
     vscode.commands.registerCommand('monocle.gitFocusScm', (node) =>
       gitBridge.focusScm(node && node.pkg)
@@ -1208,6 +1256,27 @@ function setupUpmWatchers(
 
   ensureNativeLibraryWatcher();
 
+  // Optional fast style/topology verification on save when `monocle.styleGuide.autoVerifyOnSave` is enabled
+  context.subscriptions.push(
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (!currentUnityRoot || !doc || doc.uri.scheme !== 'file') return;
+      if (!vscode.workspace.getConfiguration('monocle').get('styleGuide.autoVerifyOnSave', false)) {
+        return;
+      }
+      if (!/\.(cs|asmdef|asmref)$/i.test(doc.uri.fsPath)) return;
+      verifyProjectStyle(currentUnityRoot, {
+        includeWarnings: true,
+        runRigor: true,
+        refreshUnity: false,
+        unityBridge,
+        upmIndex: treeProvider.getIndex(),
+        asmdefIndex
+      })
+        .then((res) => publishDiagnosticsToProblemsPanel(vscode, currentUnityRoot, res.diagnostics))
+        .catch(() => {});
+    })
+  );
+
   // 3. Window focus check + lightweight statSync mtime signature poll
   if (typeof vscode.window.onDidChangeWindowState === 'function') {
     context.subscriptions.push(
@@ -1312,6 +1381,7 @@ async function resetCSharpDevKitCache() {
 
 function deactivate() {
   disposeAgentOutputChannel();
+  disposeStyleResources();
 }
 
 module.exports = {

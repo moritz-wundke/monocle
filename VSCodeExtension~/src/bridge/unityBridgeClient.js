@@ -569,6 +569,14 @@ class UnityBridgeClient extends EventEmitter {
     return this.request('syncAgents', {}, 25000);
   }
 
+  syncStyleGuide(params = {}) {
+    return this.request('syncStyleGuide', params, 25000);
+  }
+
+  verifyStyle(params = {}) {
+    return this.request('verifyStyle', params, 25000);
+  }
+
   /**
    * Debounced background AssetDatabase.Refresh() trigger after structural IDE edits
    * (creating/deleting/renaming .cs, .asmdef, .asmref, package.json, or manifest.json).

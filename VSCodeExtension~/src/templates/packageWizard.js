@@ -7,6 +7,7 @@ const {
   readUnityMajorMinorVersion
 } = require('./unityContext');
 const { serializeAsmdef } = require('./asmdefTemplates');
+const { buildStarterStylePackFiles } = require('../style/stylePresets');
 
 const UPM_PACKAGE_ID_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
 
@@ -84,6 +85,7 @@ function scaffoldUpmPackageOnDisk(spec) {
     playmodeTests: false,
     documentation: false,
     samples: false,
+    stylePack: false,
     ...(spec.modules || {})
   };
 
@@ -215,6 +217,13 @@ function scaffoldUpmPackageOnDisk(spec) {
       path.join('Samples~', 'BasicSample', 'README.md'),
       `# ${displayName} — Basic Sample\n`
     );
+  }
+
+  if (mods.stylePack) {
+    const starter = buildStarterStylePackFiles(packageId, displayName);
+    writeRel(path.join('MonocleStyle~', 'monocle.style.json'), starter.manifestJson);
+    writeRel(path.join('MonocleStyle~', 'base.editorconfig'), starter.baseEditorConfig);
+    writeRel(path.join('MonocleStyle~', 'agents.rules.md'), starter.agentsRulesMd);
   }
 
   // 4. Register external Local package in Packages/manifest.json using a portable relative `file:` path

@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Monocle UPM Style Pack Manifest (monocle.style.json)",
+  "description": "Defines cross-project Unity C# .editorconfig rules, Roslyn analyzers, canonical AI agent instructions, and optional Rigor Wasm/AST structural rule packs shipped inside a UPM package's MonocleStyle~/ directory.",
+  "type": "object",
+  "required": ["schemaVersion", "id"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "default": 1,
+      "description": "Monocle Style Pack manifest schema version."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique identifier for this Style Pack (typically matching the enclosing UPM package name, e.g. 'com.studio.coding-standards')."
+    },
+    "displayName": {
+      "type": "string",
+      "description": "Human-readable name for this Style Pack."
+    },
+    "description": {
+      "type": "string",
+      "description": "Summary of the conventions enforced by this Style Pack."
+    },
+    "priority": {
+      "type": "integer",
+      "default": 100,
+      "description": "Merge precedence when multiple UPM Style Packs are installed. Higher numbers override lower numbers (built-in preset is 0; project overrides are highest)."
+    },
+    "basePreset": {
+      "type": "string",
+      "enum": ["inherit", "unity-modern", "minimal", "none"],
+      "default": "inherit",
+      "description": "Optional base preset hint when a project has not explicitly chosen a preset."
+    },
+    "csharp": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "C# EditorConfig and Roslyn analyzer configuration relative to MonocleStyle~/.",
+      "properties": {
+        "editorConfig": {
+          "type": "string",
+          "description": "Relative path inside MonocleStyle~/ to the EditorConfig sections file (e.g. 'base.editorconfig')."
+        },
+        "analyzers": {
+          "type": "array",
+          "description": "Relative paths inside MonocleStyle~/ to Roslyn analyzer DLLs (e.g. ['Analyzers/Microsoft.Unity.Analyzers.dll']).",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "agentInstructions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Canonical AI agent Markdown rules relative to MonocleStyle~/.",
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Relative path inside MonocleStyle~/ to Markdown rules merged into AGENTS.md and agent shims (e.g. 'agents.rules.md')."
+        },
+        "cursorGlobs": {
+          "type": "array",
+          "description": "Optional file globs for generated Cursor .mdc frontmatter.",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "rigor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional Rigor deterministic AST/Wasm rule packs relative to MonocleStyle~/.",
+      "properties": {
+        "rulesDir": {
+          "type": "string",
+          "description": "Relative directory inside MonocleStyle~/ containing Rigor rule packs (e.g. 'Rigor/')."
+        },
+        "rulePacks": {
+          "type": "array",
+          "description": "Explicit relative paths inside MonocleStyle~/ to Rigor .wasm or rule files.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "config": {
+          "type": "string",
+          "description": "Optional relative path inside MonocleStyle~/ to a Rigor config file."
+        }
+      }
+    }
+  }
+}

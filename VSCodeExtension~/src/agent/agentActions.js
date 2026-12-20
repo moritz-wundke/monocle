@@ -10,6 +10,8 @@ const {
   diagnoseUnityCliAndSafeMode
 } = require('./unityCliIntegration');
 const { resolveUnityPathToFsPath } = require('../console/stackTraceParser');
+const { detectRigorCli } = require('../style/styleVerifier');
+const { initializeStyleGuideInteractive } = require('../style/styleActions');
 
 let _outputChannel = null;
 
@@ -86,6 +88,12 @@ async function configureAgentsInteractive(
       detail:
         'View the live UPM package path map, assembly boundaries, and harvested skills index generated for AI agents',
       id: 'openContext'
+    },
+    {
+      label: '$(law) Initialize or Configure Unity Style Guide & Multi-Agent Rules...',
+      detail:
+        'Configure .editorconfig, AGENTS.md/CLAUDE.md/.mdc fan-out, UPM MonocleStyle~ packs, Roslyn UNT* guardrails, and Rigor verification',
+      id: 'styleGuide'
     }
   ];
 
@@ -127,6 +135,15 @@ async function configureAgentsInteractive(
     await openAgentContextInteractive(vscode, projectRoot, {
       extensionRoot,
       upmIndex: typeof getUpmIndex === 'function' ? getUpmIndex() : null,
+      asmdefIndex
+    });
+    return;
+  }
+
+  if (picked.id === 'styleGuide') {
+    await initializeStyleGuideInteractive(vscode, projectRoot, {
+      unityBridge,
+      getUpmIndex,
       asmdefIndex
     });
     return;
@@ -323,6 +340,7 @@ async function diagnoseUnityCliAndAgentsInteractive(
   });
   const diag = await diagnoseUnityCliAndSafeMode(projectRoot);
   const cli = detectUnityCli({ forceRefresh: true });
+  const rigorCli = await detectRigorCli();
   const bridgeConnected = Boolean(unityBridge && unityBridge.isConnected());
   const bridgeState = unityBridge ? unityBridge.getUnityState() : null;
 
@@ -347,6 +365,22 @@ async function diagnoseUnityCliAndAgentsInteractive(
   );
   chan.appendLine(
     `Workspace Skills   : ${summary.harvestedSkills.map((s) => `${s.skillName} [${s.packageName}]`).join(', ') || 'none'}`
+  );
+  if (summary.styleGuide) {
+    chan.appendLine(
+      `Style Guide        : ${
+        summary.styleGuide.active
+          ? `ACTIVE (preset: ${summary.styleGuide.preset}, UPM style packs: ${summary.styleGuide.stylePackCount})`
+          : 'INACTIVE (run Monocle: Initialize or Configure Unity Style Guide to enable)'
+      }`
+    );
+  }
+  chan.appendLine(
+    `Rigor Verifier CLI : ${
+      rigorCli.installed
+        ? `${rigorCli.binaryPath} (${rigorCli.version || 'installed'})`
+        : 'Not detected on PATH (optional PITL engine; Monocle topology + Roslyn active)'
+    }`
   );
   chan.appendLine('');
   chan.appendLine('--- Official Unity CLI & Pipeline ---');

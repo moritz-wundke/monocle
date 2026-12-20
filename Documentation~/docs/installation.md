@@ -53,7 +53,7 @@ Or configure the **OpenUPM** scoped registry directly in Unity (**Edit > Project
     }
   ],
   "dependencies": {
-    "com.moritzwundke.monocle": "0.6.0"
+    "com.moritzwundke.monocle": "0.7.0"
   }
 }
 ```
@@ -65,7 +65,7 @@ Add `com.moritzwundke.monocle` to your Unity project's `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.6.0"
+    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.7.0"
   }
 }
 ```
@@ -74,7 +74,7 @@ Or inside Unity Editor:
 
 1. Open **Window > Package Manager**.
 2. Click **`+` > Add package from git URL...**.
-3. Paste `https://github.com/moritz-wundke/monocle.git#v0.6.0` (or omit `#v0.6.0` to track `main`) and click **Add**.
+3. Paste `https://github.com/moritz-wundke/monocle.git#v0.7.0` (or omit `#v0.7.0` to track `main`) and click **Add**.
 
 ### Option C — Local or Embedded Package
 

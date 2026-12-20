@@ -48,6 +48,15 @@ const {
   AGENT_CONTEXT_REL_PATH,
   syncAgentEnvironmentOnDisk
 } = require('./agentSync');
+const {
+  resolveEffectiveStyleGuide,
+  syncStyleGuideOnDisk,
+  getStyleGuideContext
+} = require('../style/styleSync');
+const {
+  detectRigorCli,
+  verifyProjectStyle
+} = require('../style/styleVerifier');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -445,6 +454,60 @@ class MonocleMcpRuntime {
             }
           }
         }
+      },
+      {
+        name: 'unity_get_style_guide',
+        description:
+          'Get the active Unity C# Style Guide, UPM Style Packs, serialization & lifetime conventions, and the exact enclosing .asmdef assembly (rootNamespace, Editor vs Runtime scope, read-only status) for a target file or assembly before editing code.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            filePath: {
+              type: 'string',
+              description:
+                'Optional target C# script, .asmdef, or folder path (project-relative or absolute) to resolve exact assembly rootNamespace and scope.'
+            },
+            assemblyName: {
+              type: 'string',
+              description: 'Optional .asmdef assembly name to query.'
+            },
+            syncOnDisk: {
+              type: 'boolean',
+              description:
+                'When true, refreshes .editorconfig, AGENTS.md/CLAUDE.md/.mdc rules, and .monocle/topology.json on disk.'
+            }
+          }
+        }
+      },
+      {
+        name: 'unity_verify_style',
+        description:
+          'Run unified Unity style & structural verification across modified files or all editable roots: checks read-only UPM write boundaries, companion .meta pairing & duplicate GUIDs, C# assembly rootNamespace & UnityEditor leaks, optional Rigor CLI AST/Wasm rules (.monocle/topology.json), and live Unity/Roslyn compiler diagnostics (CS#### / UNT#### / IDE####).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            files: {
+              type: 'array',
+              items: { type: 'string' },
+              description:
+                'Optional list of modified file paths (project-relative or absolute) to scope verification. Omit to verify all editable roots.'
+            },
+            refreshUnity: {
+              type: 'boolean',
+              description:
+                'Trigger live Unity AssetDatabase.Refresh() and wait for script compilation before collecting diagnostics (default: false).'
+            },
+            includeWarnings: {
+              type: 'boolean',
+              description: 'Include warnings in addition to errors (default: true).'
+            },
+            runRigor: {
+              type: 'boolean',
+              description:
+                'Invoke external `rigor check --topology .monocle/topology.json` when rigor is installed on PATH (default: true).'
+            }
+          }
+        }
       }
     ];
   }
@@ -465,8 +528,82 @@ class MonocleMcpRuntime {
         name: 'Authoritative UPM & Assembly Index',
         description: 'Structured JSON index of all UPM packages, resolved paths, Git repositories, and .asmdef metadata.',
         mimeType: 'application/json'
+      },
+      {
+        uri: 'monocle://project/style-guide',
+        name: 'Canonical Unity C# Style Guide & Agent Rules',
+        description:
+          'Compiled Unity C# & multi-agent architecture rules (built-in preset + UPM MonocleStyle~ packs + project overrides).',
+        mimeType: 'text/markdown'
+      },
+      {
+        uri: 'monocle://project/topology',
+        name: 'Unity Editable Topology & Assembly DAG (.monocle/topology.json)',
+        description:
+          'Machine-readable snapshot of editable roots, read-only UPM roots, .asmdef dependency graph, and UPM Rigor rule packs.',
+        mimeType: 'application/json'
       }
     ];
+  }
+
+  getPromptDefinitions() {
+    const root = this.getProjectRoot();
+    if (!root) return [];
+    return [
+      {
+        name: 'unity-style-guide',
+        description:
+          'Load Monocle Unity C# coding standards, .meta GUID rules, and exact assembly rootNamespace context before editing scripts.',
+        arguments: [
+          {
+            name: 'filePath',
+            description: 'Optional target file or folder path being created or edited.',
+            required: false
+          }
+        ]
+      }
+    ];
+  }
+
+  getPrompt(name, promptArgs = {}) {
+    const root = this.requireProjectRoot();
+    if (name !== 'unity-style-guide') {
+      throw new Error(`Unknown MCP prompt '${name}'.`);
+    }
+    const { upmIndex } = this.loadIndexes(root);
+    const ctx = getStyleGuideContext(root, {
+      filePath: promptArgs.filePath,
+      upmIndex,
+      asmdefIndex: this._asmdefIndex
+    });
+
+    const lines = [
+      `# Unity Style Guide Context (Preset: ${ctx.preset})`,
+      ''
+    ];
+    if (ctx.targetFile) {
+      lines.push(`- **Target Path:** \`${ctx.targetFile}\``);
+      lines.push(`- **Read-Only Scope:** \`${ctx.isReadOnlyTarget}\``);
+    }
+    if (ctx.assemblyContext) {
+      lines.push(
+        `- **Enclosing Assembly:** \`${ctx.assemblyContext.name}\` (Editor-only: \`${ctx.assemblyContext.isEditorOnly}\`, rootNamespace: \`${ctx.assemblyContext.rootNamespace || '(none)'}\`)`
+      );
+    }
+    lines.push('', ctx.canonicalRulesMarkdown || '');
+
+    return {
+      description: 'Unity C# Style Guide & Assembly Context',
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: lines.join('\n').trim()
+          }
+        }
+      ]
+    };
   }
 
   readResource(uri) {
@@ -498,6 +635,50 @@ class MonocleMcpRuntime {
             uri,
             mimeType: 'application/json',
             text: JSON.stringify(upmIndex, null, 2)
+          }
+        ]
+      };
+    }
+
+    if (uri === 'monocle://project/style-guide') {
+      const { upmIndex } = this.loadIndexes(root);
+      const resolved = resolveEffectiveStyleGuide(root, {
+        upmIndex,
+        asmdefIndex: this._asmdefIndex
+      });
+      const md = [
+        `# Monocle Unity Style Guide (${resolved.isActive ? `Active — ${resolved.effectivePreset}` : `Preset Preview — ${resolved.effectivePreset}`})`,
+        '',
+        resolved.canonicalAgentRulesBody || '',
+        '',
+        '## Resolved `.editorconfig` Rules',
+        '```ini',
+        resolved.resolvedEditorConfigSections || '',
+        '```'
+      ].join('\n');
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'text/markdown',
+            text: md
+          }
+        ]
+      };
+    }
+
+    if (uri === 'monocle://project/topology') {
+      const { upmIndex } = this.loadIndexes(root);
+      const resolved = resolveEffectiveStyleGuide(root, {
+        upmIndex,
+        asmdefIndex: this._asmdefIndex
+      });
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify(resolved.topology, null, 2)
           }
         ]
       };
@@ -537,6 +718,10 @@ class MonocleMcpRuntime {
         return this._toolMoveOrDeleteAsset(args);
       case 'unity_cli_doctor':
         return this._toolCliDoctor(args);
+      case 'unity_get_style_guide':
+        return this._toolGetStyleGuide(args);
+      case 'unity_verify_style':
+        return this._toolVerifyStyle(args);
       default:
         throw new Error(`Unknown tool '${name}'.`);
     }
@@ -575,6 +760,10 @@ class MonocleMcpRuntime {
     const cli = detectUnityCli();
     const orphanMetas = findOrphanMetaFiles(root, packagesMap);
     const logScan = !connected ? scanEditorLogForCompileErrors(root) : null;
+    const styleResolved = resolveEffectiveStyleGuide(root, {
+      upmIndex,
+      asmdefIndex: this._asmdefIndex
+    });
 
     return {
       projectName: upmIndex.projectName,
@@ -624,6 +813,13 @@ class MonocleMcpRuntime {
         totalIndexedCount: this._asmdefIndex.getAllAssemblies().length
       },
       orphanMetaFileCount: orphanMetas.length,
+      styleGuide: {
+        active: styleResolved.isActive,
+        activationReason: styleResolved.activationReason,
+        preset: styleResolved.effectivePreset,
+        stylePacks: styleResolved.stylePacks.map((p) => p.id),
+        rigorRulePackCount: styleResolved.rigorRulePacks.length
+      },
       agentContextFile: path.join(root, AGENT_CONTEXT_REL_PATH),
       agentSyncSummary
     };
@@ -1421,6 +1617,49 @@ class MonocleMcpRuntime {
       pipelineInstallResult,
       liveCommands
     };
+  }
+
+  async _toolGetStyleGuide(args = {}) {
+    const root = this.requireProjectRoot();
+    const { upmIndex } = this.loadIndexes(root);
+
+    let syncSummary = null;
+    if (args.syncOnDisk) {
+      syncSummary = syncStyleGuideOnDisk(root, {
+        upmIndex,
+        asmdefIndex: this._asmdefIndex
+      });
+    }
+
+    const context = getStyleGuideContext(root, {
+      filePath: args.filePath,
+      assemblyName: args.assemblyName,
+      upmIndex,
+      asmdefIndex: this._asmdefIndex
+    });
+
+    const rigor = await detectRigorCli();
+    return {
+      ...context,
+      rigorCli: rigor,
+      syncSummary
+    };
+  }
+
+  async _toolVerifyStyle(args = {}) {
+    const root = this.requireProjectRoot();
+    const { upmIndex } = this.loadIndexes(root);
+    await this.ensureBridgeConnected();
+
+    return verifyProjectStyle(root, {
+      files: Array.isArray(args.files) ? args.files : [],
+      refreshUnity: Boolean(args.refreshUnity),
+      includeWarnings: args.includeWarnings !== false,
+      runRigor: args.runRigor !== false,
+      unityBridge: this._bridge,
+      upmIndex,
+      asmdefIndex: this._asmdefIndex
+    });
   }
 
   dispose() {
