@@ -66,7 +66,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
     }
   ],
   "dependencies": {
-    "com.moritzwundke.monocle": "0.6.0"
+    "com.moritzwundke.monocle": "0.7.0"
   }
 }
 ```
@@ -75,7 +75,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
 Add directly to your Unity project's `Packages/manifest.json`:
 
 ```json
-"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.6.0"
+"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.7.0"
 ```
 
 ### 2. Companion IDE Extension

@@ -211,11 +211,11 @@ const FEATURES: FeatureItem[] = [
     guideUrl: '/docs/guides/package-lifecycle-and-samples',
   },
   {
-    badge: 'AI Agents, MCP & Multi-Repo Git',
-    title: 'Zero-Config MCP Server, UPM Skills~ & Headless Git',
+    badge: 'AI Agents, Style Guides & MCP',
+    title: 'Zero-Config MCP Server, MonocleStyle~ Packs & Rigor',
     description:
-      'Syncs a zero-dependency monocle-unity MCP server (12 tools), agent-context.md, harvested UPM Skills~, official Unity CLI + Safe Mode Doctor, and duplicate-free multi-repo Git across Antigravity, Claude, Cursor, Windsurf, and VS Code.',
-    guideUrl: '/docs/guides/ai-agents-mcp-and-unity-cli',
+      'Syncs a zero-dependency monocle-unity MCP server (14 tools), UPM MonocleStyle~ style packs & multi-agent rule fan-out (AGENTS.md, CLAUDE.md, .mdc), .monocle/topology.json Rigor verification, harvested UPM Skills~, and duplicate-free multi-repo Git.',
+    guideUrl: '/docs/guides/style-guides-and-verification',
   },
 ];
 
@@ -253,7 +253,7 @@ function FeaturesSection(): React.ReactElement {
 const QUICK_INSTALL_SNIPPET = `# 1. Install the Unity package via OpenUPM (or UPM Git URL):
 openupm add com.moritzwundke.monocle
 #    or in Packages/manifest.json:
-#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.6.0"
+#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.7.0"
 
 # 2. In Unity Editor, install the companion IDE extension in one click:
 #    Assets > Monocle > Install or Update IDE Extension

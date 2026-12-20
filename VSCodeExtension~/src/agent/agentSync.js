@@ -260,12 +260,12 @@ function syncWorkspaceAndPackageSkills(projectRoot, packages, harvestExternalPac
   if (!fs.existsSync(builtInDir) || fs.existsSync(builtInMarker)) {
     fs.mkdirSync(builtInDir, { recursive: true });
     writeTextIfChanged(path.join(builtInDir, 'SKILL.md'), buildMonocleUnitySkillMarkdown());
-    writeHarvestMarker(builtInMarker, 'com.moritzwundke.monocle', '0.6.0', 'builtin:monocle-unity');
+    writeHarvestMarker(builtInMarker, 'com.moritzwundke.monocle', '0.7.0', 'builtin:monocle-unity');
     activeManagedKeys.add(BUILTIN_SKILL_NAME.toLowerCase());
     harvestedEntries.push({
       skillName: BUILTIN_SKILL_NAME,
       packageName: 'com.moritzwundke.monocle',
-      packageVersion: '0.6.0',
+      packageVersion: '0.7.0',
       relativePath: `.agents/skills/${BUILTIN_SKILL_NAME}/SKILL.md`,
       builtIn: true
     });

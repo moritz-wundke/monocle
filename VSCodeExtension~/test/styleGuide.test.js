@@ -47,7 +47,7 @@ function createFixtureUnityProject(baseDir) {
     JSON.stringify(
       {
         dependencies: {
-          'com.moritzwundke.monocle': '0.6.0'
+          'com.moritzwundke.monocle': '0.7.0'
         }
       },
       null,

@@ -19,7 +19,7 @@ const {
 } = require('./src/agent/mcpTools');
 
 const SERVER_NAME = 'monocle-unity';
-const SERVER_VERSION = '0.6.0';
+const SERVER_VERSION = '0.7.0';
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
 const SUPPORTED_PROTOCOLS = new Set([
   '2025-06-18',

@@ -6,9 +6,10 @@ Thumbs.db
 .github/
 .gitignore
 
-# Packaged archives
+# Packaged archives & extension test suite
 *.vsix
 *.tgz
+VSCodeExtension~/test/
 
 # Docusaurus website tooling & build artifacts (keep offline Markdown in Documentation~/docs/)
 Documentation~/node_modules/
