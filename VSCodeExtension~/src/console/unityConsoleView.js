@@ -363,7 +363,17 @@ class UnityConsoleViewProvider {
   }
   .detail-pane.visible { display: block; }
   .detail-actions {
-    position: sticky; top: 0; float: right;
+    position: sticky; top: 0; float: right; margin-left: 8px;
+  }
+  .detail-headline.error, .detail-headline.exception {
+    color: var(--err);
+  }
+  .detail-headline.warning {
+    color: var(--warn);
+  }
+  .detail-stack {
+    margin-top: 6px;
+    color: var(--muted);
   }
   a.stack-link {
     color: var(--link); text-decoration: underline; cursor: pointer;
@@ -488,15 +498,39 @@ class UnityConsoleViewProvider {
     actionsDiv.appendChild(copyBtn);
     elDetail.appendChild(actionsDiv);
 
+    const allMsgLines =
+      item.tokenizedMessageLines && item.tokenizedMessageLines.length > 0
+        ? item.tokenizedMessageLines
+        : [[{ type: 'text', text: item.message }]];
+
+    // Split leading headline/message lines from any embedded C# exception '  at ...' stack lines
+    let embeddedStackStart = -1;
+    for (let i = 1; i < allMsgLines.length; i++) {
+      const rawLineText = allMsgLines[i].map((s) => s.text || '').join('');
+      if (/^\\s*at\\s+/.test(rawLineText)) {
+        embeddedStackStart = i;
+        break;
+      }
+    }
+
+    const headlineLines =
+      embeddedStackStart > 0 ? allMsgLines.slice(0, embeddedStackStart) : allMsgLines;
+    const embeddedStackLines =
+      embeddedStackStart > 0 ? allMsgLines.slice(embeddedStackStart) : [];
+
     const msgBlock = document.createElement('div');
-    renderSegmentedLines(msgBlock, item.tokenizedMessageLines || [[{ type: 'text', text: item.message }]]);
+    msgBlock.className = 'detail-headline ' + (item.level || 'info');
+    renderSegmentedLines(msgBlock, headlineLines);
     elDetail.appendChild(msgBlock);
 
-    if (item.tokenizedStackLines && item.tokenizedStackLines.length > 0) {
+    const combinedStackLines = [
+      ...embeddedStackLines,
+      ...(item.tokenizedStackLines || [])
+    ];
+    if (combinedStackLines.length > 0) {
       const sep = document.createElement('div');
-      sep.style.marginTop = '6px';
-      sep.style.color = 'var(--muted)';
-      renderSegmentedLines(sep, item.tokenizedStackLines);
+      sep.className = 'detail-stack';
+      renderSegmentedLines(sep, combinedStackLines);
       elDetail.appendChild(sep);
     }
   }
