@@ -93,7 +93,7 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
 | `harvestPackageSkills` | `bool` | `true` | Scan installed UPM packages for `Skills~/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, or root `SKILL.md` and sync them into `.agents/skills/` with automatic cleanup when packages are removed. |
 | `autoConfigureUnityCli` | `bool` | `true` | Detect the official `unity` CLI and automatically wire `unity-cli` (`unity mcp`) alongside `monocle-unity` when `com.unity.pipeline` is installed. |
 | `excludedPackages` | `string[]` | `["com.moritzwundke.monocle"]` | Package names or trailing-wildcard prefixes (e.g. `"com.mycompany.internal.*"`) excluded from being mounted as `[UPM]` folders in `.code-workspace` and from missing-`.csproj` warnings. Excluded packages still appear in **UPM Packages**. |
-| `styleGuide` | `StyleGuideConfig` | `{ "enabled": false, "autoActivateOnStylePack": true, "preset": "unity-modern", ... }` | Configures built-in C# style presets, UPM `MonocleStyle~` Style Pack inheritance, editable-only Roslyn `.csproj` & `Monocle.globalconfig` injection, multi-agent rule fan-out (`AGENTS.md`, `CLAUDE.md`, `.mdc`, Windsurf, Copilot), `.gitignore` shim management, and `.monocle/topology.json` + Rigor verification. |
+| `styleGuide` | `StyleGuideConfig` | `{ "enabled": false, "autoActivateOnStylePack": true, "preset": "unity-modern", ... }` | Configures built-in C# style presets, UPM `MonocleStyle~` Style Pack inheritance, editable-only Roslyn `.csproj` & `Monocle.globalconfig` injection, multi-agent rule fan-out (`AGENTS.md`, `CLAUDE.md`, `.mdc`, Windsurf, Copilot), `.gitignore` shim management, and `.monocle/topology.json` + [Rigor](https://moritz-wundke.github.io/rigor/) ([GitHub](https://github.com/moritz-wundke/rigor)) verification. |
 
 ---
 
@@ -291,7 +291,7 @@ Configure these in your editor's User Settings or `<ProjectName>.code-workspace`
 | `monocle.openAgentContext` | `Monocle: Open AI Agent Project Context Map` | Opens `Library/Monocle/agent-context.md` inside the editor. |
 | `monocle.initializeStyleGuide` | `Monocle: Initialize or Configure Unity Style Guide...` | Interactive QuickPick to enable `unity-modern` or `minimal` presets, sync UPM `MonocleStyle~` packs, scaffold a new cross-project Style Pack, edit `Monocle.json`, or cleanly disable managed style blocks. |
 | `monocle.syncStyleGuide` | `Monocle: Sync Unity Style Guide & Agent Rules` | Re-compiles `.editorconfig`, `Monocle.globalconfig`, `AGENTS.md`, `CLAUDE.md`, Cursor/Windsurf/Copilot shims, `.gitignore` adapter block, and `.monocle/topology.json`. |
-| `monocle.verifyStyle` | `Monocle: Verify Style, .meta GUIDs, Assemblies & Rigor Invariants` | Runs unified Monocle topology/`.meta`/`rootNamespace` checks + optional `rigor` CLI + live Unity/Roslyn diagnostics and publishes violations to the Problems panel. |
+| `monocle.verifyStyle` | `Monocle: Verify Style, .meta GUIDs, Assemblies & Rigor Invariants` | Runs unified Monocle topology/`.meta`/`rootNamespace` checks + optional [`rigor`](https://github.com/moritz-wundke/rigor) CLI + live Unity/Roslyn diagnostics and publishes violations to the Problems panel. |
 
 ---
 
@@ -314,7 +314,7 @@ Synced automatically to `Library/Monocle/mcp/monocle-mcp.js` (speaks MCP JSON-RP
 | `unity_move_or_delete_asset` | Moves, renames, or deletes Unity assets safely without breaking `.meta` GUIDs. |
 | `unity_cli_doctor` | Diagnoses Node.js, `monocle-mcp`, official `unity` CLI, `com.unity.pipeline`, and `Editor.log` Safe Mode errors. |
 | `unity_get_style_guide` | Returns active C# Style Guide rules, UPM `MonocleStyle~` packs, and the enclosing `.asmdef` (`rootNamespace`, `isEditorOnly`, read-only scope) for any target file or assembly. |
-| `unity_verify_style` | Runs unified read-only write-guard, `.meta` GUID pairing, `rootNamespace` & `UnityEditor` leak, optional `rigor check` (`.monocle/topology.json`), and live Unity/Roslyn (`CS####`/`UNT####`) verification. |
+| `unity_verify_style` | Runs unified read-only write-guard, `.meta` GUID pairing, `rootNamespace` & `UnityEditor` leak, optional [`rigor check`](https://moritz-wundke.github.io/rigor/) (`.monocle/topology.json`), and live Unity/Roslyn (`CS####`/`UNT####`) verification. |
 | `monocle://project/agent-context` | Markdown UPM & Assembly context map (`Library/Monocle/agent-context.md`). |
 | `monocle://project/upm-packages` | Full UPM & Assembly JSON index (`Library/Monocle/upm-packages.json` v2). |
 | `monocle://project/style-guide` | Compiled canonical Unity C# & multi-agent Markdown rules and `.editorconfig` preview. |

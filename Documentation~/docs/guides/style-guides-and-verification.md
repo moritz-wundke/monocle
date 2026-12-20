@@ -16,6 +16,8 @@ Sharing a single coding style across a Unity project—or across 10 studio games
 
 Monocle turns style setup into a **one-click preset** for a single project—or a **zero-touch UPM dependency** (`MonocleStyle~/`) across every repository in your studio.
 
+![Unity Style Guides, UPM MonocleStyle~ packs, non-destructive AGENTS.md managed block, and Style Guide QuickPick](/img/screenshots/style-guides-and-verification.png)
+
 ---
 
 ## 1. Quick Start: Single Project vs. Cross-Project Studio Packs
@@ -103,7 +105,11 @@ When `styleGuide.agents.gitIgnoreGeneratedAdapters` is `true` (default), Monocle
 
 ## 4. `.monocle/topology.json` & Rigor PITL Verification (`unity_verify_style`)
 
-Monocle and deterministic AST/Wasm rule engines like **Rigor** integrate via two zero-coupling seams—working completely standalone out of the box and upgrading to sub-second Process-in-the-Loop (PITL) enforcement whenever `rigor` is installed on `PATH`:
+Monocle and deterministic AST/Wasm rule engines like **[Rigor](https://moritz-wundke.github.io/rigor/)** ([GitHub](https://github.com/moritz-wundke/rigor)) integrate via two zero-coupling seams—working completely standalone out of the box and upgrading to sub-second Process-in-the-Loop (PITL) enforcement whenever `rigor` is installed on `PATH`:
+
+:::tip Installing Rigor (Optional PITL Upgrade)
+Monocle requires zero external binaries out of the box. When your team is ready to enforce custom Tree-sitter/Wasm architectural, layer-DAG, or deterministic simulation rules across CLI hooks, IDEs, and CI, see the **[Rigor Documentation](https://moritz-wundke.github.io/rigor/)** and **[`moritz-wundke/rigor` on GitHub](https://github.com/moritz-wundke/rigor)**. Once `rigor` is on your `PATH` (or configured via `styleGuide.verifier.rigorBinaryPath`), Monocle invokes it automatically during `unity_verify_style`.
+:::
 
 ### Seam 1: `.monocle/topology.json`
 Exported automatically during sync (`styleGuide.verifier.exportTopologyManifest: true`), providing ground-truth Unity project facts without booting Unity in batchmode:
@@ -115,5 +121,5 @@ Exported automatically during sync (`styleGuide.verifier.exportTopologyManifest:
 ### Seam 2: Unified `unity_verify_style` & IDE Problems Panel
 Run **`Monocle: Verify Style, .meta GUIDs, Assemblies & Rigor Invariants`** (`monocle.verifyStyle`) or call the `unity_verify_style` MCP tool:
 1. **Built-in Monocle Topology Checks (`MONOCLE001`–`MONOCLE005`, zero external dependencies):** Verifies read-only `Library/PackageCache` write boundaries, missing/orphaned `.meta` files, duplicate `.meta` GUID collisions, C# `namespace` vs `.asmdef` `rootNamespace` alignment, unguarded `using UnityEditor;` leaks inside Runtime assemblies, and `.asmdef` dependency rules.
-2. **Optional Rigor CLI (`rigor check --topology .monocle/topology.json --format json`):** Evaluates custom Tree-sitter/Wasm architectural and determinism rules in milliseconds (accepting both Rigor JSON and SARIF v2.1.0 output), gracefully skipping if `rigor` is not installed.
+2. **Optional [Rigor](https://moritz-wundke.github.io/rigor/) CLI (`rigor check --topology .monocle/topology.json --format json`):** Evaluates custom Tree-sitter/Wasm architectural and determinism rules in milliseconds (accepting both Rigor JSON and SARIF v2.1.0 output), gracefully skipping if `rigor` is not installed.
 3. **Live Unity & Roslyn Diagnostics:** Collects `CS####`, `UNT####`, and `IDE####` diagnostics from the connected Unity Editor (or offline `Editor.log` fallback) and returns a single unified pass/fail report.
