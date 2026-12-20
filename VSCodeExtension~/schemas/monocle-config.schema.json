@@ -1,0 +1,264 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Monocle Project Configuration (ProjectSettings/Monocle.json)",
+  "description": "Project-level configuration for Monocle workspace sync, UPM package visibility, multi-repo Git integration, live Unity bridge, AI agent MCP/skills, and Unity Style Guides.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "autoSyncOnSlnGeneration": {
+      "type": "boolean",
+      "default": true,
+      "description": "Automatically sync .code-workspace, UPM index, agent files, and active style guides whenever Unity regenerates solution or project files."
+    },
+    "includeEmbeddedPackages": {
+      "type": "boolean",
+      "default": true,
+      "description": "Mount embedded packages (Packages/<id>) as top-level workspace folders."
+    },
+    "includeReadOnlyPackages": {
+      "type": "boolean",
+      "default": true,
+      "description": "Mount read-only UPM packages (Library/PackageCache & BuiltInPackages) with lock prefixes for search and navigation."
+    },
+    "includeTransitivePackages": {
+      "type": "boolean",
+      "default": true,
+      "description": "Include indirect/transitive UPM dependencies when includeReadOnlyPackages is enabled."
+    },
+    "includeUnityModules": {
+      "type": "boolean",
+      "default": false,
+      "description": "Include com.unity.modules.* engine modules in .code-workspace folders."
+    },
+    "registerGitRepositories": {
+      "type": "boolean",
+      "default": true,
+      "description": "Discover and register parent Git repositories of writable UPM packages."
+    },
+    "registerGitRepositoriesWithoutRemotes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Include writable UPM Git repositories that have no configured remote."
+    },
+    "enforceReadOnlyPackages": {
+      "type": "boolean",
+      "default": true,
+      "description": "Configure files.readonlyInclude in .code-workspace so IDE tabs prevent accidental edits to Library/PackageCache."
+    },
+    "injectUnityAttachLaunchConfig": {
+      "type": "boolean",
+      "default": true,
+      "description": "Ensure an 'Attach to Unity Editor' (vstuc) launch configuration exists in .code-workspace."
+    },
+    "enableLiveBridge": {
+      "type": "boolean",
+      "default": true,
+      "description": "Start Monocle's loopback Unity Editor IPC bridge for auto-refresh, Console streaming, Play Mode control, and NUnit test runs."
+    },
+    "enableUnityRoslynAnalyzers": {
+      "type": "boolean",
+      "default": true,
+      "description": "Inject downloaded/bundled Microsoft.Unity.Analyzers.dll into generated C# project files."
+    },
+    "enableAgentIntegration": {
+      "type": "boolean",
+      "default": true,
+      "description": "Sync Library/Monocle/mcp, agent-context.md, MCP configs, and harvested UPM Skills~."
+    },
+    "autoConfigureMcp": {
+      "type": "boolean",
+      "default": true,
+      "description": "Automatically wire monocle-unity (and unity-cli when com.unity.pipeline is installed) into workspace MCP config files."
+    },
+    "harvestPackageSkills": {
+      "type": "boolean",
+      "default": true,
+      "description": "Harvest SKILL.md directories shipped inside installed UPM packages into .agents/skills/."
+    },
+    "autoConfigureUnityCli": {
+      "type": "boolean",
+      "default": true,
+      "description": "Probe PATH and standard install locations for the official Unity CLI ('unity')."
+    },
+    "excludedPackages": {
+      "type": "array",
+      "default": ["com.moritzwundke.monocle"],
+      "description": "Exact package IDs or wildcard prefixes (e.g. 'com.unity.modules.*') excluded from top-level .code-workspace mounting.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "styleGuide": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Unity C# Style Guide, UPM Style Pack inheritance, multi-agent rule fan-out, Roslyn enforcement, and Rigor topology verification settings.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Explicitly enable Style Guide projection for this project (set to true by 'Initialize Style Guide')."
+        },
+        "autoActivateOnStylePack": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically activate Style Guide projection when any installed UPM package contains a MonocleStyle~/monocle.style.json Style Pack."
+        },
+        "preset": {
+          "type": "string",
+          "enum": ["unity-modern", "minimal", "none"],
+          "default": "unity-modern",
+          "description": "Built-in base style preset layered underneath UPM Style Packs and project overrides."
+        },
+        "discoverFromUpmPackages": {
+          "type": "boolean",
+          "default": true,
+          "description": "Discover MonocleStyle~/monocle.style.json packs from installed UPM packages."
+        },
+        "stylePacks": {
+          "type": "array",
+          "default": [],
+          "description": "Optional ordered filter/tie-breaker of UPM Style Pack IDs to apply. When empty, all discovered UPM Style Packs apply in priority order.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "applyToAssets": {
+              "type": "boolean",
+              "default": true,
+              "description": "Enforce style rules and analyzers on scripts and assemblies under Assets/."
+            },
+            "applyToEditablePackages": {
+              "type": "boolean",
+              "default": true,
+              "description": "Enforce style rules and analyzers on editable Embedded and Local (file:) UPM packages."
+            },
+            "excludeReadOnlyPackages": {
+              "type": "boolean",
+              "default": true,
+              "description": "Skip analyzer and code-style injection on Library/PackageCache and built-in read-only UPM packages."
+            },
+            "excludedPaths": {
+              "type": "array",
+              "default": [
+                "**/*.g.cs",
+                "**/*.gen.cs",
+                "**/AssemblyMonoScriptTypes*.cs",
+                "Assets/ThirdParty/**"
+              ],
+              "description": "Glob patterns suppressed from Roslyn analyzer diagnostics in .editorconfig and Monocle.globalconfig.",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "roslyn": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "injectIntoEditableCsproj": {
+              "type": "boolean",
+              "default": true,
+              "description": "Inject <EditorConfigFiles>, <EnforceCodeStyleInBuild>, and <Analyzer> entries into editable .csproj files during OnGeneratedCSProject."
+            },
+            "bundleUnityAnalyzers": {
+              "type": "boolean",
+              "default": true,
+              "description": "Include Microsoft.Unity.Analyzers.dll on editable assemblies."
+            },
+            "syncUnityEditorCompilerConfig": {
+              "type": "boolean",
+              "default": true,
+              "description": "Emit Library/Monocle/Style/Monocle.globalconfig (is_global = true) so Unity's internal compiler applies UNT* severities safely across Unity 2021.3, 6, and 7000.x."
+            },
+            "enforceCodeStyleInBuild": {
+              "type": "boolean",
+              "default": false,
+              "description": "Emit <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild> inside editable .csproj files so IDE/CLI dotnet builds surface IDE* formatting & naming rules."
+            }
+          }
+        },
+        "agents": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["detected", "explicit", "all", "off"],
+              "default": "detected",
+              "description": "Which AI agent rule adapters to project ('detected' emits AGENTS.md + CLAUDE.md + adapters for detected IDEs; 'explicit' uses only targets[]; 'all' emits every adapter; 'off' disables agent rule files)."
+            },
+            "targets": {
+              "type": "array",
+              "default": [
+                "agents-md",
+                "claude",
+                "cursor",
+                "windsurf",
+                "copilot",
+                "antigravity"
+              ],
+              "items": {
+                "type": "string",
+                "enum": [
+                  "agents-md",
+                  "claude",
+                  "cursor",
+                  "windsurf",
+                  "copilot",
+                  "antigravity"
+                ]
+              }
+            },
+            "emitPackageScopedRules": {
+              "type": "boolean",
+              "default": true,
+              "description": "Project non-destructive managed style linkage into external Local (file:) UPM packages living outside the Unity project directory."
+            },
+            "gitIgnoreGeneratedAdapters": {
+              "type": "boolean",
+              "default": true,
+              "description": "Maintain a managed .gitignore block for .monocle/ and purely Monocle-generated tool shims (.cursor/rules/monocle-unity-style.mdc, .windsurf/rules/monocle-style.md, and Monocle-created CLAUDE.md shims)."
+            }
+          }
+        },
+        "verifier": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exportTopologyManifest": {
+              "type": "boolean",
+              "default": true,
+              "description": "Export .monocle/topology.json on workspace sync with ground-truth editable roots, read-only roots, .asmdef DAG, and discovered Rigor rule packs."
+            },
+            "topologyPath": {
+              "type": "string",
+              "default": ".monocle/topology.json",
+              "description": "Project-relative output path for the machine-readable Unity topology snapshot."
+            },
+            "provider": {
+              "type": "string",
+              "enum": ["rigor", "none"],
+              "default": "rigor",
+              "description": "Optional external deterministic PITL verifier invoked by unity_verify_style when installed on PATH."
+            },
+            "rigorBinaryPath": {
+              "type": "string",
+              "default": "",
+              "description": "Optional explicit path to the rigor CLI executable (defaults to searching PATH)."
+            },
+            "runOnPreCheck": {
+              "type": "boolean",
+              "default": true,
+              "description": "Instruct AI agents in AGENTS.md and MCP tools to run unity_verify_style before concluding C# or asset edits."
+            }
+          }
+        }
+      }
+    }
+  }
+}

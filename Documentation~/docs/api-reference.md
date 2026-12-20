@@ -34,7 +34,44 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
   "autoConfigureUnityCli": true,
   "excludedPackages": [
     "com.moritzwundke.monocle"
-  ]
+  ],
+  "styleGuide": {
+    "enabled": false,
+    "autoActivateOnStylePack": true,
+    "preset": "unity-modern",
+    "discoverFromUpmPackages": true,
+    "stylePacks": [],
+    "scope": {
+      "applyToAssets": true,
+      "applyToEditablePackages": true,
+      "excludeReadOnlyPackages": true,
+      "excludedPaths": [
+        "**/*.g.cs",
+        "**/*.gen.cs",
+        "**/AssemblyMonoScriptTypes*.cs",
+        "Assets/ThirdParty/**"
+      ]
+    },
+    "roslyn": {
+      "injectIntoEditableCsproj": true,
+      "bundleUnityAnalyzers": true,
+      "syncUnityEditorCompilerConfig": true,
+      "enforceCodeStyleInBuild": false
+    },
+    "agents": {
+      "mode": "detected",
+      "targets": ["agents-md", "claude", "cursor", "windsurf", "copilot", "antigravity"],
+      "emitPackageScopedRules": true,
+      "gitIgnoreGeneratedAdapters": true
+    },
+    "verifier": {
+      "exportTopologyManifest": true,
+      "topologyPath": ".monocle/topology.json",
+      "provider": "rigor",
+      "rigorBinaryPath": "",
+      "runOnPreCheck": true
+    }
+  }
 }
 ```
 
@@ -56,6 +93,7 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
 | `harvestPackageSkills` | `bool` | `true` | Scan installed UPM packages for `Skills~/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, or root `SKILL.md` and sync them into `.agents/skills/` with automatic cleanup when packages are removed. |
 | `autoConfigureUnityCli` | `bool` | `true` | Detect the official `unity` CLI and automatically wire `unity-cli` (`unity mcp`) alongside `monocle-unity` when `com.unity.pipeline` is installed. |
 | `excludedPackages` | `string[]` | `["com.moritzwundke.monocle"]` | Package names or trailing-wildcard prefixes (e.g. `"com.mycompany.internal.*"`) excluded from being mounted as `[UPM]` folders in `.code-workspace` and from missing-`.csproj` warnings. Excluded packages still appear in **UPM Packages**. |
+| `styleGuide` | `StyleGuideConfig` | `{ "enabled": false, "autoActivateOnStylePack": true, "preset": "unity-modern", ... }` | Configures built-in C# style presets, UPM `MonocleStyle~` Style Pack inheritance, editable-only Roslyn `.csproj` & `Monocle.globalconfig` injection, multi-agent rule fan-out (`AGENTS.md`, `CLAUDE.md`, `.mdc`, Windsurf, Copilot), `.gitignore` shim management, and `.monocle/topology.json` + Rigor verification. |
 
 ---
 
@@ -71,6 +109,7 @@ All Unity menu items live under **`Assets > Monocle`**:
 | `Assets/Monocle/Install or Update IDE Extension` | Packages `VSCodeExtension~/` into `Temp/monocle-vscode-<version>.vsix` and installs it into Unity's configured External Script Editor as well as detected Antigravity, GrokCode, Cursor, Windsurf, VSCodium, and VS Code installations. |
 | `Assets/Monocle/Restart Live IDE Bridge` | Rebinds `MonocleBridgeServer` on a fresh loopback port and updates `Library/Monocle/bridge.json`. |
 | `Assets/Monocle/Install or Update Unity Roslyn Analyzers` | Downloads the latest stable `Microsoft.Unity.Analyzers` NuGet package into `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` and regenerates `.csproj` files. |
+| `Assets/Monocle/Initialize or Sync Style Guide` | Initializes or re-syncs the project's Unity Style Guide (`unity-modern` or `minimal`), UPM `MonocleStyle~` Style Packs, `.editorconfig`, `Monocle.globalconfig`, multi-agent rule files, and `.monocle/topology.json`. |
 | `Assets/Monocle/Configure AI Agents & Unity CLI` | Syncs `Library/Monocle/mcp/`, `agent-context.md`, workspace MCP configs, and harvested UPM skills; offers one-click `com.unity.pipeline` installation on Unity 6+ and refreshes `unity skill` installs when the official `unity` CLI is detected. |
 | `Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode` | Logs a health report covering `monocle-mcp.js`, Node.js runtime, MCP config files, harvested skills, official `unity` CLI & `com.unity.pipeline`, and script compilation health. |
 
@@ -98,6 +137,11 @@ namespace MoritzWundke.Monocle.Editor
         public static string OnGeneratedSlnSolution(string path, string content);
         public static string OnGeneratedCSProject(string path, string content);
         public static void OnGeneratedCSProjectFiles();
+    }
+
+    public static class MonocleStyleSync
+    {
+        public static void InitializeOrSyncStyleGuideMenu();
     }
 
     public static class MonocleAgentSync
@@ -164,7 +208,8 @@ Configure these in your editor's User Settings or `<ProjectName>.code-workspace`
 | `monocle.csharp.magicStringCompletions` | `boolean` | `true` | Provide C# string IntelliSense for Unity Tags, Layers, Sorting Layers, Build Settings Scenes, Input Axes, Coroutines, and `Invoke` methods. |
 | `monocle.csharp.unityDocsHoverLink` | `boolean` | `true` | Show a version-matched Unity Scripting Reference link when hovering `UnityEngine` / `UnityEditor` symbols and event functions. |
 | `monocle.csharp.includeEventXmlDocs` | `boolean` | `false` | Include XML `<summary>` comments when generating Unity Event Functions. |
-| `monocle.agents.autoSync` | `boolean` | `true` | Automatically sync `Library/Monocle/mcp/monocle-mcp.js`, `Library/Monocle/agent-context.md`, workspace MCP server configs, and harvested UPM package skills (`.agents/skills/`). |
+| `monocle.agents.autoSync` | `boolean` | `true` | Automatically sync `Library/Monocle/mcp/monocle-mcp.js`, `Library/Monocle/agent-context.md`, workspace MCP server configs, harvested UPM package skills (`.agents/skills/`), and active Style Guides. |
+| `monocle.styleGuide.autoVerifyOnSave` | `boolean` | `false` | Automatically run Monocle's fast topology, `.meta` GUID, `rootNamespace`, and Rigor (when installed) style verification whenever a `.cs`, `.asmdef`, or `.asmref` file is saved. |
 
 ---
 
@@ -244,6 +289,9 @@ Configure these in your editor's User Settings or `<ProjectName>.code-workspace`
 | `monocle.configureAgents` | `Monocle: Configure AI Agents, MCP & Unity CLI...` | Interactive setup menu to sync workspace MCP & UPM package skills, install `com.unity.pipeline` (Unity 6+), configure global AI clients via `unity` CLI, or open the Agent Context Map. |
 | `monocle.diagnoseUnityCliAndAgents` | `Monocle: Diagnose AI Agents, Unity CLI & Safe Mode` | Opens a diagnostic report for `monocle-mcp`, MCP configs, harvested UPM skills, official `unity` CLI / Pipeline, and Safe Mode blocking `CS####` compiler errors. |
 | `monocle.openAgentContext` | `Monocle: Open AI Agent Project Context Map` | Opens `Library/Monocle/agent-context.md` inside the editor. |
+| `monocle.initializeStyleGuide` | `Monocle: Initialize or Configure Unity Style Guide...` | Interactive QuickPick to enable `unity-modern` or `minimal` presets, sync UPM `MonocleStyle~` packs, scaffold a new cross-project Style Pack, edit `Monocle.json`, or cleanly disable managed style blocks. |
+| `monocle.syncStyleGuide` | `Monocle: Sync Unity Style Guide & Agent Rules` | Re-compiles `.editorconfig`, `Monocle.globalconfig`, `AGENTS.md`, `CLAUDE.md`, Cursor/Windsurf/Copilot shims, `.gitignore` adapter block, and `.monocle/topology.json`. |
+| `monocle.verifyStyle` | `Monocle: Verify Style, .meta GUIDs, Assemblies & Rigor Invariants` | Runs unified Monocle topology/`.meta`/`rootNamespace` checks + optional `rigor` CLI + live Unity/Roslyn diagnostics and publishes violations to the Problems panel. |
 
 ---
 
@@ -265,8 +313,13 @@ Synced automatically to `Library/Monocle/mcp/monocle-mcp.js` (speaks MCP JSON-RP
 | `unity_inspect_assemblies` | Lists `.asmdef` / `.asmref` assemblies and runs all 7 Monocle assembly/UPM dependency diagnostics. |
 | `unity_move_or_delete_asset` | Moves, renames, or deletes Unity assets safely without breaking `.meta` GUIDs. |
 | `unity_cli_doctor` | Diagnoses Node.js, `monocle-mcp`, official `unity` CLI, `com.unity.pipeline`, and `Editor.log` Safe Mode errors. |
+| `unity_get_style_guide` | Returns active C# Style Guide rules, UPM `MonocleStyle~` packs, and the enclosing `.asmdef` (`rootNamespace`, `isEditorOnly`, read-only scope) for any target file or assembly. |
+| `unity_verify_style` | Runs unified read-only write-guard, `.meta` GUID pairing, `rootNamespace` & `UnityEditor` leak, optional `rigor check` (`.monocle/topology.json`), and live Unity/Roslyn (`CS####`/`UNT####`) verification. |
 | `monocle://project/agent-context` | Markdown UPM & Assembly context map (`Library/Monocle/agent-context.md`). |
 | `monocle://project/upm-packages` | Full UPM & Assembly JSON index (`Library/Monocle/upm-packages.json` v2). |
+| `monocle://project/style-guide` | Compiled canonical Unity C# & multi-agent Markdown rules and `.editorconfig` preview. |
+| `monocle://project/topology` | Machine-readable `.monocle/topology.json` snapshot (editable/read-only roots, `.asmdef` DAG, Rigor rule packs). |
+| `unity-style-guide` *(Prompt)* | MCP prompt injecting pre-edit C# style rules and exact assembly `rootNamespace` context for an optional `filePath`. |
 
 ---
 
@@ -281,6 +334,11 @@ Synced automatically to `Library/Monocle/mcp/monocle-mcp.js` (speaks MCP JSON-RP
 | `monocle.asmdef.platformMismatch` | Warning | Non-Editor assembly references an Editor-only assembly (`includePlatforms: ["Editor"]`). |
 | `monocle.asmdef.unresolvedReference` | Warning | Referenced assembly name or `"GUID:..."` cannot be found in `Assets/` or registered UPM packages. |
 | `monocle.asmdef.missingPackageDependency` | Warning | Editable package `.asmdef` references an assembly from another UPM package missing from `package.json` `"dependencies"`. |
+| `MONOCLE001` | Error | Write-scope violation targeting a read-only UPM path (`Library/PackageCache` or `BuiltInPackages`). |
+| `MONOCLE002` | Error / Warning | Missing companion `.meta` file on a tracked Unity asset/folder, or orphaned `.meta` file with no matching asset on disk. |
+| `MONOCLE003` | Error | Duplicate `guid:` collision across two Unity `.meta` files inside editable roots. |
+| `MONOCLE004` | Warning | C# `namespace` does not match enclosing `.asmdef` `rootNamespace`. |
+| `MONOCLE005` | Error | Unguarded `using UnityEditor;` inside a non-Editor (Runtime) `.asmdef` assembly. |
 
 ---
 
@@ -363,6 +421,8 @@ Clients connect to `127.0.0.1:<port>` using newline-delimited JSON (`\n`):
   - `upmAddAndRemove` — Live `PackageManager.Client.AddAndRemove(packagesToAdd, packagesToRemove)`.
   - `installAnalyzers` — Downloads `Microsoft.Unity.Analyzers` into `Library/Monocle/Analyzers/` and syncs `.csproj` files.
   - `syncAgents` — Runs `MonocleAgentSync.SyncAgentEnvironment(...)` immediately.
+  - `syncStyleGuide` — Runs `MonocleStyleSync.SyncStyleGuide(...)` immediately.
+  - `verifyStyle` — Queries live Unity compilation & Roslyn (`CS####`/`UNT####`/`IDE####`) diagnostic state.
   - `discoverTests` / `runTests` — Queries or executes `EditMode` and `PlayMode` NUnit tests via `TestRunnerApi`.
 - **Server Push Events (`{ "type": "event", "event", "data" }`):**
   - `stateChanged` (`isPlaying`, `isPaused`, `isCompiling`, `isUpdating`, `hasCompileErrors`, `unityVersion`)

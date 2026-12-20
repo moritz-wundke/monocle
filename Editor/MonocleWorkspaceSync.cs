@@ -26,6 +26,75 @@ namespace MoritzWundke.Monocle.Editor
         private const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
         private const string FallbackAnalyzerVersion = "1.22.0";
 
+        internal static List<string> DefaultStyleExcludedPaths() => new List<string>
+        {
+            "**/*.g.cs",
+            "**/*.gen.cs",
+            "**/AssemblyMonoScriptTypes*.cs",
+            "Assets/ThirdParty/**"
+        };
+
+        internal static List<string> DefaultStyleAgentTargets() => new List<string>
+        {
+            "agents-md",
+            "claude",
+            "cursor",
+            "windsurf",
+            "copilot",
+            "antigravity"
+        };
+
+        [Serializable]
+        internal sealed class StyleScopeConfig
+        {
+            public bool applyToAssets = true;
+            public bool applyToEditablePackages = true;
+            public bool excludeReadOnlyPackages = true;
+            public List<string> excludedPaths = DefaultStyleExcludedPaths();
+        }
+
+        [Serializable]
+        internal sealed class StyleRoslynConfig
+        {
+            public bool injectIntoEditableCsproj = true;
+            public bool bundleUnityAnalyzers = true;
+            public bool syncUnityEditorCompilerConfig = true;
+            public bool enforceCodeStyleInBuild = false;
+        }
+
+        [Serializable]
+        internal sealed class StyleAgentsConfig
+        {
+            public string mode = "detected";
+            public List<string> targets = DefaultStyleAgentTargets();
+            public bool emitPackageScopedRules = true;
+            public bool gitIgnoreGeneratedAdapters = true;
+        }
+
+        [Serializable]
+        internal sealed class StyleVerifierConfig
+        {
+            public bool exportTopologyManifest = true;
+            public string topologyPath = ".monocle/topology.json";
+            public string provider = "rigor";
+            public string rigorBinaryPath = "";
+            public bool runOnPreCheck = true;
+        }
+
+        [Serializable]
+        internal sealed class StyleGuideConfig
+        {
+            public bool enabled = false;
+            public bool autoActivateOnStylePack = true;
+            public string preset = "unity-modern";
+            public bool discoverFromUpmPackages = true;
+            public List<string> stylePacks = new List<string>();
+            public StyleScopeConfig scope = new StyleScopeConfig();
+            public StyleRoslynConfig roslyn = new StyleRoslynConfig();
+            public StyleAgentsConfig agents = new StyleAgentsConfig();
+            public StyleVerifierConfig verifier = new StyleVerifierConfig();
+        }
+
         [Serializable]
         internal sealed class SyncConfig
         {
@@ -48,6 +117,7 @@ namespace MoritzWundke.Monocle.Editor
             {
                 "com.moritzwundke.monocle"
             };
+            public StyleGuideConfig styleGuide = new StyleGuideConfig();
         }
 
         static MonocleWorkspaceSync()
@@ -85,30 +155,8 @@ namespace MoritzWundke.Monocle.Editor
                 if (string.IsNullOrEmpty(content)) return content;
                 string projectRoot = GetProjectRoot();
                 SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: false);
-                if (config == null || !config.enableUnityRoslynAnalyzers) return content;
-
-                string analyzerFullPath = Path.Combine(projectRoot, AnalyzerDllRelativePath);
-                if (!File.Exists(analyzerFullPath)) return content;
-                if (content.IndexOf("Microsoft.Unity.Analyzers.dll", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    return content;
-                }
-
-                string csprojDir = !string.IsNullOrEmpty(path)
-                    ? (Path.GetDirectoryName(Path.GetFullPath(path)) ?? projectRoot)
-                    : projectRoot;
-                string relAnalyzerPath = Path.GetRelativePath(csprojDir, analyzerFullPath).Replace('\\', '/');
-
-                int closeIdx = content.LastIndexOf("</Project>", StringComparison.OrdinalIgnoreCase);
-                if (closeIdx < 0) return content;
-
-                string eol = content.Contains("\r\n") ? "\r\n" : "\n";
-                string analyzerBlock =
-                    $"  <ItemGroup>{eol}" +
-                    $"    <Analyzer Include=\"{EscapeXml(relAnalyzerPath)}\" />{eol}" +
-                    $"  </ItemGroup>{eol}";
-
-                return content.Insert(closeIdx, analyzerBlock);
+                if (config == null) return content;
+                return MonocleStyleSync.InjectGeneratedCsProject(projectRoot, config, path, content);
             }
             catch
             {
@@ -691,6 +739,24 @@ namespace MoritzWundke.Monocle.Editor
                 File.WriteAllText(upmIndexPath, serializedIndex, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             }
 
+            try
+            {
+                MonocleStyleSync.SyncStyleGuideFromWorkspaceSync(
+                    projectRoot,
+                    config,
+                    packages,
+                    allAssemblyEntries,
+                    slnFileName,
+                    silent: silent);
+            }
+            catch (Exception ex)
+            {
+                if (!silent)
+                {
+                    Debug.LogWarning($"[Monocle] Style guide sync warning: {ex.Message}");
+                }
+            }
+
             if (config.enableAgentIntegration)
             {
                 try
@@ -1117,6 +1183,46 @@ namespace MoritzWundke.Monocle.Editor
             return false;
         }
 
+        internal static SyncConfig EnsureConfigDefaults(SyncConfig cfg)
+        {
+            cfg ??= new SyncConfig();
+            cfg.excludedPackages ??= new List<string> { "com.moritzwundke.monocle" };
+            cfg.styleGuide ??= new StyleGuideConfig();
+            cfg.styleGuide.stylePacks ??= new List<string>();
+            if (string.IsNullOrWhiteSpace(cfg.styleGuide.preset)) cfg.styleGuide.preset = "unity-modern";
+
+            cfg.styleGuide.scope ??= new StyleScopeConfig();
+            cfg.styleGuide.scope.excludedPaths ??= DefaultStyleExcludedPaths();
+
+            cfg.styleGuide.roslyn ??= new StyleRoslynConfig();
+
+            cfg.styleGuide.agents ??= new StyleAgentsConfig();
+            if (string.IsNullOrWhiteSpace(cfg.styleGuide.agents.mode)) cfg.styleGuide.agents.mode = "detected";
+            cfg.styleGuide.agents.targets ??= DefaultStyleAgentTargets();
+
+            cfg.styleGuide.verifier ??= new StyleVerifierConfig();
+            if (string.IsNullOrWhiteSpace(cfg.styleGuide.verifier.topologyPath))
+            {
+                cfg.styleGuide.verifier.topologyPath = ".monocle/topology.json";
+            }
+            if (string.IsNullOrWhiteSpace(cfg.styleGuide.verifier.provider))
+            {
+                cfg.styleGuide.verifier.provider = "rigor";
+            }
+            cfg.styleGuide.verifier.rigorBinaryPath ??= string.Empty;
+            return cfg;
+        }
+
+        internal static void SaveConfig(string projectRoot, SyncConfig config)
+        {
+            string fullPath = Path.Combine(projectRoot, ConfigRelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            File.WriteAllText(
+                fullPath,
+                JsonUtility.ToJson(EnsureConfigDefaults(config), prettyPrint: true) + "\n",
+                new UTF8Encoding(false));
+        }
+
         internal static SyncConfig LoadOrCreateConfig(string projectRoot, bool createIfMissing)
         {
             string fullPath = Path.Combine(projectRoot, ConfigRelativePath);
@@ -1126,7 +1232,7 @@ namespace MoritzWundke.Monocle.Editor
                 {
                     string json = StripJsonComments(File.ReadAllText(fullPath, Encoding.UTF8));
                     SyncConfig loaded = JsonUtility.FromJson<SyncConfig>(json);
-                    if (loaded != null) return loaded;
+                    if (loaded != null) return EnsureConfigDefaults(loaded);
                 }
                 catch (Exception ex)
                 {
@@ -1134,11 +1240,10 @@ namespace MoritzWundke.Monocle.Editor
                 }
             }
 
-            var defaultConfig = new SyncConfig();
+            SyncConfig defaultConfig = EnsureConfigDefaults(new SyncConfig());
             if (createIfMissing)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-                File.WriteAllText(fullPath, JsonUtility.ToJson(defaultConfig, prettyPrint: true) + "\n", new UTF8Encoding(false));
+                SaveConfig(projectRoot, defaultConfig);
             }
             return defaultConfig;
         }
@@ -1337,6 +1442,7 @@ namespace MoritzWundke.Monocle.Editor
                     string rel = Path.GetRelativePath(extSourceDir, filePath).Replace('\\', '/');
                     if (rel.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) ||
                         rel.StartsWith("node_modules/", StringComparison.OrdinalIgnoreCase) ||
+                        rel.StartsWith("test/", StringComparison.OrdinalIgnoreCase) ||
                         rel.EndsWith(".vsix", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;

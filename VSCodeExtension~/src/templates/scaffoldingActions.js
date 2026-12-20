@@ -623,6 +623,12 @@ async function runCreateUpmPackageWizard(asmdefIndex, projectRoot, onAfterCreate
       description: 'Samples~/BasicSample + samples entry in package.json',
       key: 'samples',
       picked: false
+    },
+    {
+      label: 'MonocleStyle~ Cross-Project Style Pack',
+      description: 'MonocleStyle~/monocle.style.json + base.editorconfig + agents.rules.md',
+      key: 'stylePack',
+      picked: false
     }
   ];
 
@@ -640,7 +646,8 @@ async function runCreateUpmPackageWizard(asmdefIndex, projectRoot, onAfterCreate
     editmodeTests: selectedKeys.has('editmodeTests'),
     playmodeTests: selectedKeys.has('playmodeTests'),
     documentation: selectedKeys.has('documentation'),
-    samples: selectedKeys.has('samples')
+    samples: selectedKeys.has('samples'),
+    stylePack: selectedKeys.has('stylePack')
   };
 
   const packageDir = path.join(parentDir, cleanId);

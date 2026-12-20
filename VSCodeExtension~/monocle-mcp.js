@@ -150,14 +150,15 @@ function startMcpStdioServer(opts) {
             protocolVersion: negotiatedProto,
             capabilities: {
               tools: {},
-              resources: {}
+              resources: {},
+              prompts: {}
             },
             serverInfo: {
               name: SERVER_NAME,
               version: SERVER_VERSION
             },
             instructions:
-              'Monocle Unity MCP server: provides live Unity Editor refresh/compilation diagnostics, Console logs, NUnit EditMode/PlayMode test execution, UPM & OpenUPM package search/management, Force-Text Scene/Prefab YAML usage queries, .asmdef dependency validation, .meta-safe asset moves/deletes, and Unity CLI Safe Mode diagnostics.'
+              'Monocle Unity MCP server: provides live Unity Editor refresh/compilation diagnostics, Console logs, NUnit EditMode/PlayMode test execution, UPM & OpenUPM package search/management, Force-Text Scene/Prefab YAML usage queries, .asmdef dependency validation, .meta-safe asset moves/deletes, Unity C# Style Guide & assembly namespace context (unity_get_style_guide), unified Roslyn/topology/Rigor verification (unity_verify_style), and Unity CLI Safe Mode diagnostics.'
           });
           return;
         }
@@ -234,7 +235,17 @@ function startMcpStdioServer(opts) {
         }
 
         case 'prompts/list': {
-          sendResult(id, { prompts: [] });
+          sendResult(id, { prompts: runtime.getPromptDefinitions() });
+          return;
+        }
+
+        case 'prompts/get': {
+          const promptName = params.name;
+          if (!promptName || typeof promptName !== 'string') {
+            sendError(id, -32602, "Missing 'name' in prompts/get.");
+            return;
+          }
+          sendResult(id, runtime.getPrompt(promptName, params.arguments || {}));
           return;
         }
 
