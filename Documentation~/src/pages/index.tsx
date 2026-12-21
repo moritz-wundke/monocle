@@ -74,7 +74,7 @@ function HeroSection(): React.ReactElement {
           <div className={styles.heroCopy}>
             <div className={styles.eyebrow}>
               <span className={styles.eyebrowDot} />
-              Unity 2021.3+ &amp; Unity 6 · Any Modern IDE (Antigravity, GrokCode, Cursor, VS Code &amp; more)
+              Unity 2021.3+ &amp; Unity 6 · VS Code, RSCode, Zed, Antigravity, Cursor, Windsurf &amp; Custom IDE Plugins
             </div>
             <Heading as="h1" className={styles.heroTitle}>
               Zero blind spots across{' '}
@@ -89,8 +89,9 @@ function HeroSection(): React.ReactElement {
               Unity Explorer, assembly &amp; script scaffolding,{' '}
               <code>.asmdef</code> GUID intelligence, live Play Mode, Unity
               Console &amp; Test Runner, Scene/Prefab YAML usage CodeLenses, and
-              duplicate-free multi-repo Git across any VSIX /{' '}
-              <code>.code-workspace</code> editor.
+              duplicate-free multi-repo Git across <strong>VS Code forks</strong>,{' '}
+              <strong>RSCode</strong>, <strong>Zed</strong>, and extensible{' '}
+              <code>IMonocleIdeBackend</code> plugin assemblies.
             </p>
 
             <div className={styles.ctaRow}>
@@ -258,9 +259,9 @@ openupm add com.moritzwundke.monocle
 # 2. In Unity Editor, install the companion IDE extension in one click:
 #    Assets > Monocle > Install or Update IDE Extension
 
-# 3. Reload your editor (Antigravity, GrokCode, Cursor, Windsurf,
-#    VSCodium, VS Code, etc.) — Monocle auto-switches to your synced
-#    .code-workspace and opens UPM Packages!`;
+# 3. Reload your editor (VS Code, RSCode, Antigravity, GrokCode, Cursor,
+#    Windsurf, VSCodium) — or select Zed in Unity External Tools for
+#    automatic .zed/ Roslyn, MCP & multi-root worktree sync!`;
 
 function QuickInstallSection(): React.ReactElement {
   return (

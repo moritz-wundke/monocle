@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
         'guides/yaml-usages-and-csharp-intelligence',
         'guides/ai-agents-mcp-and-unity-cli',
         'guides/style-guides-and-verification',
+        'guides/multi-ide-and-plugins',
       ],
     },
     'api-reference',

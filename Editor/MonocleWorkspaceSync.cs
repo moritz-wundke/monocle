@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text;
 using Unity.CodeEditor;
 using UnityEditor;
@@ -774,8 +775,8 @@ namespace MoritzWundke.Monocle.Editor
             return false;
         }
 
-        internal static bool IsWindows => Application.platform == RuntimePlatform.WindowsEditor;
-        internal static bool IsMacOS => Application.platform == RuntimePlatform.OSXEditor;
+        internal static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        internal static bool IsMacOS => RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
         internal static bool IsCaseInsensitiveOS => IsWindows || IsMacOS;
 
         internal static StringComparison PathStringComparison =>

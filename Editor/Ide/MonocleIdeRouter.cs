@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Unity.CodeEditor;
 using UnityEditor;
 using UnityEngine;
@@ -40,14 +41,21 @@ namespace MoritzWundke.Monocle.Editor
             DiscoverPlugins();
             RefreshActiveIde(triggerSync: false);
 
-            EditorApplication.focusChanged += _ => RefreshActiveIde(triggerSync: true);
-            EditorApplication.update += ThrottledPoll;
+            try
+            {
+                EditorApplication.focusChanged += _ => RefreshActiveIde(triggerSync: true);
+                EditorApplication.update += ThrottledPoll;
+            }
+            catch
+            {
+                // Running in standalone headless .NET test host outside native Unity C++ runtime
+            }
         }
 
         public static void DiscoverPlugins()
         {
             var discovered = new List<IMonocleIdeBackend>();
-            TypeCache.TypeCollection candidateTypes = TypeCache.GetTypesDerivedFrom<IMonocleIdeBackend>();
+            IEnumerable<Type> candidateTypes = EnumerateCandidateBackendTypes();
 
             foreach (Type type in candidateTypes)
             {
@@ -56,7 +64,17 @@ namespace MoritzWundke.Monocle.Editor
                     continue;
                 }
 
-                // Skip non-public nested test mocks decorated with CompilerGenerated or lacking parameterless constructors cleanly
+                // Skip nested private test stubs lacking parameterless constructors cleanly
+                ConstructorInfo parameterlessCtor = type.GetConstructor(
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                    binder: null,
+                    Type.EmptyTypes,
+                    modifiers: null);
+                if (parameterlessCtor == null)
+                {
+                    continue;
+                }
+
                 try
                 {
                     if (Activator.CreateInstance(type, nonPublic: true) is IMonocleIdeBackend instance &&
@@ -67,12 +85,52 @@ namespace MoritzWundke.Monocle.Editor
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning(
+                    SafeLogWarning(
                         $"[Monocle] Skipped IDE module '{type.FullName}' from assembly '{type.Assembly.GetName().Name}': {ex.Message}");
                 }
             }
 
             SetRegisteredBackends(discovered);
+        }
+
+        private static IEnumerable<Type> EnumerateCandidateBackendTypes()
+        {
+            try
+            {
+                return TypeCache.GetTypesDerivedFrom<IMonocleIdeBackend>();
+            }
+            catch
+            {
+                // Fallback for standalone .NET test hosts or early batch-mode startup where Unity native TypeCache ECall is unavailable
+                var fallback = new List<Type>();
+                Type contract = typeof(IMonocleIdeBackend);
+                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type[] types;
+                    try
+                    {
+                        types = asm.GetTypes();
+                    }
+                    catch (ReflectionTypeLoadException rtle)
+                    {
+                        types = rtle.Types;
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (types == null) continue;
+                    foreach (Type t in types)
+                    {
+                        if (t != null && !t.IsAbstract && !t.IsInterface && contract.IsAssignableFrom(t))
+                        {
+                            fallback.Add(t);
+                        }
+                    }
+                }
+                return fallback;
+            }
         }
 
         internal static void SetRegisteredBackendsForTesting(IEnumerable<IMonocleIdeBackend> customBackends)
@@ -158,7 +216,7 @@ namespace MoritzWundke.Monocle.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Monocle] ActiveBackendChanged listener failed: {ex.Message}");
+                SafeLogWarning($"[Monocle] ActiveBackendChanged listener failed: {ex.Message}");
             }
 
             if (triggerSync && HasCapability(MonocleIdeCapabilities.WorkspaceSync))
@@ -188,7 +246,7 @@ namespace MoritzWundke.Monocle.Editor
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[Monocle] IDE module '{backend.Id}' threw during CanHandle: {ex.Message}");
+                    SafeLogWarning($"[Monocle] IDE module '{backend.Id}' threw during CanHandle: {ex.Message}");
                 }
             }
 
@@ -263,9 +321,21 @@ namespace MoritzWundke.Monocle.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning(
+                SafeLogWarning(
                     $"[Monocle] IDE module '{backend.DisplayName}' ({backend.Id}) failed in {phase}: {ex.Message}");
                 return false;
+            }
+        }
+
+        private static void SafeLogWarning(string message)
+        {
+            try
+            {
+                Debug.LogWarning(message);
+            }
+            catch
+            {
+                // Standalone .NET test host outside native Unity C++ runtime
             }
         }
 

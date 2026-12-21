@@ -2,7 +2,7 @@
 
 **Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.**
 
-Monocle works alongside the `com.moritzwundke.monocle` Unity package to give you full visibility and control over your Unity project, packages, dependencies, and Git repositories directly inside your favorite IDE (Antigravity, GrokCode, Cursor, Windsurf, VSCodium, Visual Studio Code, and other `.code-workspace`-compatible editors).
+Monocle works alongside the `com.moritzwundke.monocle` Unity package to give you full visibility and control over your Unity project, packages, dependencies, and Git repositories directly inside your favorite IDE (**RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, **Visual Studio Code**, and other `.code-workspace`-compatible editors—plus headless/native `.zed/`, MCP & Tasks integration when **Zed** is selected in Unity External Tools).
 
 ## Features
 
