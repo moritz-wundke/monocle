@@ -16,6 +16,7 @@ This folder follows the Unity Package Manager (UPM) `Documentation~` convention 
   - [Live Unity Bridge, Play Mode, Console & Test Runner](./docs/guides/live-bridge-console-and-tests.md)
   - [Scene & Prefab YAML Usages & Unity C# Intelligence](./docs/guides/yaml-usages-and-csharp-intelligence.md)
   - [AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI](./docs/guides/ai-agents-mcp-and-unity-cli.md)
+  - [Unity Style Guides, Multi-Agent Rules & Rigor Verification](./docs/guides/style-guides-and-verification.md)
 - [API, Settings & Commands Reference](./docs/api-reference.md)
 - [Changelog](./docs/changelog.mdx)
 

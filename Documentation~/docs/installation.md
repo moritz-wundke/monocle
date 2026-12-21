@@ -130,7 +130,7 @@ To get Unity-specific performance and best-practice warnings + Quick Fixes (`UNT
 - **From Unity:** Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers**, *or*
 - **From Your IDE (when connected to Unity):** Run **`Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)`** from the Command Palette.
 
-Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/` (keeping your repository free of committed binaries) and automatically wires `<Analyzer Include="..." />` into Unity's generated `.csproj` files whenever `enableUnityRoslynAnalyzers` is `true` in `ProjectSettings/Monocle.json`.
+Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/` (keeping your repository free of committed binaries) and automatically wires `<Analyzer Include="..." />` strictly into editable Unity `.csproj` files (`Assets/` and writable `Embedded` / `Local` UPM packages, skipping `Library/PackageCache`) whenever `enableUnityRoslynAnalyzers` is `true` in `ProjectSettings/Monocle.json`.
 
 ---
 

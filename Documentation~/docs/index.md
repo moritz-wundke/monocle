@@ -16,7 +16,7 @@ When developing modular Unity projects in modern code editors (**Antigravity, Gr
 
 **Monocle** closes that entire gap with two tightly integrated, zero-dependency companion pieces:
 
-1. **Unity Editor Package (`com.moritzwundke.monocle`):** Keeps `<ProjectName>.code-workspace`, an authoritative UPM + Assembly index (`Library/Monocle/upm-packages.json` v2), an AI Agent Project Map (`Library/Monocle/agent-context.md`), workspace MCP configs, and harvested UPM `Skills~` synced automatically, injects `Microsoft.Unity.Analyzers` into `.csproj` files, and hosts an authenticated, domain-reload-resilient loopback IPC bridge (`MonocleBridgeServer` + `PackageManager.Client` + optional `TestRunnerApi` adapter).
+1. **Unity Editor Package (`com.moritzwundke.monocle`):** Keeps `<ProjectName>.code-workspace`, an authoritative UPM + Assembly index (`Library/Monocle/upm-packages.json` v2), an AI Agent Project Map (`Library/Monocle/agent-context.md`), workspace MCP configs, harvested UPM `Skills~`, C# Style Guides & UPM `MonocleStyle~` packs (`.editorconfig`, `Monocle.globalconfig`, `AGENTS.md` / `CLAUDE.md` / `.mdc` fan-out, and `.monocle/topology.json`) synced automatically, injects `Microsoft.Unity.Analyzers` strictly into editable `.csproj` files, and hosts an authenticated, domain-reload-resilient loopback IPC bridge (`MonocleBridgeServer` + `PackageManager.Client` + optional `TestRunnerApi` adapter).
 2. **Companion IDE Extension & Built-in MCP Server (`monocle-vscode` + `monocle-mcp.js`):** Installs into any VSIX-compatible editor, auto-switches into the synced `.code-workspace`, renders the **UPM Packages / Unity Explorer** view, searches **Unity Registry & OpenUPM** live, protects `.meta` files workspace-wide, scaffolds Unity assemblies/packages/scripts, adds full `.asmdef` GUID intelligence, streams live **Unity Console** logs & **Play Mode** controls, executes **EditMode & PlayMode tests**, surfaces **Scene/Prefab YAML usage CodeLenses** + **Unity C# code intelligence**, enforces **Unity Style Guides & UPM `MonocleStyle~` packs**, and exposes 14 zero-dependency **MCP tools** alongside **[Rigor](https://moritz-wundke.github.io/rigor/)** ([GitHub](https://github.com/moritz-wundke/rigor)) / **Unity CLI** & **Safe Mode** diagnostics.
 
 :::tip New to Monocle?
@@ -32,7 +32,7 @@ flowchart LR
   subgraph Unity["Unity Editor (com.moritzwundke.monocle)"]
     UPM["PackageManager & AssetPostprocessor"]
     CFG["ProjectSettings/Monocle.json"]
-    SYNC["MonocleWorkspaceSync & AgentSync"]
+    SYNC["WorkspaceSync, AgentSync & StyleSync"]
     IPC["MonocleBridgeServer & TestRunnerApi"]
     CFG --> SYNC
     UPM --> SYNC
@@ -44,6 +44,7 @@ flowchart LR
     IDX["Library/Monocle/upm-packages.json (v2)"]
     BRG["Library/Monocle/bridge.json"]
     MCP["Library/Monocle/mcp & agent-context.md"]
+    STY[".editorconfig, AGENTS.md & .monocle/topology.json"]
   end
 
   subgraph IDE["Your IDE & AI Agents — Antigravity / Cursor / Claude / VS Code"]
@@ -52,12 +53,13 @@ flowchart LR
     ASM["Scaffolding & .asmdef GUID Intelligence"]
     LIVE["Play Mode, Unity Console & Test Runner"]
     YAML["YAML Scene/Prefab Usages & C# Helpers"]
-    AGT["monocle-unity MCP, Skills~ & Unity CLI"]
+    AGT["monocle-unity MCP, Skills~, Rigor & Unity CLI"]
   end
 
   SYNC --> WS
   SYNC --> IDX
   SYNC --> MCP
+  SYNC --> STY
   IPC --> BRG
   WS --> TREE
   IDX --> TREE
@@ -67,6 +69,7 @@ flowchart LR
   BRG -.-> LIVE
   IDX --> YAML
   MCP --> AGT
+  STY --> AGT
   IPC <--> AGT
 ```
 

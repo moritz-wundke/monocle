@@ -36,7 +36,7 @@ When Unity serializes assembly references as `"GUID:<32-hex>"`, Monocle resolves
 - **Rich Assembly Hover Cards:** Hover any reference in `.asmdef` or `.asmref` to inspect its assembly kind (`runtime`, `editor`, `test-editmode`, `test-playmode`), `rootNamespace`, `.meta` GUID, platform constraints, `defineConstraints`, and owning UPM package.
 - **Reference String Autocomplete & JSON Schemas:**
   - Type `"` inside `"references"` (or `"reference"` in `.asmref`) to autocomplete every assembly in your project and UPM graph, inserted automatically in your preferred `"auto" | "name" | "guid"` format (`monocle.asmdef.referenceStyle`).
-  - Bundled JSON schemas automatically validate all fields of `*.asmdef`, `*.asmref`, and `Packages/*/package.json` (`includePlatforms`, `defineConstraints`, `versionDefines`, `unity`, `samples`, etc.).
+  - Bundled JSON schemas automatically validate all fields of `*.asmdef`, `*.asmref`, `Packages/*/package.json`, `monocle.style.json`, and `ProjectSettings/Monocle.json`.
 
 ---
 
@@ -49,7 +49,7 @@ In any writable `.asmdef`, click the **`+ Add / Manage Assembly References (<cou
 2. Check or uncheck any assemblies and press **`Enter`**.
 3. Monocle updates the `"references"` array cleanly in-place, preserving your file's indentation and line endings while respecting `monocle.asmdef.referenceStyle`.
 
-*(For writable `.asmref` files, a matching **`Change Target Assembly...`** CodeLens and context command lets you retarget the `.asmref` in one step.)*
+*(For writable `.asmref` files, a matching **`Target Assembly: <Name> (Change...)`** CodeLens and **`Change Target Assembly...`** context command lets you retarget the `.asmref` in one step.)*
 
 ### Batch Name ↔ GUID Conversion
 Right-click inside any writable `.asmdef` (or press `Cmd+.` / `Ctrl+.` for Refactor actions) to convert all resolvable references in the file at once:
@@ -66,9 +66,9 @@ Monocle continuously validates all writable `.asmdef` and `.asmref` files across
 | Diagnostic Code | Severity | What It Catches | One-Click Quick Fix (`Cmd+.`) |
 | :--- | :--- | :--- | :--- |
 | `monocle.asmdef.nameMismatch` | Warning | `"name"` property differs from `<FileName>.asmdef` | **Sync assembly name to `'<FileName>'`** |
-| `monocle.asmdef.selfReference` | Error | Assembly lists its own name or GUID in `"references"` | **Remove reference** |
-| `monocle.asmdef.duplicateReference` | Warning | Duplicate reference—including **mixed Name + GUID** pointing to the *same* target assembly! | **Remove duplicate reference** |
-| `monocle.asmdef.unresolvedReference` | Warning | Assembly name or GUID does not exist in `Assets/` or any registered UPM package | **Remove reference** |
+| `monocle.asmdef.selfReference` | Error | Assembly lists its own name or GUID in `"references"` | **Remove reference `'<ref>'`** |
+| `monocle.asmdef.duplicateReference` | Warning | Duplicate reference—including **mixed Name + GUID** pointing to the *same* target assembly! | **Remove reference `'<ref>'`** |
+| `monocle.asmdef.unresolvedReference` | Warning | Assembly name or GUID does not exist in `Assets/` or any registered UPM package | **Remove reference `'<ref>'`** |
 | `monocle.asmdef.circularDependency` | Error | Multi-hop cycle across workspace assemblies (`A → B → C → A`) | Reports full cycle path in editor & Problems panel |
-| `monocle.asmdef.platformMismatch` | Warning | Non-Editor runtime assembly references an Editor-only assembly (which breaks Player builds) | **Restrict assembly to Editor platform (`includePlatforms: ["Editor"]`)** *or* **Remove Editor-only reference** |
+| `monocle.asmdef.platformMismatch` | Warning | Non-Editor runtime assembly references an Editor-only assembly (which breaks Player builds) | **Restrict assembly to Editor platform (`includePlatforms: ["Editor"]`)** *or* **Remove Editor-only reference `'<name>'`** |
 | `monocle.asmdef.missingPackageDependency` | Warning | Editable UPM Package A's `.asmdef` references an assembly from UPM Package B, but `A/package.json` is missing Package B in `"dependencies"` | **Add `'<pkgB>@<version>'` to `<pkgA>/package.json`** *(updates & sorts `package.json` automatically!)* |

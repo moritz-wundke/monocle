@@ -36,17 +36,18 @@ Run **`Monocle: Create New UPM Package...`** (from **`New Unity > Create New UPM
 1. **Step 1 — Package Location:**
    - **Embedded (`Packages/<package-id>`):** Created directly inside `<UnityProject>/Packages/` (auto-discovered by Unity).
    - **External Local (`file:...`):** Pick any external parent folder (such as a shared `packages/` monorepo directory). Monocle scaffolds `<folder>/<package-id>` and automatically adds a portable relative `"file:../../packages/<package-id>"` entry to `Packages/manifest.json`.
-2. **Step 2 — Package Identifier & Display Name:**
-   - Validates reverse-DNS UPM naming rules (e.g. `com.studio.inventory`) and auto-suggests a human-readable Display Name (`Inventory`).
-3. **Step 3 — Root Assembly & Namespace Prefix:**
-   - Infers a clean PascalCase prefix from your package ID (e.g. `com.studio.inventory` → `Studio.Inventory`, stripping leading TLDs like `com`/`io`/`org`).
-4. **Step 4 — Select Package Modules (Multi-Select):**
-   - **`Runtime` (`Runtime/<Prefix>.asmdef`)** *(checked by default)*
-   - **`Editor` (`Editor/<Prefix>.Editor.asmdef`)** *(checked by default — restricted to `["Editor"]` and pre-wired to reference `<Prefix>`)*
-   - **`EditMode Tests` (`Tests/Editor/<Prefix>.Editor.Tests.asmdef`)** *(checked by default — pre-wired with `TestRunner`, `nunit.framework.dll`, `UNITY_INCLUDE_TESTS`, and sibling Runtime + Editor assemblies)*
-   - **`PlayMode Tests` (`Tests/Runtime/<Prefix>.Tests.asmdef`)** *(pre-wired for runtime platforms with `UnityEngine.TestRunner`, `nunit.framework.dll`, `UNITY_INCLUDE_TESTS`, and `<Prefix>`)*
-   - **`Documentation~/`** *(creates `Documentation~/index.md`)*
-   - **`Samples~/BasicSample`** *(creates `Samples~/BasicSample/README.md` and registers `"samples"` in `package.json`)*
+2. **Step 2 — Package Identifier:**
+   - Validates reverse-DNS UPM naming rules (e.g. `com.studio.inventory`).
+3. **Step 3 — Display Name & Root Assembly / Namespace Prefix:**
+   - Auto-suggests a human-readable Display Name (`Inventory`) and infers a clean PascalCase assembly/namespace prefix (`com.studio.inventory` → `Studio.Inventory`, stripping leading TLDs like `com`/`io`/`org`).
+4. **Step 4 — Modules & Assemblies (Multi-Select):**
+   - **`Runtime Assembly` (`Runtime/<Prefix>.asmdef`)** *(checked by default)*
+   - **`Editor Assembly` (`Editor/<Prefix>.Editor.asmdef`)** *(checked by default — restricted to `["Editor"]` and pre-wired to reference `<Prefix>`)*
+   - **`EditMode Tests Assembly` (`Tests/Editor/<Prefix>.Editor.Tests.asmdef`)** *(checked by default — pre-wired with `TestRunner`, `nunit.framework.dll`, `UNITY_INCLUDE_TESTS`, and sibling Runtime + Editor assemblies)*
+   - **`PlayMode Tests Assembly` (`Tests/Runtime/<Prefix>.Tests.asmdef`)** *(pre-wired for runtime platforms with `UnityEngine.TestRunner`, `nunit.framework.dll`, `UNITY_INCLUDE_TESTS`, and `<Prefix>`)*
+   - **`Documentation~ Folder`** *(creates `Documentation~/index.md`, ignored by Unity's asset importer)*
+   - **`Samples~ Starter`** *(creates `Samples~/BasicSample/README.md` and registers `"samples"` in `package.json`)*
+   - **`MonocleStyle~ Cross-Project Style Pack`** *(scaffolds `MonocleStyle~/monocle.style.json`, `base.editorconfig`, and `agents.rules.md` for zero-touch cross-project style inheritance — see [Style Guides & Verification](./style-guides-and-verification.md))*
 
 Monocle also generates `package.json` (matched to your project's `<major.minor>` Unity version), `README.md`, and `CHANGELOG.md`, and triggers a background Unity refresh if connected.
 

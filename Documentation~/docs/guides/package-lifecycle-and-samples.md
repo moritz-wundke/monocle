@@ -20,7 +20,7 @@ Packages resolved from registries, Git URLs, tarballs, or Unity's installation l
 
 Monocle protects you at two layers:
 
-1. **Visual Indicators:** Read-only packages and files display a **lock icon** and an **`RO`** decoration badge in both **UPM Packages** and editor tabs.
+1. **Visual Indicators:** Read-only package rows in **UPM Packages** display a **lock icon** and an **`RO`** decoration badge, while read-only files opened in the editor display the editor's native read-only tab lock icon.
 2. **Native Editor Tab Locking (`enforceReadOnlyPackages`):** Monocle injects workspace-level `files.readonlyInclude` and `files.readonlyExclude` rules into `<ProjectName>.code-workspace`:
    ```json
    {
@@ -48,22 +48,22 @@ Click the **`+`** button in the **UPM Packages / Unity Explorer** toolbar (or ri
 
 ![Live Search across Unity Registry and OpenUPM with automatic scopedRegistries wiring](/img/screenshots/openupm-live-registry-search.png)
 
-### 2. Add Package by Exact Registry Name & Version
-- Enter `name@version` in one step (for example `com.unity.addressables@2.3.1`), or enter a package ID (`com.unity.cinemachine`) and enter the version in the second prompt.
-- Monocle updates `Packages/manifest.json` (keeping `"dependencies"` sorted alphabetically like Unity Package Manager) and schedules a background Unity refresh when the Live Bridge is connected.
+### 2. Add Package by Exact ID / Version
+- Enter `name@version` in one step (for example `com.unity.addressables@2.3.1`), or when connected to Unity omit `@version` (`com.unity.cinemachine`) to let Unity Package Manager resolve the latest compatible release.
+- When connected via the Live Bridge, Monocle resolves and installs the package directly through `PackageManager.Client.AddAndRemove` (automatically wiring `package.openupm.com` `scopedRegistries` for OpenUPM packages); when offline, it updates `Packages/manifest.json` sorted alphabetically.
 
 ### 3. Add Package from Git URL
-- Paste any UPM-compatible HTTPS, SSH, or `git+https` URL, including monorepo `?path=` query parameters and `#branch` / `#tag` revisions:
+- Paste any UPM-compatible HTTPS, SSH, `git@`, or `git+https` URL, including monorepo `?path=` query parameters and `#branch` / `#tag` revisions:
   ```text
   https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask#2.5.10
   ```
-- If the package ID cannot be inferred automatically from the URL, Monocle prompts you for the UPM package identifier (`com.cysharp.unitask`).
+- When connected to Unity, `PackageManager.Client.AddAndRemove` installs the Git URL directly in one step; when Unity is offline, Monocle prompts you for the UPM package identifier (`com.cysharp.unitask`) and writes the entry into `Packages/manifest.json`.
 
-### 4. Link Existing Local Package Folder (`file:...`)
+### 4. Add Existing Local Package from Disk (`file:...`)
 - Select an existing UPM package folder anywhere on disk (containing a valid `package.json`).
 - Monocle computes a **portable POSIX relative path** from `<UnityProject>/Packages/` (e.g. `"file:../../packages/com.studio.gameplay"`) and writes it to `Packages/manifest.json`.
 
-### 5. Scaffold a Brand-New UPM Package
+### 5. Scaffold Brand-New UPM Package
 - Launches the 4-step **New UPM Package Wizard** to generate a complete `Embedded` or external `Local` package with pre-wired assemblies (see **[Unity Scaffolding, Package Wizard & Templates](./scaffolding-and-templates.md)**).
 
 ---
