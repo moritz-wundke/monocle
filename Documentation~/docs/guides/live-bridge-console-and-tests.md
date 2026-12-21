@@ -17,7 +17,7 @@ When your project is open in the Unity Editor, Monocle connects your IDE directl
 ## How the Live Unity IPC Bridge Works
 
 - **Authenticated Loopback Socket (`127.0.0.1`):** While `enableLiveBridge` is `true` in `ProjectSettings/Monocle.json`, Unity binds an ephemeral local TCP port on `127.0.0.1` and writes connection metadata + a random 64-character hex `sessionToken` to `Library/Monocle/bridge.json`.
-- **Seamless Domain-Reload Survival:** Before Unity recompiles scripts or enters Play Mode (`AssemblyReloadEvents.beforeAssemblyReload`), `MonocleBridgeServer` marks the bridge as `"reloading"`, buffers early startup logs in a ring buffer, and automatically reconnects your IDE the instant the new AppDomain comes online.
+- **Seamless Domain-Reload Survival:** Before Unity recompiles scripts or enters Play Mode (`AssemblyReloadEvents.beforeAssemblyReload`), `MonocleBridgeServer` marks `bridge.json` as `"domainReload"` (broadcasting a `reloading` event), buffers early startup logs in a 500-entry ring buffer, and automatically reconnects your IDE the instant the new AppDomain comes online.
 - **Manual Controls:**
   - Click the status bar connection badge (or run **`Monocle: Refresh & Recompile Unity Editor`**) to force `AssetDatabase.Refresh()` and `.csproj` regeneration on demand.
   - Run **`Monocle: Reconnect to Unity Editor`** in your IDE or **Assets > Monocle > Restart Live IDE Bridge** in Unity if you ever need to rebind the socket.
@@ -58,14 +58,14 @@ Right-click any asset, folder, script, or UPM package item in either the native 
 
 Open the bottom panel (`Cmd+J` / `Ctrl+J`) and select the **`UNITY CONSOLE`** tab (or run **`Monocle: Focus Unity Console`**):
 
-- **Real-Time Log Streaming & History Replay:** Streams `Debug.Log`, `LogWarning`, `LogError`, `LogException`, and C# compiler messages (`CS...`) in real time, replaying buffered logs across Domain Reloads (up to 2,000 entries).
+- **Real-Time Log Streaming & History Replay:** Streams `Debug.Log`, `LogWarning`, `LogError`, `LogException`, and C# compiler messages (`CS...`) in real time, replaying up to 500 buffered startup/reload entries from Unity and retaining up to 2,000 entries in the IDE panel.
 - **Familiar Unity Toolbar Controls:**
   - **`Clear`** — Clears both the IDE panel and Unity Editor's internal Console window.
   - **`Collapse`** — Deduplicates identical messages and displays live repeat-count badges.
   - **`Clear on Play`** — Automatically clears previous logs whenever Unity transitions into Play Mode.
   - **Instant Search & Severity Pills:** Filter across both message headers and full stack traces, and toggle Info, Warning, and Error/Exception pills with live counters.
-- **Clickable Stack Traces Across `Assets/` and External `Local` Packages:**
-  - Click any log row to inspect its full multi-line message and stack trace in the split detail pane (with one-click **`Copy`**), or **double-click** any row to jump immediately to its primary source line.
+- **Severity-Colored Detail Pane & Clickable Stack Traces Across `Assets/` and External `Local` Packages:**
+  - Click any log row to inspect its full multi-line message (with Error/Exception/Warning headlines color-coded by severity and stack frames separated cleanly below) and one-click **`Copy`**, or **double-click** any row to jump immediately to its primary source line.
   - Every `Assets/...:line` frame, `(at Packages/<id>/...:line)` stack frame, and `(line,col): error CS...` compiler diagnostic is turned into a clickable hyperlink—automatically resolving virtual `Packages/<id>/...` UPM paths to their real disk locations (including external `file:../../monorepo/...` folders!).
 
 ---

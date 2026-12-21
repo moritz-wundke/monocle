@@ -85,8 +85,8 @@ Monocle keeps **`Library/Monocle/agent-context.md`** (alongside `.agents/skills/
 Package authors can ship domain-specific AI agent instructions (`SKILL.md` plus supporting scripts/references) right inside their UPM packages!
 
 Whenever `harvestPackageSkills` is `true`, Monocle scans every installed UPM package for skills in:
-- `Skills~/<skill-name>/SKILL.md` *(recommended Unity-ignored UPM convention)*
-- `.agents/skills/<skill-name>/SKILL.md`
+- `Skills~/<skill-name>/SKILL.md` *(recommended Unity-ignored UPM convention; also matches lowercase `skills~/`)*
+- `.agents/skills/<skill-name>/SKILL.md` & `.agent/skills/<skill-name>/SKILL.md`
 - `.claude/skills/<skill-name>/SKILL.md`
 - Package-root `SKILL.md`
 
@@ -103,8 +103,11 @@ Monocle complements Unity's official `unity` CLI seamlessly:
 1. Open the Command Palette and run **`Monocle: Configure AI Agents, MCP & Unity CLI...`** (`monocle.configureAgents`), or in Unity run **Assets > Monocle > Configure AI Agents & Unity CLI**.
 2. Choose from interactive setup actions:
    - **Sync Workspace AI Agents, MCP & UPM Package Skills Now**
-   - **Install Unity Pipeline (`com.unity.pipeline`)** *(on Unity 6+ projects, enabling live Scene, Hierarchy, and GameObject manipulation via `unity command` and `unity mcp` alongside `monocle-unity`)*
-   - **Register Official Unity CLI MCP & Skills in Global AI Clients...** *(runs `unity mcp configure` and `unity skill install` for Antigravity, Claude Code, Cursor, Windsurf, VS Code, or Codex)*
+   - **Open AI Agent Project Context Map (`agent-context.md`)**
+   - **Initialize or Configure Unity Style Guide & Multi-Agent Rules...**
+   - **Install Unity Pipeline (`com.unity.pipeline`)** *(shown on Unity 6+ projects when not yet installed, enabling live Scene, Hierarchy, and GameObject manipulation via `unity command` and `unity mcp` alongside `monocle-unity`)*
+   - **Register Official Unity CLI MCP & Skills in Global AI Clients...** *(shown when `unity` CLI is detected; runs `unity mcp configure` and `unity skill install` / `refresh` for Antigravity, Claude Code, Cursor, Windsurf, VS Code, Claude Desktop, or Codex)*
+   - **Run AI Agent, Unity CLI & Safe Mode Doctor**
 3. **Diagnosing Safe Mode Deadlocks (`monocle.diagnoseUnityCliAndAgents`):**
    - If Unity launches into **Safe Mode** due to startup C# compile errors (before `MonocleBridgeServer` or `com.unity.pipeline` can boot), run **`Monocle: Diagnose AI Agents, Unity CLI & Safe Mode`**.
-   - Monocle scans Unity's `Editor.log` on disk, extracts the exact blocking `CS####` compiler errors, and gives you a one-click picker to jump directly to the broken `.cs` file and line!
+   - Monocle scans Unity's `Editor.log` on disk, writes a full health report to the **`Monocle AI & Unity CLI`** Output channel, and displays an **`Open First Compile Error`** action to jump straight to the broken `.cs` file and line!

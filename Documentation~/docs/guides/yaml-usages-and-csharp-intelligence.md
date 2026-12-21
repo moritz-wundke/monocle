@@ -33,7 +33,7 @@ When your project uses Unity's default **Force Text** asset serialization (`Edit
 Click any `asset usages` or `UnityEvent usages` CodeLens to open the searchable **Asset Usages QuickPick**:
 
 - **Highlight in Unity Hierarchy (Live Bridge Connected):** Press **`Enter`** on any usage to select and yellow-ping the asset—or for `.unity` scenes, highlight the **exact GameObject inside Unity's Hierarchy window** when that scene is loaded!
-- **Jump Directly to YAML Line:** Click the **`Open YAML File in Editor`** button on the right side of any row (or press `Enter` while Unity is offline) to open the `.unity` / `.prefab` / `.asset` file right at the referencing component line.
+- **Jump Directly to YAML Line:** Click the **`Open YAML File in Editor`** file icon button on the right side of any row (or press `Enter` while Unity is offline) to open the `.unity` / `.prefab` / `.asset` file right at the referencing component line.
 - **Manual Rescan:** Run **`Monocle: Rebuild Unity Scene & Prefab Usage Index`** (`monocle.rebuildYamlIndex`) at any time to force a full rescan.
 
 ---
@@ -106,4 +106,4 @@ Bring all official open-source Unity Roslyn diagnostics and Quick Fixes (`UNT000
 
 1. Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers** in Unity Editor, **or** run **`Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)`** (`monocle.installUnityAnalyzers`) from your IDE Command Palette while connected to Unity.
 2. Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/` (nothing binary is added to Git).
-3. Whenever `enableUnityRoslynAnalyzers` is `true` in `ProjectSettings/Monocle.json`, `MonocleWorkspaceSync.OnGeneratedCSProject` automatically injects `<Analyzer Include="..." />` into every generated `.csproj` file.
+3. Whenever `enableUnityRoslynAnalyzers` is `true` in `ProjectSettings/Monocle.json`, `MonocleWorkspaceSync.OnGeneratedCSProject` automatically injects `<Analyzer Include="..." />` strictly into editable `.csproj` assemblies (`Assets/` and writable `Embedded` / `Local` UPM packages, skipping `Library/PackageCache`).

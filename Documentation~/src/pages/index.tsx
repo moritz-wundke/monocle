@@ -88,10 +88,10 @@ function HeroSection(): React.ReactElement {
               <strong>IDE extension</strong>—giving you a complete UPM &amp;
               Unity Explorer, assembly &amp; script scaffolding,{' '}
               <code>.asmdef</code> GUID intelligence, live Play Mode, Unity
-              Console &amp; Test Runner, Scene/Prefab YAML usage CodeLenses, and
+              Console &amp; Test Runner, Scene/Prefab YAML usage CodeLenses,
+              cross-project Style Guides, zero-config AI agent MCP tools, and
               duplicate-free multi-repo Git across <strong>VS Code forks</strong>,{' '}
-              <strong>RSCode</strong>, <strong>Zed</strong>, and extensible{' '}
-              <code>IMonocleIdeBackend</code> plugin assemblies.
+              <strong>RSCode</strong>, <strong>Zed</strong>, and custom IDE plugins.
             </p>
 
             <div className={styles.ctaRow}>
@@ -136,29 +136,28 @@ function HeroSection(): React.ReactElement {
             <pre className={styles.terminalBody}>
               <code>
                 <span className={styles.termDim}>▾ UPM PACKAGES</span>{'\n'}
-                {'  '}<span className={styles.termAccent}>✎</span> <strong>Core Gameplay</strong>{' '}
+                {'  '}<span className={styles.termAccent}>📦</span> <strong>Core Gameplay</strong>{' '}
                 <span className={styles.termDim}>1.4.0 • local •</span>{' '}
-                <span className={styles.termOk}>⎇ feat/combat ↑1 • 2✎</span>{'\n'}
-                {'    '}<span className={styles.termDim}>▸ Dependencies (4)</span>{'\n'}
-                {'    '}<span className={styles.termDim}>▾ Runtime/</span>{' '}
-                <span className={styles.termOk}>asmdef • runtime</span>{'\n'}
+                <span className={styles.termOk}>⎇ feat/combat ↑1</span>{' '}
+                <span className={styles.termWarn}>2</span>{'\n'}
+                {'    '}<span className={styles.termDim}>▸ Dependencies 4</span>{'\n'}
+                {'    '}<span className={styles.termDim}>▾ Runtime</span>{' '}
+                <span className={styles.termDim}>asmdef • runtime</span>{'\n'}
                 {'      '}<span className={styles.termAccent}>C#</span> CombatDirector.cs{' '}
                 <span className={styles.termWarn}>M</span>{'\n'}
                 {'    '}<span className={styles.termDim}>▸ Samples~</span>{' '}
-                <span className={styles.termDim}>(sample • importable)</span>{'\n'}
-                {'  '}<span className={styles.termAccent}>✎</span> <strong>Shared UI Kit</strong>{' '}
+                <span className={styles.termDim}>unindexed  ~</span>{'\n'}
+                {'  '}<span className={styles.termOk}>📦</span> <strong>Shared UI Kit</strong>{' '}
                 <span className={styles.termDim}>0.9.2 • embedded •</span>{' '}
                 <span className={styles.termOk}>⎇ main</span>{'\n'}
                 {'  '}<span className={styles.termDim}>🔒</span> Addressables{' '}
-                <span className={styles.termDim}>2.3.1 • registry</span>{' '}
-                <span className={styles.termWarn}>[RO]</span>{'\n'}
+                <span className={styles.termDim}>2.3.1 • registry  RO</span>{'\n'}
                 {'  '}<span className={styles.termDim}>🔒</span> Input System{' '}
-                <span className={styles.termDim}>1.11.2 • registry</span>{' '}
-                <span className={styles.termWarn}>[RO]</span>{'\n'}
-                {'  '}<span className={styles.termDim}>▸ Implicit Packages (18)</span>{'\n'}
-                {'  '}<span className={styles.termDim}>▸ Modules (20)</span>{'\n\n'}
-                <span className={styles.termOk}>● Unity 6000.0</span>{' '}
-                <span className={styles.termAccent}>▶ Play</span> · Console · 24 Tests Passed · 4 Prefab Usages
+                <span className={styles.termDim}>1.11.2 • registry  RO</span>{'\n'}
+                {'  '}<span className={styles.termDim}>▸ Implicit Packages 18 • transitive • read-only</span>{'\n'}
+                {'  '}<span className={styles.termDim}>▸ Modules 20 • built-in • read-only</span>{'\n\n'}
+                <span className={styles.termOk}>✓ Unity 6000.0</span>{' '}
+                <span className={styles.termAccent}>▶ Play  ⏸</span> · Console · 24 Tests Passed · 4 Asset Usages
               </code>
             </pre>
           </div>
