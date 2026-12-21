@@ -95,7 +95,7 @@ For local development or monorepos:
 
 You do not need Node.js or external build tools to install the extension—the Unity package builds a compliant `.vsix` archive directly from `VSCodeExtension~/` and installs it into your detected editors.
 
-1. In Unity Editor, select **Assets > Monocle > Install or Update IDE Extension**.
+1. In Unity Editor, open **Edit > Project Settings > Monocle** and click **Install / Update Extension (.vsix)** (or select **Assets > Monocle > Install or Update IDE Extension**). Project Settings also shows whether `monocle-vscode` is already installed and up to date in your active IDE.
 2. Monocle packages `Temp/monocle-vscode-<version>.vsix` and automatically installs it via CLI into:
    - Your active **External Script Editor** configured in Unity (`Edit > Preferences > External Tools`), and
    - Any detected installations of **RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **VS Code** on Windows, macOS, or Linux.
@@ -117,7 +117,7 @@ If you use a custom fork or portable editor whose CLI binary is not in a standar
 
 To ensure C# IntelliSense, Go to Definition, and debugging work across your local and embedded UPM packages:
 
-1. In Unity Editor, open **Edit > Preferences > External Tools** (or **Edit > Preferences > Monocle** to view the live IDE status banner and loaded plugin assemblies).
+1. In Unity Editor, open **Edit > Preferences > External Tools** (or **Edit > Project Settings > Monocle** to view the live project health dashboard, installed tools, and `.csproj` package target toggles in one place).
 2. Set **External Script Editor** to your preferred IDE (**RSCode** and **Zed** are auto-discovered directly in Unity's dropdown alongside **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, **Visual Studio Code**, etc.).
 3. Under **Generate .csproj files for**, enable:
    - **Embedded packages**

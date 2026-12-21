@@ -147,31 +147,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             string projectRoot,
             bool alsoBroadcastAllEditors)
         {
-            if (!MonocleWorkspaceSync.TryBuildVsixPackage(projectRoot, out string vsixPath, out string extVersion, out string error))
-            {
-                Debug.LogWarning($"[Monocle] Failed to package IDE extension: {error}");
-                return;
-            }
-
-            List<string> installedTargets = MonocleWorkspaceSync.TryInstallVsixIntoTargetAndDetectedEditors(
-                target,
-                vsixPath,
-                alsoInstallIntoOtherDetectedEditors: alsoBroadcastAllEditors);
-
-            if (installedTargets.Count > 0)
-            {
-                Debug.Log(
-                    $"[Monocle] Installed monocle-vscode v{extVersion} into: {string.Join(", ", installedTargets)}. Run 'Developer: Reload Window' in your editor to activate.");
-            }
-            else
-            {
-                if (!Application.isBatchMode)
-                {
-                    EditorUtility.RevealInFinder(vsixPath);
-                }
-                Debug.Log(
-                    $"[Monocle] Built '{vsixPath}' (v{extVersion}). In your IDE, run 'Extensions: Install from VSIX...' and select this file.");
-            }
+            MonocleWorkspaceSync.InstallVsixPackage(target, projectRoot, alsoBroadcastAllEditors);
         }
 
         public virtual void AppendIdeDiagnostics(MonocleEditorTarget target, string projectRoot, StringBuilder report)

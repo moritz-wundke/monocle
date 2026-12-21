@@ -57,6 +57,27 @@ namespace MoritzWundke.Monocle.Editor
             }
         }
 
+        internal static bool IsVstuInstallInProgress =>
+            _pendingVstuInstallRequest != null && !_pendingVstuInstallRequest.IsCompleted;
+
+        internal static void RequestInstallVisualStudioEditorPackage() =>
+            InstallVisualStudioEditorPackage();
+
+        internal static void EnsureEmbeddedAndLocalFlagsEnabled()
+        {
+            EnsureGeneratorResolved();
+            GenerationFlags flags = ReadCurrentFlags();
+            if ((flags & GenerationFlags.Embedded) == 0)
+            {
+                ToggleFlag(GenerationFlags.Embedded, flags);
+                flags = ReadCurrentFlags();
+            }
+            if ((flags & GenerationFlags.Local) == 0)
+            {
+                ToggleFlag(GenerationFlags.Local, flags);
+            }
+        }
+
         public static void EnsureSolutionGenerated()
         {
             EnsureGeneratorResolved();
@@ -185,7 +206,7 @@ namespace MoritzWundke.Monocle.Editor
             }
         }
 
-        private static GenerationFlags ReadCurrentFlags()
+        internal static GenerationFlags ReadCurrentFlags()
         {
             try
             {
@@ -212,7 +233,7 @@ namespace MoritzWundke.Monocle.Editor
                 (int)(GenerationFlags.Embedded | GenerationFlags.Local));
         }
 
-        private static void ToggleFlag(GenerationFlags flag, GenerationFlags currentFlags)
+        internal static void ToggleFlag(GenerationFlags flag, GenerationFlags currentFlags)
         {
             try
             {

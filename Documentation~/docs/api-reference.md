@@ -11,9 +11,15 @@ Complete reference for Monocle's Unity project configuration, Unity Editor menus
 
 ---
 
-## Unity Project Configuration (`ProjectSettings/Monocle.json`)
+## Unity Project Configuration (`Edit > Project Settings > Monocle` & `ProjectSettings/Monocle.json`)
 
-Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and open `ProjectSettings/Monocle.json` (supports standard JSON as well as `//` and `/* */` JSONC comments and trailing commas).
+Open **Edit > Project Settings > Monocle** (or run **Assets > Monocle > Monocle Project Settings...**) to manage Monocle from a unified Project Settings dashboard:
+
+- **Live Project State & Installed Components:** Shows active IDE backend & CLI launcher, installed vs. shipped `monocle-vscode` `.vsix` extension version, `com.unity.ide.visualstudio` & `.slnx`/`.sln` `.asmdef` coverage, `Microsoft.Unity.Analyzers` version, Live Bridge port & connected IDE clients, Unity Test Framework, Style Guide & UPM `MonocleStyle~` packs, Rigor CLI, Node.js, `monocle-mcp.js`, harvested skills, and official `unity` CLI / `com.unity.pipeline`.
+- **Exact "Needs Re-run" Drift Detection:** Tracks fingerprints in `Library/Monocle/sync-state.json` alongside on-disk `.csproj`, `.editorconfig`, `Monocle.globalconfig`, `AGENTS.md`, and MCP config checks—highlighting which subsystems need to re-run after changing settings or manifests, with a one-click **Run All Needed Syncs** button.
+- **Visual Settings Editor & Inline Diagnostics:** Edit every field of `ProjectSettings/Monocle.json` visually (with optional **Auto-run sync on change**), execute any Monocle action directly, and view/copy diagnostic reports inline without hunting through menu items or Console logs.
+
+You can also click **Open Monocle.json** (or run **Assets > Monocle > Create or Edit Config**) to edit `ProjectSettings/Monocle.json` directly (supports standard JSON as well as `//` and `/* */` JSONC comments and trailing commas).
 
 ```json
 {
@@ -113,7 +119,8 @@ All Unity menu items live under **`Assets > Monocle`**:
 | `Assets/Monocle/Initialize or Sync Style Guide` | Initializes or re-syncs the project's Unity Style Guide (`unity-modern` or `minimal`), UPM `MonocleStyle~` Style Packs, `.editorconfig`, `Monocle.globalconfig`, multi-agent rule files, and `.monocle/topology.json`. |
 | `Assets/Monocle/Configure AI Agents & Unity CLI` | Syncs `Library/Monocle/mcp/`, `agent-context.md`, workspace MCP configs (including `.zed/settings.json` `context_servers` when Zed is used), and harvested UPM skills; offers one-click `com.unity.pipeline` installation on Unity 6+. |
 | `Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode` | Always enabled. Logs a health report covering `monocle-mcp.js`, Node.js runtime, MCP config files, harvested skills, official `unity` CLI & `com.unity.pipeline`, and script compilation health. |
-| `Assets/Monocle/Monocle Preferences...` | Always enabled. Opens `Edit > Preferences > Monocle` (`MonocleStatusBanner`) displaying active IDE status, loaded plugin assemblies, and quick actions. |
+| `Assets/Monocle/Monocle Project Settings...` | Always enabled. Opens `Edit > Project Settings > Monocle` (`MonocleProjectSettingsProvider`) with the live project health & installation matrix, pending re-run detector, action runner, inline diagnostics, and visual `ProjectSettings/Monocle.json` editor. |
+| `Assets/Monocle/Monocle Preferences...` | Always enabled. Opens `Edit > Preferences > Monocle` (`MonocleStatusBanner`) displaying active IDE status, loaded plugin assemblies, quick actions, and a shortcut to `Project Settings > Monocle`. |
 
 ---
 

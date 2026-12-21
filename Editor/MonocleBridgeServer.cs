@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -64,6 +65,22 @@ namespace MoritzWundke.Monocle.Editor
             {
                 _testProvider = value;
                 BroadcastStateSnapshot();
+            }
+        }
+
+        internal static bool IsRunning => _isRunning;
+        internal static int Port => _port;
+        internal static int ConnectedClientCount => ActiveClients.Values.Count(c => c.Authenticated);
+
+        internal static void ApplyBridgeSetting(bool enabled)
+        {
+            if (!MonocleIdeRouter.IsEnabled || !enabled)
+            {
+                StopServer(reason: enabled ? "dormant" : "disabled", removeBridgeFile: true);
+            }
+            else
+            {
+                StartServer();
             }
         }
 
