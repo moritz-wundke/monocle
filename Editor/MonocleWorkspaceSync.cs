@@ -18,9 +18,6 @@ namespace MoritzWundke.Monocle.Editor
     [InitializeOnLoad]
     public sealed class MonocleWorkspaceSync : AssetPostprocessor
     {
-        private const string ManagedTagPrefix = "[UPM] ";
-        private const string LegacyRepoTagPrefix = "[UPM-Git] ";
-        private const string UnityAttachConfigName = "Attach to Unity Editor";
         private const string ConfigRelativePath = "ProjectSettings/Monocle.json";
         private const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
         private const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
@@ -125,18 +122,22 @@ namespace MoritzWundke.Monocle.Editor
             Events.registeredPackages += OnRegisteredPackages;
             EditorApplication.delayCall += () =>
             {
+                if (!MonocleIdeRouter.IsEnabled) return;
                 SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
             };
         }
 
         private static void OnRegisteredPackages(PackageRegistrationEventArgs args)
         {
+            if (!MonocleIdeRouter.IsEnabled) return;
+
             if ((args.added != null && args.added.Count > 0) ||
                 (args.removed != null && args.removed.Count > 0) ||
                 (args.changedTo != null && args.changedTo.Count > 0))
             {
                 EditorApplication.delayCall += () =>
                 {
+                    if (!MonocleIdeRouter.IsEnabled) return;
                     SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
                 };
             }
@@ -144,6 +145,7 @@ namespace MoritzWundke.Monocle.Editor
 
         public static string OnGeneratedSlnSolution(string path, string content)
         {
+            if (!MonocleIdeRouter.IsEnabled) return content;
             SyncIfAutoEnabled(slnPathOverride: path, slnContentOverride: content);
             return content;
         }
@@ -152,6 +154,7 @@ namespace MoritzWundke.Monocle.Editor
         {
             try
             {
+                if (!MonocleIdeRouter.IsEnabled) return content;
                 if (string.IsNullOrEmpty(content)) return content;
                 string projectRoot = GetProjectRoot();
                 SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: false);
@@ -166,11 +169,14 @@ namespace MoritzWundke.Monocle.Editor
 
         public static void OnGeneratedCSProjectFiles()
         {
+            if (!MonocleIdeRouter.IsEnabled) return;
             SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
         }
 
         private static void SyncIfAutoEnabled(string slnPathOverride, string slnContentOverride)
         {
+            if (!MonocleIdeRouter.IsEnabled) return;
+
             try
             {
                 string projectRoot = GetProjectRoot();
@@ -182,7 +188,7 @@ namespace MoritzWundke.Monocle.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Monocle] Failed to sync .code-workspace: {ex.Message}");
+                Debug.LogWarning($"[Monocle] Failed to sync IDE workspace: {ex.Message}");
             }
         }
 
@@ -192,7 +198,24 @@ namespace MoritzWundke.Monocle.Editor
             SyncWorkspace(silent: false, slnPathOverride: null, slnContentOverride: null);
         }
 
-        [MenuItem("Assets/Monocle/Create or Edit Config", priority = 1051)]
+        [MenuItem("Assets/Monocle/Sync Workspace Now", true)]
+        private static bool ValidateSyncWorkspaceMenu() =>
+            MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.WorkspaceSync);
+
+        [MenuItem("Assets/Monocle/Open Workspace in IDE", priority = 1051)]
+        public static void OpenWorkspaceInIdeMenu()
+        {
+            if (!MonocleIdeRouter.RequestOpenProject())
+            {
+                Debug.LogWarning("[Monocle] Could not launch configured External Script Editor. Check Edit > Preferences > External Tools.");
+            }
+        }
+
+        [MenuItem("Assets/Monocle/Open Workspace in IDE", true)]
+        private static bool ValidateOpenWorkspaceInIdeMenu() =>
+            MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.MultiRootCliOpen);
+
+        [MenuItem("Assets/Monocle/Create or Edit Config", priority = 1052)]
         public static void CreateOrEditConfigMenu()
         {
             string projectRoot = GetProjectRoot();
@@ -201,46 +224,23 @@ namespace MoritzWundke.Monocle.Editor
             EditorUtility.OpenWithDefaultApp(fullConfigPath);
         }
 
-        [MenuItem("Assets/Monocle/Install or Update IDE Extension", priority = 1053)]
+        [MenuItem("Assets/Monocle/Install or Update IDE Extension", priority = 1054)]
         public static void InstallVsCodeExtensionMenu()
         {
-            try
+            if (MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension))
             {
-                string projectRoot = GetProjectRoot();
-                UnityEditor.PackageManager.PackageInfo monoclePkg = UnityEditor.PackageManager.PackageInfo
-                    .GetAllRegisteredPackages()
-                    .FirstOrDefault(p => p.name == "com.moritzwundke.monocle");
-
-                string extSourceDir = monoclePkg != null && !string.IsNullOrEmpty(monoclePkg.resolvedPath)
-                    ? Path.Combine(monoclePkg.resolvedPath, "VSCodeExtension~")
-                    : Path.Combine(projectRoot, "Packages", "com.moritzwundke.monocle", "VSCodeExtension~");
-
-                if (!Directory.Exists(extSourceDir))
-                {
-                    Debug.LogWarning($"[Monocle] Could not find VSCodeExtension~ directory at '{extSourceDir}'.");
-                    return;
-                }
-
-                string vsixPath = BuildVsixArchive(projectRoot, extSourceDir, out string extVersion);
-                var installedTargets = TryInstallVsixIntoEditors(vsixPath);
-
-                if (installedTargets.Count > 0)
-                {
-                    Debug.Log($"[Monocle] Installed monocle-vscode v{extVersion} into: {string.Join(", ", installedTargets)}. Run 'Developer: Reload Window' in your editor to activate.");
-                }
-                else
-                {
-                    EditorUtility.RevealInFinder(vsixPath);
-                    Debug.Log($"[Monocle] Built '{vsixPath}' (v{extVersion}). In your IDE, run 'Extensions: Install from VSIX...' and select this file.");
-                }
+                MonocleIdeRouter.RequestExtensionInstall();
+                return;
             }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[Monocle] Failed to package/install IDE extension: {ex.Message}");
-            }
+
+            Debug.Log("[Monocle] Companion .vsix extension applies only to VSIX-compatible editors (VS Code, RSCode, Cursor, Windsurf, Antigravity, GrokCode, VSCodium).");
         }
 
-        [MenuItem("Assets/Monocle/Install or Update Unity Roslyn Analyzers", priority = 1055)]
+        [MenuItem("Assets/Monocle/Install or Update IDE Extension", true)]
+        private static bool ValidateInstallVsCodeExtensionMenu() =>
+            MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension);
+
+        [MenuItem("Assets/Monocle/Install or Update Unity Roslyn Analyzers", priority = 1056)]
         public static void InstallUnityAnalyzersMenu()
         {
             string projectRoot = GetProjectRoot();
@@ -261,6 +261,15 @@ namespace MoritzWundke.Monocle.Editor
             {
                 Debug.LogWarning($"[Monocle] Failed to install Microsoft.Unity.Analyzers: {error}");
             }
+        }
+
+        [MenuItem("Assets/Monocle/Install or Update Unity Roslyn Analyzers", true)]
+        private static bool ValidateInstallUnityAnalyzersMenu() => MonocleIdeRouter.IsEnabled;
+
+        [MenuItem("Assets/Monocle/Monocle Preferences...", priority = 1080)]
+        public static void OpenMonoclePreferencesMenu()
+        {
+            SettingsService.OpenUserPreferences("Preferences/Monocle");
         }
 
         internal static bool TryDownloadUnityAnalyzers(string projectRoot, out string installedVersion, out string error)
@@ -341,29 +350,46 @@ namespace MoritzWundke.Monocle.Editor
             }
         }
 
-        [MenuItem("Assets/Monocle/Diagnose Solution & C# Dev Kit", priority = 1052)]
+        [MenuItem("Assets/Monocle/Diagnose Solution & IDE Integration", priority = 1053)]
         public static void DiagnoseSlnMenu()
         {
+            MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
             string projectRoot = GetProjectRoot();
             string slnPath = ResolveSolutionFilePath(projectRoot);
             string slnFileName = Path.GetFileName(slnPath);
+            IMonocleIdeBackend activeBackend = MonocleIdeRouter.CurrentBackend ?? DormantIdeBackend.Instance;
+            MonocleEditorTarget target = MonocleIdeRouter.CurrentTarget;
 
             var report = new StringBuilder();
-            report.AppendLine("[Monocle] C# Dev Kit & Solution Diagnostic Report:");
+            report.AppendLine("[Monocle] IDE Integration & Solution Diagnostic Report:");
+            report.AppendLine($"  - Configured External Editor: {(target.IsEmpty ? "Open by file extension (Unity Internal)" : target.RawInstallationPath)}");
+            report.AppendLine($"  - Active Monocle IDE Module: {activeBackend.DisplayName} [{activeBackend.Id}] (Assembly: {activeBackend.GetType().Assembly.GetName().Name})");
+            report.AppendLine($"  - Discovered IDE Modules ({MonocleIdeRouter.RegisteredBackends.Count}): {string.Join(", ", MonocleIdeRouter.RegisteredBackends.Select(b => $"{b.Id} (p={b.Priority})"))}");
 
-            // 1. Check Visual Studio Editor package (required for VS Code C# Dev Kit in Unity 2022+/6)
+            if (!MonocleIdeRouter.IsEnabled)
+            {
+                activeBackend.AppendIdeDiagnostics(target, projectRoot, report);
+                Debug.Log(report.ToString());
+                return;
+            }
+
+            // 1. Check Visual Studio Editor package (drives SDK-style .csproj generation for VS Code, RSCode, and Zed)
             UnityEditor.PackageManager.PackageInfo[] allPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
             UnityEditor.PackageManager.PackageInfo vsPkg = allPackages.FirstOrDefault(p => p.name == "com.unity.ide.visualstudio");
             UnityEditor.PackageManager.PackageInfo oldVsCodePkg = allPackages.FirstOrDefault(p => p.name == "com.unity.ide.vscode");
 
-            if (oldVsCodePkg != null)
+            if (oldVsCodePkg != null && MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CSharpDevKitDiagnostics))
             {
                 report.AppendLine($"  - WARNING: Deprecated 'com.unity.ide.vscode' ({oldVsCodePkg.version}) is installed. Remove it and use 'com.unity.ide.visualstudio' (2.0.22+) for C# Dev Kit.");
+            }
+            else if (oldVsCodePkg != null)
+            {
+                report.AppendLine($"  - WARNING: Deprecated 'com.unity.ide.vscode' ({oldVsCodePkg.version}) is installed. Prefer 'com.unity.ide.visualstudio' (2.0.20+) for modern SDK-style .csproj files.");
             }
 
             if (vsPkg == null)
             {
-                report.AppendLine("  - ERROR: 'com.unity.ide.visualstudio' is NOT installed. Install it via Package Manager so Unity generates modern SDK-style .csproj files.");
+                report.AppendLine("  - ERROR: 'com.unity.ide.visualstudio' is NOT installed. Install it via Package Manager so Unity generates modern SDK-style .csproj files for Roslyn.");
             }
             else
             {
@@ -413,14 +439,29 @@ namespace MoritzWundke.Monocle.Editor
                 }
             }
 
+            // 3. Append active IDE backend diagnostics (C# Dev Kit, RSCode Open VSX, Zed .zed/ configs, or third-party module)
+            MonocleIdeRouter.TryInvoke(
+                activeBackend,
+                b => b.AppendIdeDiagnostics(target, projectRoot, report),
+                "AppendIdeDiagnostics");
+
             Debug.Log(report.ToString());
         }
 
         public static void SyncWorkspace(bool silent, string slnPathOverride, string slnContentOverride)
         {
+            MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
+            if (!MonocleIdeRouter.IsEnabled)
+            {
+                if (!silent)
+                {
+                    Debug.Log("[Monocle] Workspace sync skipped: Monocle is paused because an unsupported External Script Editor is selected.");
+                }
+                return;
+            }
+
             string projectRoot = GetProjectRoot();
             string projectName = Path.GetFileName(projectRoot);
-            string workspacePath = Path.Combine(projectRoot, $"{projectName}.code-workspace");
             string upmIndexPath = Path.Combine(projectRoot, UpmIndexRelativePath);
 
             string packageCacheRoot = NormalizePath(Path.Combine(projectRoot, "Library", "PackageCache"));
@@ -432,50 +473,8 @@ namespace MoritzWundke.Monocle.Editor
                 : string.Empty;
 
             SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: !silent);
-            Dictionary<string, object> rootObj = LoadExistingWorkspace(workspacePath);
 
-            // 1. Build folder list: Unity Host + preserved user folders + synced external Local (and optional Embedded) UPM packages
-            // Legacy [UPM-Git] entries are intentionally stripped and replaced by headless Git repository registration.
-            var finalFolders = new List<Dictionary<string, object>>
-            {
-                new Dictionary<string, object>
-                {
-                    ["name"] = $"{projectName} (Unity)",
-                    ["path"] = "."
-                }
-            };
-
-            var seenPaths = new HashSet<string>(PathStringComparer) { "." };
-
-            if (rootObj.TryGetValue("folders", out object existingFoldersObj) && existingFoldersObj is List<object> existingFolders)
-            {
-                foreach (object item in existingFolders)
-                {
-                    if (item is not Dictionary<string, object> folderDict) continue;
-                    string pathVal = folderDict.TryGetValue("path", out object p) ? p?.ToString() ?? "" : "";
-                    string nameVal = folderDict.TryGetValue("name", out object n) ? n?.ToString() ?? "" : "";
-
-                    if (string.IsNullOrWhiteSpace(pathVal) || pathVal == ".") continue;
-
-                    if (nameVal.StartsWith(ManagedTagPrefix, StringComparison.Ordinal) ||
-                        nameVal.StartsWith(LegacyRepoTagPrefix, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    string osAdjustedPath = pathVal
-                        .Replace('\\', Path.DirectorySeparatorChar)
-                        .Replace('/', Path.DirectorySeparatorChar);
-                    string normRel = ToWorkspaceRelativePath(projectRoot, Path.GetFullPath(Path.Combine(projectRoot, osAdjustedPath)));
-                    if (seenPaths.Add(normRel))
-                    {
-                        folderDict["path"] = normRel;
-                        finalFolders.Add(folderDict);
-                    }
-                }
-            }
-
-            // 2. Discover ALL UPM packages for UPM Vision index, and mount writable Local (plus optional Embedded) packages in .code-workspace
+            // 1. Discover ALL UPM packages & project assemblies for the shared UPM Vision index and IDE sync context
             UnityEditor.PackageManager.PackageInfo[] packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
             Array.Sort(packages, (a, b) =>
             {
@@ -495,7 +494,8 @@ namespace MoritzWundke.Monocle.Editor
             var gitReposToRegister = new HashSet<string>(PathStringComparer);
             var indexPackageEntries = new List<object>(packages.Length);
             var allAssemblyEntries = new List<object>();
-            var mountedPackages = new List<(Dictionary<string, object> folder, bool isReadOnly, bool isDirect, string displayName, string name)>();
+            var mountedPackages = new List<MonocleMountedPackage>();
+            var seenRelMountPaths = new HashSet<string>(PathStringComparer) { "." };
 
             // Discover project assemblies inside Assets/ (skipping Unity-ignored *~ and .* folders)
             string assetsRoot = NormalizePath(Application.dataPath);
@@ -576,7 +576,6 @@ namespace MoritzWundke.Monocle.Editor
                     }
                 }
 
-                // Serialize dependencies for expandable Dependencies node in UPM Vision
                 var depList = new List<object>();
                 if (pkg.dependencies != null)
                 {
@@ -613,8 +612,6 @@ namespace MoritzWundke.Monocle.Editor
                     ["assemblies"] = pkgAssemblyEntries
                 });
 
-                // Decide whether to mount as a top-level folder in .code-workspace so it appears in
-                // Workspace Explorer and is indexed by Quick Open (Ctrl+P) & Find in Files (Ctrl+Shift+F).
                 bool shouldMountEditable =
                     !isReadOnly &&
                     (pkg.source == PackageSource.Local || (config.includeEmbeddedPackages && pkg.source == PackageSource.Embedded));
@@ -628,94 +625,31 @@ namespace MoritzWundke.Monocle.Editor
                 if ((shouldMountEditable || shouldMountReadOnly) && !IsPackageExcluded(pkg.name, config.excludedPackages))
                 {
                     string pkgRelPath = ToWorkspaceRelativePath(projectRoot, resolvedFullPath);
-                    if (seenPaths.Add(pkgRelPath))
+                    if (seenRelMountPaths.Add(pkgRelPath))
                     {
-                        string folderPrefix = isReadOnly ? $"{ManagedTagPrefix}🔒 " : ManagedTagPrefix;
-                        mountedPackages.Add((
-                            new Dictionary<string, object>
-                            {
-                                ["name"] = $"{folderPrefix}{displayName} ({pkg.name})",
-                                ["path"] = pkgRelPath
-                            },
+                        bool isExternal = !IsPathInside(resolvedFullPath, projectRoot);
+                        mountedPackages.Add(new MonocleMountedPackage(
+                            pkg.name,
+                            displayName,
+                            resolvedFullPath,
+                            pkgRelPath,
                             isReadOnly,
                             pkg.isDirectDependency,
-                            displayName,
-                            pkg.name
-                        ));
+                            isExternal));
                     }
                 }
             }
 
             mountedPackages.Sort((a, b) =>
             {
-                if (a.isReadOnly != b.isReadOnly) return a.isReadOnly ? 1 : -1;
-                if (a.isDirect != b.isDirect) return a.isDirect ? -1 : 1;
-                int cmp = string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase);
-                return cmp != 0 ? cmp : string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
+                if (a.IsReadOnly != b.IsReadOnly) return a.IsReadOnly ? 1 : -1;
+                if (a.IsDirectDependency != b.IsDirectDependency) return a.IsDirectDependency ? -1 : 1;
+                int cmp = string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+                return cmp != 0 ? cmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
             });
 
-            foreach (var entry in mountedPackages)
-            {
-                finalFolders.Add(entry.folder);
-            }
-
-            rootObj["folders"] = finalFolders.Cast<object>().ToList();
-
-            // 3. Preserve custom settings while configuring C# Dev Kit, Git discovery (depth 2 + open editors + parent repos), and read-only UPM protection
-            if (!rootObj.TryGetValue("settings", out object settingsObj) || settingsObj is not Dictionary<string, object> settings)
-            {
-                settings = new Dictionary<string, object>();
-                rootObj["settings"] = settings;
-            }
-
-            settings["dotnet.defaultSolution"] = slnFileName;
-
-            // Upgrade legacy "subFolders" setting to true so VS Code scans both subfolders and parent folders of open editors
-            if (!settings.TryGetValue("git.autoRepositoryDetection", out object autoDetectVal) ||
-                string.Equals(autoDetectVal?.ToString(), "subFolders", StringComparison.OrdinalIgnoreCase))
-            {
-                settings["git.autoRepositoryDetection"] = true;
-            }
-            if (!settings.ContainsKey("git.repositoryScanMaxDepth"))
-            {
-                settings["git.repositoryScanMaxDepth"] = 2L;
-            }
-            if (!settings.ContainsKey("git.repositoryScanIgnoredFolders"))
-            {
-                settings["git.repositoryScanIgnoredFolders"] = new List<object>
-                {
-                    "node_modules",
-                    "Library",
-                    "Temp",
-                    "Logs",
-                    "obj"
-                };
-            }
-            if (config.registerGitRepositories && !settings.ContainsKey("git.openRepositoryInParentFolders"))
-            {
-                settings["git.openRepositoryInParentFolders"] = "always";
-            }
-            if (config.enforceReadOnlyPackages)
-            {
-                ConfigureReadOnlySettings(settings);
-            }
-            ConfigureWorkspaceExcludeSettings(settings);
-
-            // 4. Inject Unity Attach debugger configuration if enabled and not already present
-            if (config.injectUnityAttachLaunchConfig)
-            {
-                EnsureUnityLaunchConfig(rootObj);
-            }
-
-            // 5. Write .code-workspace and Library/Monocle/upm-packages.json only when content changed
-            string serializedWorkspace = MiniJson.Serialize(rootObj, pretty: true) + "\n";
-            bool workspaceChanged = !File.Exists(workspacePath) || File.ReadAllText(workspacePath, Encoding.UTF8) != serializedWorkspace;
-            if (workspaceChanged)
-            {
-                File.WriteAllText(workspacePath, serializedWorkspace, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            }
-
-            var sortedGitRepos = gitReposToRegister.OrderBy(r => r, StringComparer.OrdinalIgnoreCase).Cast<object>().ToList();
+            // 2. Write Library/Monocle/upm-packages.json only when content changed
+            var sortedGitRepos = gitReposToRegister.OrderBy(r => r, StringComparer.OrdinalIgnoreCase).ToList();
             var indexRootObj = new Dictionary<string, object>
             {
                 ["schemaVersion"] = 2,
@@ -726,19 +660,41 @@ namespace MoritzWundke.Monocle.Editor
                 ["editorContentsPath"] = !string.IsNullOrEmpty(editorContentsRoot) && Directory.Exists(editorContentsRoot) ? editorContentsRoot : null,
                 ["editorBuiltInPackagesPath"] = Directory.Exists(builtInPackagesRoot) ? builtInPackagesRoot : null,
                 ["hasUnityAnalyzers"] = File.Exists(Path.Combine(projectRoot, AnalyzerDllRelativePath)),
-                ["gitRepositories"] = sortedGitRepos,
+                ["gitRepositories"] = sortedGitRepos.Cast<object>().ToList(),
                 ["packages"] = indexPackageEntries,
                 ["assemblies"] = allAssemblyEntries
             };
 
             string serializedIndex = MiniJson.Serialize(indexRootObj, pretty: true) + "\n";
-            bool indexChanged = !File.Exists(upmIndexPath) || File.ReadAllText(upmIndexPath, Encoding.UTF8) != serializedIndex;
-            if (indexChanged)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(upmIndexPath)!);
-                File.WriteAllText(upmIndexPath, serializedIndex, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            }
+            bool indexChanged = WriteTextIfChanged(upmIndexPath, serializedIndex);
 
+            // 3. Delegate IDE-specific workspace / configuration generation to the active IMonocleIdeBackend
+            bool includeUnityCliMcp = config.enableAgentIntegration &&
+                                      config.autoConfigureMcp &&
+                                      MonocleAgentSync.ShouldIncludeUnityCliMcp(config, packages);
+
+            var syncContext = new MonocleSyncContext(
+                target: MonocleIdeRouter.CurrentTarget,
+                projectRoot: projectRoot,
+                projectName: projectName,
+                solutionPath: slnPath,
+                solutionFileName: slnFileName,
+                isManualSync: !silent,
+                silent: silent,
+                injectUnityAttachLaunchConfig: config.injectUnityAttachLaunchConfig,
+                enforceReadOnlyPackages: config.enforceReadOnlyPackages,
+                registerGitRepositories: config.registerGitRepositories,
+                enableAgentIntegration: config.enableAgentIntegration,
+                autoConfigureMcp: config.autoConfigureMcp,
+                includeUnityCliMcp: includeUnityCliMcp,
+                mcpEntryRelativePath: "Library/Monocle/mcp/monocle-mcp.js",
+                upmIndexRelativePath: UpmIndexRelativePath,
+                mountedPackages: mountedPackages,
+                gitRepositories: sortedGitRepos);
+
+            bool workspaceChanged = MonocleIdeRouter.RequestSyncBackendWithContext(syncContext, out string ideSummary);
+
+            // 4. Sync Style Guides & Universal Agent Environment
             try
             {
                 MonocleStyleSync.SyncStyleGuideFromWorkspaceSync(
@@ -780,9 +736,12 @@ namespace MoritzWundke.Monocle.Editor
 
             if (!silent)
             {
+                string backendSummary = !string.IsNullOrWhiteSpace(ideSummary)
+                    ? ideSummary
+                    : MonocleIdeRouter.CurrentBackend.DisplayName;
                 Debug.Log(workspaceChanged || indexChanged
-                    ? $"[Monocle] Synced {Path.GetFileName(workspacePath)} ({finalFolders.Count} workspace folders) and UPM index ({indexPackageEntries.Count} packages, {sortedGitRepos.Count} git repos, solution: {slnFileName})."
-                    : $"[Monocle] {Path.GetFileName(workspacePath)} and UPM index ({indexPackageEntries.Count} packages) are already up to date.");
+                    ? $"[Monocle] Synced {backendSummary} and UPM index ({indexPackageEntries.Count} packages, {sortedGitRepos.Count} git repos, solution: {slnFileName})."
+                    : $"[Monocle] {backendSummary} and UPM index ({indexPackageEntries.Count} packages) are already up to date.");
             }
 
             if (missingCsprojWarnings > 0)
@@ -840,66 +799,6 @@ namespace MoritzWundke.Monocle.Editor
                 ? normParent
                 : normParent + Path.DirectorySeparatorChar;
             return normCandidate.StartsWith(prefix, PathStringComparison);
-        }
-
-        private static void ConfigureReadOnlySettings(Dictionary<string, object> settings)
-        {
-            if (!settings.TryGetValue("files.readonlyInclude", out object includeObj) ||
-                includeObj is not Dictionary<string, object> readonlyInclude)
-            {
-                readonlyInclude = new Dictionary<string, object>();
-                settings["files.readonlyInclude"] = readonlyInclude;
-            }
-
-            // Prune machine-specific BuiltInPackages paths from previous syncs in favor of the OS-portable glob
-            var staleIncludeKeys = readonlyInclude.Keys
-                .Where(k => !string.Equals(k, "**/Resources/PackageManager/BuiltInPackages/**", StringComparison.Ordinal) &&
-                            k.IndexOf("/Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0)
-                .ToList();
-            foreach (string stale in staleIncludeKeys)
-            {
-                readonlyInclude.Remove(stale);
-            }
-
-            readonlyInclude["**/Library/PackageCache/**"] = true;
-            readonlyInclude["**/Resources/PackageManager/BuiltInPackages/**"] = true;
-
-            if (!settings.TryGetValue("files.readonlyExclude", out object excludeObj) ||
-                excludeObj is not Dictionary<string, object> readonlyExclude)
-            {
-                readonlyExclude = new Dictionary<string, object>();
-                settings["files.readonlyExclude"] = readonlyExclude;
-            }
-
-            readonlyExclude["**/Packages/**"] = true;
-        }
-
-        private static void ConfigureWorkspaceExcludeSettings(Dictionary<string, object> settings)
-        {
-            if (!settings.TryGetValue("files.exclude", out object filesExcludeObj) ||
-                filesExcludeObj is not Dictionary<string, object> filesExclude)
-            {
-                filesExclude = new Dictionary<string, object>();
-                settings["files.exclude"] = filesExclude;
-            }
-
-            if (!filesExclude.ContainsKey("**/*.meta")) filesExclude["**/*.meta"] = true;
-            if (!filesExclude.ContainsKey("**/.DS_Store")) filesExclude["**/.DS_Store"] = true;
-            if (!filesExclude.ContainsKey("**/node_modules")) filesExclude["**/node_modules"] = true;
-            if (!filesExclude.ContainsKey("**/.docusaurus")) filesExclude["**/.docusaurus"] = true;
-
-            if (!settings.TryGetValue("search.exclude", out object searchExcludeObj) ||
-                searchExcludeObj is not Dictionary<string, object> searchExclude)
-            {
-                searchExclude = new Dictionary<string, object>();
-                settings["search.exclude"] = searchExclude;
-            }
-
-            if (!searchExclude.ContainsKey("**/*.meta")) searchExclude["**/*.meta"] = true;
-            if (!searchExclude.ContainsKey("**/node_modules")) searchExclude["**/node_modules"] = true;
-            if (!searchExclude.ContainsKey("**/.docusaurus")) searchExclude["**/.docusaurus"] = true;
-            if (!searchExclude.ContainsKey("**/Documentation~/build")) searchExclude["**/Documentation~/build"] = true;
-            if (!searchExclude.ContainsKey("**/package-lock.json")) searchExclude["**/package-lock.json"] = true;
         }
 
         private static string ResolveSolutionFilePath(string projectRoot)
@@ -1130,39 +1029,6 @@ namespace MoritzWundke.Monocle.Editor
             return Path.GetFileNameWithoutExtension(asmdefPath);
         }
 
-        private static void EnsureUnityLaunchConfig(Dictionary<string, object> rootObj)
-        {
-            if (!rootObj.TryGetValue("launch", out object launchObj) || launchObj is not Dictionary<string, object> launch)
-            {
-                launch = new Dictionary<string, object>
-                {
-                    ["version"] = "0.2.0",
-                    ["configurations"] = new List<object>()
-                };
-                rootObj["launch"] = launch;
-            }
-
-            if (!launch.TryGetValue("configurations", out object configsObj) || configsObj is not List<object> configs)
-            {
-                configs = new List<object>();
-                launch["configurations"] = configs;
-            }
-
-            bool alreadyHasUnityAttach = configs.OfType<Dictionary<string, object>>().Any(c =>
-                (c.TryGetValue("type", out object t) && string.Equals(t?.ToString(), "vstuc", StringComparison.OrdinalIgnoreCase)) ||
-                (c.TryGetValue("name", out object n) && string.Equals(n?.ToString(), UnityAttachConfigName, StringComparison.OrdinalIgnoreCase)));
-
-            if (!alreadyHasUnityAttach)
-            {
-                configs.Insert(0, new Dictionary<string, object>
-                {
-                    ["name"] = UnityAttachConfigName,
-                    ["type"] = "vstuc",
-                    ["request"] = "attach"
-                });
-            }
-        }
-
         private static bool IsPackageExcluded(string packageName, List<string> excludedPatterns)
         {
             if (excludedPatterns == null || excludedPatterns.Count == 0) return false;
@@ -1248,22 +1114,65 @@ namespace MoritzWundke.Monocle.Editor
             return defaultConfig;
         }
 
-        private static Dictionary<string, object> LoadExistingWorkspace(string workspacePath)
+        internal static bool WriteTextIfChanged(string path, string content)
         {
-            if (!File.Exists(workspacePath)) return new Dictionary<string, object>();
+            if (File.Exists(path) && string.Equals(File.ReadAllText(path, Encoding.UTF8), content, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            return true;
+        }
+
+        internal static Dictionary<string, object> LoadExistingJsonObject(string filePath, bool backupOnParseError = true)
+        {
+            if (!File.Exists(filePath)) return new Dictionary<string, object>();
 
             try
             {
-                string raw = StripJsonComments(File.ReadAllText(workspacePath, Encoding.UTF8));
+                string raw = StripJsonComments(File.ReadAllText(filePath, Encoding.UTF8));
+                if (string.IsNullOrWhiteSpace(raw)) return new Dictionary<string, object>();
                 if (MiniJson.Deserialize(raw) is Dictionary<string, object> parsed) return parsed;
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Monocle] Existing .code-workspace could not be parsed; backing up to .bak ({ex.Message})");
-                File.Copy(workspacePath, workspacePath + ".bak", overwrite: true);
+                if (backupOnParseError)
+                {
+                    Debug.LogWarning($"[Monocle] Existing JSON file '{Path.GetFileName(filePath)}' could not be parsed; backing up to .bak ({ex.Message})");
+                    try { File.Copy(filePath, filePath + ".bak", overwrite: true); } catch { }
+                }
             }
 
             return new Dictionary<string, object>();
+        }
+
+        internal static List<object> LoadExistingJsonArray(string filePath, bool backupOnParseError = true)
+        {
+            if (!File.Exists(filePath)) return new List<object>();
+
+            try
+            {
+                string raw = StripJsonComments(File.ReadAllText(filePath, Encoding.UTF8));
+                if (string.IsNullOrWhiteSpace(raw)) return new List<object>();
+                if (MiniJson.Deserialize(raw) is List<object> parsed) return parsed;
+            }
+            catch (Exception ex)
+            {
+                if (backupOnParseError)
+                {
+                    Debug.LogWarning($"[Monocle] Existing JSON array '{Path.GetFileName(filePath)}' could not be parsed; backing up to .bak ({ex.Message})");
+                    try { File.Copy(filePath, filePath + ".bak", overwrite: true); } catch { }
+                }
+            }
+
+            return new List<object>();
         }
 
         private static string FindGitRepositoryRoot(string startDirectory)
@@ -1474,29 +1383,81 @@ namespace MoritzWundke.Monocle.Editor
                 .Replace("\"", "&quot;")
                 .Replace("'", "&apos;");
 
-        private static List<string> TryInstallVsixIntoEditors(string vsixPath)
+        internal static bool TryBuildVsixPackage(
+            string projectRoot,
+            out string vsixPath,
+            out string extVersion,
+            out string error)
+        {
+            vsixPath = null;
+            extVersion = null;
+            error = null;
+
+            try
+            {
+                string extSourceDir = ResolveMonocleExtensionSourceDir(projectRoot);
+                if (string.IsNullOrEmpty(extSourceDir) || !Directory.Exists(extSourceDir))
+                {
+                    error = "Could not locate VSCodeExtension~ directory in com.moritzwundke.monocle.";
+                    return false;
+                }
+
+                vsixPath = BuildVsixArchive(projectRoot, extSourceDir, out extVersion);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        internal static List<string> TryInstallVsixIntoTargetAndDetectedEditors(
+            MonocleEditorTarget target,
+            string vsixPath,
+            bool alsoInstallIntoOtherDetectedEditors)
         {
             var installed = new List<string>();
             var triedBinaries = new HashSet<string>(PathStringComparer);
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-            // 1. Check Unity's currently configured External Script Editor first (External Tools preference)
-            string configuredEditor = EditorPrefs.GetString("kScriptsDefaultApp", string.Empty);
-            string configuredCli = ResolveEditorCliFromAppPath(configuredEditor);
-            if (!string.IsNullOrEmpty(configuredCli) && triedBinaries.Add(configuredCli))
+            // 1. Prioritize the active target configured in Unity External Tools
+            if (!target.IsEmpty)
             {
-                if (TryRunCliInstall(configuredCli, vsixPath))
+                string configuredCli = ResolveEditorCliFromAppPath(target.RawInstallationPath);
+                if (!string.IsNullOrEmpty(configuredCli) && triedBinaries.Add(configuredCli))
                 {
-                    installed.Add(Path.GetFileNameWithoutExtension(configuredEditor));
+                    if (TryRunCliInstall(configuredCli, vsixPath))
+                    {
+                        string displayLabel = !string.IsNullOrEmpty(target.NormalizedBinaryName)
+                            ? target.NormalizedBinaryName
+                            : Path.GetFileNameWithoutExtension(target.RawInstallationPath);
+                        installed.Add(displayLabel);
+                    }
                 }
             }
 
-            // 2. Check standard OS-specific CLI locations for VSIX-compatible IDEs
+            if (!alsoInstallIntoOtherDetectedEditors && installed.Count > 0)
+            {
+                return installed;
+            }
+
+            // 2. Check standard OS-specific CLI locations (either as fallback for the active IDE family or broadcast sweep)
             var candidates = GetPlatformEditorCliCandidates(home);
 
             foreach (var (label, binaries) in candidates)
             {
-                if (installed.Any(i => i.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0))
+                if (!alsoInstallIntoOtherDetectedEditors && !target.IsEmpty)
+                {
+                    // When targeting only the active editor, only probe candidate paths belonging to the same IDE family
+                    bool matchesFamily =
+                        label.IndexOf(target.NormalizedBinaryName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        binaries.Any(b => string.Equals(Path.GetFileNameWithoutExtension(b), target.NormalizedBinaryName, StringComparison.OrdinalIgnoreCase));
+                    if (!matchesFamily) continue;
+                }
+
+                if (installed.Any(i => i.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       label.IndexOf(i, StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     continue;
                 }
@@ -1522,23 +1483,42 @@ namespace MoritzWundke.Monocle.Editor
             return installed;
         }
 
-        private static string ResolveEditorCliFromAppPath(string editorAppPath)
+        internal static string ResolveEditorCliFromAppPath(string editorAppPath)
         {
             if (string.IsNullOrWhiteSpace(editorAppPath)) return null;
             string trimmed = editorAppPath.Trim().Trim('"');
 
-            if (IsMacOS && trimmed.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && Directory.Exists(trimmed))
+            if (IsMacOS)
             {
-                string binDir = Path.Combine(trimmed, "Contents", "Resources", "app", "bin");
-                if (Directory.Exists(binDir))
+                int appIdx = trimmed.IndexOf(".app", StringComparison.OrdinalIgnoreCase);
+                string bundleRoot = appIdx > 0 ? trimmed.Substring(0, appIdx + 4) : trimmed;
+                if (bundleRoot.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && Directory.Exists(bundleRoot))
                 {
-                    foreach (string cliName in new[] { "antigravity", "antigravity-ide", "grokcode", "grok", "cursor", "windsurf", "codium", "code", "code-insiders" })
+                    string binDir = Path.Combine(bundleRoot, "Contents", "Resources", "app", "bin");
+                    if (Directory.Exists(binDir))
                     {
-                        string candidate = Path.Combine(binDir, cliName);
-                        if (File.Exists(candidate)) return candidate;
+                        foreach (string cliName in new[] { "rscode", "rscode-insiders", "antigravity", "antigravity-ide", "grokcode", "grok", "cursor", "windsurf", "codium", "code", "code-insiders" })
+                        {
+                            string candidate = Path.Combine(binDir, cliName);
+                            if (File.Exists(candidate)) return candidate;
+                        }
+                        string anyCli = Directory.EnumerateFiles(binDir).FirstOrDefault();
+                        if (!string.IsNullOrEmpty(anyCli)) return anyCli;
                     }
-                    string anyCli = Directory.EnumerateFiles(binDir).FirstOrDefault();
-                    if (!string.IsNullOrEmpty(anyCli)) return anyCli;
+
+                    string macOsDir = Path.Combine(bundleRoot, "Contents", "MacOS");
+                    if (Directory.Exists(macOsDir))
+                    {
+                        foreach (string macBin in new[] { "cli", "rscode", "zed", "Electron" })
+                        {
+                            string candidate = Path.Combine(macOsDir, macBin);
+                            if (File.Exists(candidate)) return candidate;
+                        }
+                    }
+                }
+                else if (File.Exists(trimmed))
+                {
+                    return trimmed;
                 }
             }
             else if (IsWindows && File.Exists(trimmed))
@@ -1549,6 +1529,8 @@ namespace MoritzWundke.Monocle.Editor
                 {
                     Path.Combine(exeDir, "bin", $"{exeStem}.cmd"),
                     Path.Combine(exeDir, "resources", "app", "bin", $"{exeStem}.cmd"),
+                    Path.Combine(exeDir, "bin", "rscode.cmd"),
+                    Path.Combine(exeDir, "rscode.exe"),
                     Path.Combine(exeDir, "bin", "antigravity.cmd"),
                     Path.Combine(exeDir, "bin", "antigravity-ide.cmd"),
                     Path.Combine(exeDir, "resources", "app", "bin", "grokcode.cmd"),
@@ -1559,13 +1541,14 @@ namespace MoritzWundke.Monocle.Editor
                     Path.Combine(exeDir, "resources", "app", "bin", "windsurf.cmd"),
                     Path.Combine(exeDir, "bin", "codium.cmd"),
                     Path.Combine(exeDir, "bin", "code.cmd"),
-                    Path.Combine(exeDir, "bin", "code-insiders.cmd")
+                    Path.Combine(exeDir, "bin", "code-insiders.cmd"),
+                    trimmed
                 })
                 {
                     if (File.Exists(relCandidate)) return relCandidate;
                 }
             }
-            else if (!IsWindows && !IsMacOS && File.Exists(trimmed))
+            else if (File.Exists(trimmed))
             {
                 return trimmed;
             }
@@ -1573,7 +1556,7 @@ namespace MoritzWundke.Monocle.Editor
             return null;
         }
 
-        private static (string label, string[] binaries)[] GetPlatformEditorCliCandidates(string home)
+        internal static (string label, string[] binaries)[] GetPlatformEditorCliCandidates(string home)
         {
             if (IsWindows)
             {
@@ -1583,6 +1566,17 @@ namespace MoritzWundke.Monocle.Editor
 
                 return new (string, string[])[]
                 {
+                    ("RSCode", new[]
+                    {
+                        Path.Combine(localAppData, "Programs", "RSCode", "bin", "rscode.cmd"),
+                        Path.Combine(localAppData, "Programs", "RSCode", "rscode.exe"),
+                        Path.Combine(progFiles, "RSCode", "bin", "rscode.cmd"),
+                        Path.Combine(progFiles, "RSCode", "rscode.exe"),
+                        Path.Combine(home, "scoop", "shims", "rscode.cmd"),
+                        Path.Combine(home, "scoop", "shims", "rscode.exe"),
+                        "rscode.cmd",
+                        "rscode.exe"
+                    }),
                     ("Antigravity", new[]
                     {
                         Path.Combine(localAppData, "Programs", "Antigravity", "bin", "antigravity.cmd"),
@@ -1632,6 +1626,17 @@ namespace MoritzWundke.Monocle.Editor
                 string userApps = Path.Combine(home, "Applications");
                 return new (string, string[])[]
                 {
+                    ("RSCode", new[]
+                    {
+                        "/Applications/RSCode.app/Contents/Resources/app/bin/rscode",
+                        "/Applications/RSCode.app/Contents/MacOS/rscode",
+                        Path.Combine(userApps, "RSCode.app", "Contents", "Resources", "app", "bin", "rscode"),
+                        Path.Combine(userApps, "RSCode.app", "Contents", "MacOS", "rscode"),
+                        "/opt/homebrew/bin/rscode",
+                        "/usr/local/bin/rscode",
+                        Path.Combine(home, ".local", "bin", "rscode"),
+                        "rscode"
+                    }),
                     ("Antigravity", new[]
                     {
                         "/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity",
@@ -1689,6 +1694,14 @@ namespace MoritzWundke.Monocle.Editor
             // Linux
             return new (string, string[])[]
             {
+                ("RSCode", new[]
+                {
+                    Path.Combine(home, ".local", "bin", "rscode"),
+                    "/usr/bin/rscode",
+                    "/usr/local/bin/rscode",
+                    "/opt/rscode/rscode",
+                    "rscode"
+                }),
                 ("Antigravity", new[]
                 {
                     "/usr/bin/antigravity-ide",
@@ -1733,6 +1746,47 @@ namespace MoritzWundke.Monocle.Editor
                     "codium"
                 })
             };
+        }
+
+        internal static bool TryLaunchDetachedProcess(string binary, string arguments, string workingDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(binary)) return false;
+
+            try
+            {
+                ProcessStartInfo psi;
+                if (IsWindows &&
+                    (binary.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                     binary.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
+                {
+                    psi = new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = $"/d /s /c \"\"{binary}\" {arguments}\"",
+                        WorkingDirectory = !string.IsNullOrEmpty(workingDirectory) ? workingDirectory : string.Empty,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                }
+                else
+                {
+                    psi = new ProcessStartInfo
+                    {
+                        FileName = binary,
+                        Arguments = arguments ?? string.Empty,
+                        WorkingDirectory = !string.IsNullOrEmpty(workingDirectory) ? workingDirectory : string.Empty,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                }
+
+                Process proc = Process.Start(psi);
+                return proc != null;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool TryRunCliInstall(string binary, string vsixPath)

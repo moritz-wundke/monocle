@@ -109,25 +109,46 @@ namespace MoritzWundke.Monocle.Editor
             EditorApplication.quitting += OnEditorQuitting;
             CompilationPipeline.compilationStarted += OnCompilationStarted;
             CompilationPipeline.compilationFinished += OnCompilationFinished;
+            MonocleIdeRouter.ActiveBackendChanged += OnActiveIdeBackendChanged;
 
             EditorApplication.delayCall += () =>
             {
-                if (MonocleWorkspaceSync.IsLiveBridgeEnabled())
+                if (MonocleIdeRouter.IsEnabled && MonocleWorkspaceSync.IsLiveBridgeEnabled())
                 {
                     StartServer();
                 }
             };
         }
 
-        [MenuItem("Assets/Monocle/Restart Live IDE Bridge", priority = 1054)]
+        private static void OnActiveIdeBackendChanged(IMonocleIdeBackend backend, MonocleEditorTarget target)
+        {
+            if (!MonocleIdeRouter.IsEnabled)
+            {
+                StopServer(reason: "dormant", removeBridgeFile: true);
+            }
+            else if (MonocleWorkspaceSync.IsLiveBridgeEnabled())
+            {
+                StartServer();
+            }
+        }
+
+        [MenuItem("Assets/Monocle/Restart Live IDE Bridge", priority = 1055)]
         public static void RestartBridgeMenu()
         {
+            if (!MonocleIdeRouter.IsEnabled)
+            {
+                Debug.Log("[Monocle] Live IDE bridge is paused because an unsupported External Script Editor is selected.");
+                return;
+            }
             StopServer(reason: "restart", removeBridgeFile: false);
             StartServer();
             Debug.Log(_isRunning
                 ? $"[Monocle] Live IDE bridge listening on 127.0.0.1:{_port}."
                 : "[Monocle] Live IDE bridge failed to start.");
         }
+
+        [MenuItem("Assets/Monocle/Restart Live IDE Bridge", true)]
+        private static bool ValidateRestartBridgeMenu() => MonocleIdeRouter.IsEnabled;
 
         public static void StartServer()
         {

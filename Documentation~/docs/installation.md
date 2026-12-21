@@ -9,8 +9,8 @@ sidebar_position: 2
 
 Monocle consists of two companion pieces that ship together in the same repository:
 
-1. **`com.moritzwundke.monocle`** — Unity Editor UPM package (`Editor/` + conditional `Editor/Testing/` NUnit adapter)
-2. **`monocle-vscode`** — Companion IDE extension & built-in `monocle-unity` MCP server for any VSIX / `.code-workspace`-compatible editor, including **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **Visual Studio Code** (bundled inside `VSCodeExtension~/`)
+1. **`com.moritzwundke.monocle`** — Unity Editor UPM package with modular `TypeCache`-discovered IDE backends (`Editor/` core, `Editor/Ide.VsCode/` for VS Code forks & **RSCode**, `Editor/Ide.Zed/` for **Zed**, and conditional `Editor/Testing/` NUnit adapter)
+2. **`monocle-vscode`** — Companion IDE extension & built-in `monocle-unity` MCP server for any VSIX / `.code-workspace`-compatible editor, including **RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **Visual Studio Code** (bundled inside `VSCodeExtension~/`; also powers **Zed**'s `monocle-unity` MCP `context_servers` and `.zed/tasks.json` workflows)
 
 ![Unity Editor Assets > Monocle menu and Solution / IDE installation report](/img/screenshots/unity-monocle-menu.png)
 
@@ -22,10 +22,13 @@ Monocle consists of two companion pieces that ship together in the same reposito
 - **Unity Project Generator Package:** `com.unity.ide.visualstudio` (`2.0.22+` recommended for modern SDK-style `.csproj` generation; remove the deprecated `com.unity.ide.vscode` package if installed)
 - **Unity Test Framework *(Optional)*:** `com.unity.test-framework` (when installed, Monocle automatically activates its EditMode & PlayMode test runner adapter via `versionDefines`)
 - **Node.js *(Optional, for `monocle-unity` MCP Server)*:** Node.js `18+` when using AI coding agents via `Library/Monocle/mcp/monocle-mcp.js`
-- **Code Editor / IDE:** Any VSIX-compatible editor supporting API `^1.85.0` (Antigravity, GrokCode, Cursor, Windsurf, VSCodium, VS Code, etc.)
+- **Code Editor / IDE:**
+  - **Full VSIX + `.code-workspace` Parity:** Any VSIX-compatible editor supporting API `^1.85.0` (**RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, **VS Code**, etc.)
+  - **Native / Headless Zed Support:** **Zed** (`zed`, `Zed.app`, `zeditor`) with Zed's official **C#** (`roslyn`) extension and optional **Unity Debugger** DAP extension
+  - **Graceful Dormant Coexistence:** Selecting Rider, Visual Studio, Vim, or Unity's internal opener automatically pauses Monocle without touching existing IDE files
 - **Recommended C# & Debugger Extensions in Your IDE:**
-  - Any Roslyn-based C# language server (**C#** / **C# Dev Kit**, **DotRush**, or **OmniSharp**)
-  - A Unity debugger extension (such as `visualstudiotoolsforunity.vstuc` or DotRush Unity debugger) if you want `F5` / Debug Test breakpoint attachment
+  - Any Roslyn-based C# language server (**C#** / **C# Dev Kit**, **DotRush** on Open VSX / RSCode, **OmniSharp**, or Zed's built-in **C# `roslyn`** extension)
+  - A Unity debugger extension (`visualstudiotoolsforunity.vstuc`, Open VSX DotRush `"type": "unity"`, or Zed's `unity-debugger` DAP extension) if you want `F5` / Debug Test breakpoint attachment
 
 ---
 
@@ -112,14 +115,14 @@ If you use a custom fork or portable editor whose CLI binary is not in a standar
 
 To ensure C# IntelliSense, Go to Definition, and debugging work across your local and embedded UPM packages:
 
-1. In Unity Editor, open **Edit > Preferences > External Tools**.
-2. Set **External Script Editor** to your preferred IDE (Antigravity, GrokCode, Cursor, Windsurf, VSCodium, Visual Studio Code, etc.).
+1. In Unity Editor, open **Edit > Preferences > External Tools** (or **Edit > Preferences > Monocle** to view the live IDE status banner and loaded plugin assemblies).
+2. Set **External Script Editor** to your preferred IDE (**RSCode** and **Zed** are auto-discovered directly in Unity's dropdown alongside **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, **Visual Studio Code**, etc.).
 3. Under **Generate .csproj files for**, enable:
    - **Embedded packages**
    - **Local packages**
 4. Click **Regenerate project files**.
 
-You can verify everything at any time by running **Assets > Monocle > Diagnose Solution & C# Dev Kit** and checking the Unity Console report.
+You can verify everything at any time by running **Assets > Monocle > Diagnose Solution & IDE Integration** and checking the Unity Console report.
 
 ---
 

@@ -103,22 +103,74 @@ All Unity menu items live under **`Assets > Monocle`**:
 
 | Menu Path | Action |
 | :--- | :--- |
-| `Assets/Monocle/Sync Workspace Now` | Immediately syncs `<ProjectName>.code-workspace`, `Library/Monocle/upm-packages.json` (v2), and AI Agent artifacts, logging a summary to the Unity Console. |
+| `Assets/Monocle/Sync Workspace Now` | Immediately syncs the active IDE backend (`.code-workspace` or `.zed/*`), `Library/Monocle/upm-packages.json` (v2), Style Guides, and AI Agent artifacts. Disabled in Dormant mode. |
+| `Assets/Monocle/Open Workspace in IDE` | Opens the multi-root workspace in the configured External Script Editor (`<Project>.code-workspace` for VS Code forks/RSCode, or `<ProjectRoot> --add <EditablePkg>...` for Zed). |
 | `Assets/Monocle/Create or Edit Config` | Creates `ProjectSettings/Monocle.json` with default values if missing and opens it in the OS default editor. |
-| `Assets/Monocle/Diagnose Solution & C# Dev Kit` | Inspects `com.unity.ide.visualstudio`, warns if deprecated `com.unity.ide.vscode` is present, checks `.slnx` / `.sln`, and verifies that every `.asmdef` inside `Local` and `Embedded` packages is linked in the solution. |
-| `Assets/Monocle/Install or Update IDE Extension` | Packages `VSCodeExtension~/` into `Temp/monocle-vscode-<version>.vsix` and installs it into Unity's configured External Script Editor as well as detected Antigravity, GrokCode, Cursor, Windsurf, VSCodium, and VS Code installations. |
+| `Assets/Monocle/Diagnose Solution & IDE Integration` | Always enabled. Reports the active `IMonocleIdeBackend` (or Dormant status), inspects `com.unity.ide.visualstudio`, checks `.slnx` / `.sln` `.asmdef` coverage, and runs IDE-specific checks (C# Dev Kit, RSCode Open VSX, or Zed `.zed/` configs). |
+| `Assets/Monocle/Install or Update IDE Extension` | Enabled for VSIX-compatible backends (`VsCodeCompatibleBackend`, `RscodeBackend`). Packages `VSCodeExtension~/` into `Temp/monocle-vscode-<version>.vsix` and installs it into the active External Script Editor. |
 | `Assets/Monocle/Restart Live IDE Bridge` | Rebinds `MonocleBridgeServer` on a fresh loopback port and updates `Library/Monocle/bridge.json`. |
 | `Assets/Monocle/Install or Update Unity Roslyn Analyzers` | Downloads the latest stable `Microsoft.Unity.Analyzers` NuGet package into `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` and regenerates `.csproj` files. |
 | `Assets/Monocle/Initialize or Sync Style Guide` | Initializes or re-syncs the project's Unity Style Guide (`unity-modern` or `minimal`), UPM `MonocleStyle~` Style Packs, `.editorconfig`, `Monocle.globalconfig`, multi-agent rule files, and `.monocle/topology.json`. |
-| `Assets/Monocle/Configure AI Agents & Unity CLI` | Syncs `Library/Monocle/mcp/`, `agent-context.md`, workspace MCP configs, and harvested UPM skills; offers one-click `com.unity.pipeline` installation on Unity 6+ and refreshes `unity skill` installs when the official `unity` CLI is detected. |
-| `Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode` | Logs a health report covering `monocle-mcp.js`, Node.js runtime, MCP config files, harvested skills, official `unity` CLI & `com.unity.pipeline`, and script compilation health. |
+| `Assets/Monocle/Configure AI Agents & Unity CLI` | Syncs `Library/Monocle/mcp/`, `agent-context.md`, workspace MCP configs (including `.zed/settings.json` `context_servers` when Zed is used), and harvested UPM skills; offers one-click `com.unity.pipeline` installation on Unity 6+. |
+| `Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode` | Always enabled. Logs a health report covering `monocle-mcp.js`, Node.js runtime, MCP config files, harvested skills, official `unity` CLI & `com.unity.pipeline`, and script compilation health. |
+| `Assets/Monocle/Monocle Preferences...` | Always enabled. Opens `Edit > Preferences > Monocle` (`MonocleStatusBanner`) displaying active IDE status, loaded plugin assemblies, and quick actions. |
 
 ---
 
-## Unity C# Editor APIs
+## Unity C# Editor APIs & Multi-Assembly IDE Plugin Architecture
 
-- **Core Assembly:** `MoritzWundke.Monocle.Editor` (`Editor/`)
+- **Core Contract & Services Assembly:** `MoritzWundke.Monocle.Editor` (`Editor/`)
+- **Built-in VS Code & RSCode Module Assembly:** `MoritzWundke.Monocle.Editor.Ide.VsCode` (`Editor/Ide.VsCode/`)
+- **Built-in Zed Module Assembly:** `MoritzWundke.Monocle.Editor.Ide.Zed` (`Editor/Ide.Zed/`)
 - **Optional Test Runner Sub-Assembly:** `MoritzWundke.Monocle.Editor.Testing` (`Editor/Testing/`, conditionally compiled via `versionDefines` when `com.unity.test-framework` is present)
+- **EditMode Unit Tests Assembly:** `MoritzWundke.Monocle.Editor.Tests` (`Tests/Editor/`, gated by `UNITY_INCLUDE_TESTS`)
+
+### Authoring a Custom IDE Plugin Assembly (`IMonocleIdeBackend`)
+
+External UPM packages or studio assemblies can add support for additional IDEs (e.g. Neovim, Helix, JetBrains Fleet) without modifying Monocle:
+
+1. Create an Editor-only `.asmdef` referencing `"MoritzWundke.Monocle.Editor"`.
+2. Implement `IMonocleIdeBackend` with a public or internal parameterless constructor. On the next domain reload, `MonocleIdeRouter` discovers it automatically via `UnityEditor.TypeCache`, orders it by `Priority` (descending) then `Id` (ascending), lists its assembly under `Preferences > Monocle > Discovered IDE Plugin Modules`, and activates it whenever Unity's External Script Editor matches `CanHandle`.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.Text;
+using MoritzWundke.Monocle.Editor;
+using Unity.CodeEditor;
+
+namespace MyStudio.Monocle.Editor.Ide.Neovim
+{
+    internal sealed class NeovimIdeBackend : IMonocleIdeBackend
+    {
+        public string Id => "neovim";
+        public string DisplayName => "Neovim (Roslyn)";
+        public int Priority => 100;
+        public MonocleIdeCapabilities Capabilities =>
+            MonocleIdeCapabilities.WorkspaceSync |
+            MonocleIdeCapabilities.ClaimsExternalCodeEditor |
+            MonocleIdeCapabilities.MultiRootCliOpen;
+
+        public bool CanHandle(MonocleEditorTarget target) =>
+            target.NormalizedBinaryName is "nvim" or "nvim-qt" or "neovide";
+
+        public IEnumerable<CodeEditor.Installation> DiscoverInstallations() => Array.Empty<CodeEditor.Installation>();
+        public void OnActivated(MonocleEditorTarget target) { }
+        public void OnDeactivated() { }
+
+        public bool SyncWorkspace(MonocleSyncContext context, out string summaryMessage)
+        {
+            summaryMessage = ".nvim.lua";
+            return false;
+        }
+
+        public bool TryOpenProject(MonocleEditorTarget target, string projectRoot, string filePath, int line, int column) => true;
+        public void InstallOrUpdateExtension(MonocleEditorTarget target, string projectRoot) { }
+        public void AppendIdeDiagnostics(MonocleEditorTarget target, string projectRoot, StringBuilder report) { }
+        public void DrawSettingsGui(MonocleEditorTarget target) { }
+    }
+}
+```
 
 ```csharp
 namespace MoritzWundke.Monocle.Editor

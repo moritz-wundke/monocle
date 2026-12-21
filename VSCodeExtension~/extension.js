@@ -1370,9 +1370,23 @@ async function resetCSharpDevKitCache() {
     if (fs.existsSync(vsDir)) {
       fs.rmSync(vsDir, { recursive: true, force: true });
     }
-    await vscode.commands.executeCommand('dotnet.restartServer');
+    const availableCommands = new Set(await vscode.commands.getCommands(true));
+    let restartedServer = false;
+    for (const restartCmd of [
+      'dotnet.restartServer',
+      'dotrush.reloadWorkspace',
+      'omnisharp.restartServer'
+    ]) {
+      if (availableCommands.has(restartCmd)) {
+        await vscode.commands.executeCommand(restartCmd);
+        restartedServer = true;
+        break;
+      }
+    }
     vscode.window.showInformationMessage(
-      'Monocle: Cleared .vs cache and restarted C# Dev Kit / Roslyn server.'
+      restartedServer
+        ? 'Monocle: Cleared .vs cache and restarted C# / Roslyn language server.'
+        : 'Monocle: Cleared .vs cache. Reload the window to refresh your C# language server.'
     );
   } catch (err) {
     vscode.window.showErrorMessage(`Monocle: Failed to clear C# cache: ${err.message}`);

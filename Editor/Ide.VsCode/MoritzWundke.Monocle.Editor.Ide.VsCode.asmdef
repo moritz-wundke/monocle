@@ -1,0 +1,18 @@
+{
+  "name": "MoritzWundke.Monocle.Editor.Ide.VsCode",
+  "rootNamespace": "MoritzWundke.Monocle.Editor.Ide.VsCode",
+  "references": [
+    "MoritzWundke.Monocle.Editor"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

@@ -422,6 +422,31 @@ function upsertVsCodeMcpFile(vscodeMcpPath, includeUnityCliMcp) {
   writeTextIfChanged(vscodeMcpPath, `${JSON.stringify(root, null, 2)}\n`);
 }
 
+function upsertZedContextServersFile(zedSettingsPath, includeUnityCliMcp) {
+  const root = readJsonSafe(zedSettingsPath) || {};
+  if (!root.context_servers || typeof root.context_servers !== 'object' || Array.isArray(root.context_servers)) {
+    root.context_servers = {};
+  }
+
+  root.context_servers['monocle-unity'] = {
+    command: 'node',
+    args: [MCP_ENTRY_REL_PATH]
+  };
+
+  if (includeUnityCliMcp) {
+    if (!root.context_servers['unity-cli'] && !root.context_servers.unity) {
+      root.context_servers['unity-cli'] = {
+        command: 'unity',
+        args: ['mcp', '--project-path', '.']
+      };
+    }
+  } else if (isMonocleManagedUnityCliEntry(root.context_servers, 'unity-cli')) {
+    delete root.context_servers['unity-cli'];
+  }
+
+  writeTextIfChanged(zedSettingsPath, `${JSON.stringify(root, null, 2)}\n`);
+}
+
 function syncMcpConfigurationFiles(projectRoot, { includeUnityCliMcp = false, appName = '', forceAllIdeConfigs = false } = {}) {
   const wired = [];
   const appLower = String(appName || '').toLowerCase();
@@ -464,18 +489,27 @@ function syncMcpConfigurationFiles(projectRoot, { includeUnityCliMcp = false, ap
     wired.push('.cursor/mcp.json');
   }
 
-  // 4. VS Code / VSCodium .vscode/mcp.json
+  // 4. VS Code / VSCodium / RSCode .vscode/mcp.json
   const vscodeDir = path.join(projectRoot, '.vscode');
   if (
     forceAllIdeConfigs ||
     fs.existsSync(vscodeDir) ||
     appLower.includes('visual studio code') ||
     appLower.includes('vscode') ||
-    appLower.includes('codium')
+    appLower.includes('codium') ||
+    appLower.includes('rscode')
   ) {
     fs.mkdirSync(vscodeDir, { recursive: true });
     upsertVsCodeMcpFile(path.join(vscodeDir, 'mcp.json'), includeUnityCliMcp);
     wired.push('.vscode/mcp.json');
+  }
+
+  // 5. Zed .zed/settings.json context_servers (when .zed/ exists or Zed is active)
+  const zedDir = path.join(projectRoot, '.zed');
+  if (fs.existsSync(zedDir) || appLower.includes('zed')) {
+    fs.mkdirSync(zedDir, { recursive: true });
+    upsertZedContextServersFile(path.join(zedDir, 'settings.json'), includeUnityCliMcp);
+    wired.push('.zed/settings.json');
   }
 
   return wired;
@@ -769,6 +803,7 @@ module.exports = {
   discoverPackageSkillDirectories,
   syncMcpRuntimeBundle,
   syncWorkspaceAndPackageSkills,
+  upsertZedContextServersFile,
   syncMcpConfigurationFiles,
   syncAgentEnvironmentOnDisk
 };

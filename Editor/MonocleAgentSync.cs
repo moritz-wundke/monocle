@@ -29,7 +29,7 @@ namespace MoritzWundke.Monocle.Editor
         private static bool _unityCliProbed;
         private static AddAndRemoveRequest _pendingPipelineInstallReq;
 
-        [MenuItem("Assets/Monocle/Configure AI Agents & Unity CLI", priority = 1057)]
+        [MenuItem("Assets/Monocle/Configure AI Agents & Unity CLI", priority = 1058)]
         public static void ConfigureAgentsMenu()
         {
             _unityCliProbed = false;
@@ -67,7 +67,10 @@ namespace MoritzWundke.Monocle.Editor
             }
         }
 
-        [MenuItem("Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode", priority = 1058)]
+        [MenuItem("Assets/Monocle/Configure AI Agents & Unity CLI", true)]
+        private static bool ValidateConfigureAgentsMenu() => MonocleIdeRouter.IsEnabled;
+
+        [MenuItem("Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode", priority = 1059)]
         public static void DiagnoseAgentsMenu()
         {
             _unityCliProbed = false;
@@ -102,13 +105,14 @@ namespace MoritzWundke.Monocle.Editor
                 ".agents/plugins/monocle-unity/mcp_config.json",
                 ".mcp.json",
                 ".cursor/mcp.json",
-                ".vscode/mcp.json"
+                ".vscode/mcp.json",
+                ".zed/settings.json"
             })
             {
                 string full = Path.Combine(projectRoot, relCfg);
                 if (File.Exists(full))
                 {
-                    report.AppendLine($"  - OK: MCP config wired at '{relCfg}'.");
+                    report.AppendLine($"  - OK: MCP / IDE config present at '{relCfg}'.");
                 }
             }
 
@@ -197,6 +201,55 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             _pendingPipelineInstallReq = null;
+        }
+
+        internal static bool ShouldIncludeUnityCliMcp(
+            MonocleWorkspaceSync.SyncConfig config,
+            UnityEditor.PackageManager.PackageInfo[] packages)
+        {
+            if (config == null || !config.autoConfigureUnityCli) return false;
+            bool hasPipeline = packages != null &&
+                               packages.Any(p => p != null && string.Equals(p.name, "com.unity.pipeline", StringComparison.Ordinal));
+            if (!hasPipeline) return false;
+            string cliPath = DetectUnityCliBinary(forceRefresh: false, out _);
+            return !string.IsNullOrEmpty(cliPath);
+        }
+
+        internal static void UpsertZedContextServersInSettingsObject(
+            Dictionary<string, object> zedSettingsRoot,
+            string mcpEntryRelativePath,
+            bool includeUnityCliMcp)
+        {
+            if (zedSettingsRoot == null) return;
+
+            if (!zedSettingsRoot.TryGetValue("context_servers", out object csObj) ||
+                csObj is not Dictionary<string, object> contextServers)
+            {
+                contextServers = new Dictionary<string, object>();
+                zedSettingsRoot["context_servers"] = contextServers;
+            }
+
+            contextServers["monocle-unity"] = new Dictionary<string, object>
+            {
+                ["command"] = "node",
+                ["args"] = new List<object> { mcpEntryRelativePath ?? McpEntryRelativePath }
+            };
+
+            if (includeUnityCliMcp)
+            {
+                if (!contextServers.ContainsKey("unity-cli") && !contextServers.ContainsKey("unity"))
+                {
+                    contextServers["unity-cli"] = new Dictionary<string, object>
+                    {
+                        ["command"] = "unity",
+                        ["args"] = new List<object> { "mcp", "--project-path", "." }
+                    };
+                }
+            }
+            else if (IsMonocleManagedUnityCliEntry(contextServers, "unity-cli"))
+            {
+                contextServers.Remove("unity-cli");
+            }
         }
 
         internal static Dictionary<string, object> SyncAgentEnvironment(
@@ -585,7 +638,8 @@ namespace MoritzWundke.Monocle.Editor
             updatedRelPaths.Add(".mcp.json");
 
             // 3. Cursor project .cursor/mcp.json (sync when .cursor/ exists, Cursor is configured editor, or forced)
-            string configuredEditor = EditorPrefs.GetString("kScriptsDefaultApp", string.Empty) ?? string.Empty;
+            string configuredEditor = MonocleIdeRouter.CurrentTarget.RawInstallationPath ?? string.Empty;
+            string normalizedBin = MonocleIdeRouter.CurrentTarget.NormalizedBinaryName ?? string.Empty;
             string cursorDir = Path.Combine(projectRoot, ".cursor");
             if (forceAllIdeConfigs ||
                 Directory.Exists(cursorDir) ||
@@ -596,16 +650,28 @@ namespace MoritzWundke.Monocle.Editor
                 updatedRelPaths.Add(".cursor/mcp.json");
             }
 
-            // 4. VS Code / Copilot project .vscode/mcp.json (uses "servers" + "${workspaceFolder}")
+            // 4. VS Code / VSCodium / RSCode project .vscode/mcp.json (uses "servers" + "${workspaceFolder}")
             string vscodeDir = Path.Combine(projectRoot, ".vscode");
             if (forceAllIdeConfigs ||
                 Directory.Exists(vscodeDir) ||
-                configuredEditor.IndexOf("code", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                configuredEditor.IndexOf("codium", StringComparison.OrdinalIgnoreCase) >= 0)
+                normalizedBin is "code" or "code-insiders" or "visual studio code" or "visual studio code - insiders" or "codium" or "vscodium" or "rscode" or "rscode-insiders")
             {
                 Directory.CreateDirectory(vscodeDir);
                 UpsertVsCodeMcpServersFile(Path.Combine(vscodeDir, "mcp.json"), includeUnityCliMcp);
                 updatedRelPaths.Add(".vscode/mcp.json");
+            }
+
+            // 5. Zed project .zed/settings.json context_servers (sync when .zed/ exists, Zed is active backend, or forced if .zed/ exists)
+            string zedDir = Path.Combine(projectRoot, ".zed");
+            if (Directory.Exists(zedDir) ||
+                string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase))
+            {
+                Directory.CreateDirectory(zedDir);
+                string zedSettingsPath = Path.Combine(zedDir, "settings.json");
+                Dictionary<string, object> zedRoot = ReadJsonObjectSafe(zedSettingsPath);
+                UpsertZedContextServersInSettingsObject(zedRoot, McpEntryRelativePath, includeUnityCliMcp);
+                WriteTextIfChanged(zedSettingsPath, MonocleWorkspaceSync.MiniJson.Serialize(zedRoot, pretty: true) + "\n");
+                updatedRelPaths.Add(".zed/settings.json");
             }
 
             return updatedRelPaths;

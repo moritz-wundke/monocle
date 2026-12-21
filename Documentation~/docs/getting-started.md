@@ -13,11 +13,18 @@ Once both the Unity package and the companion IDE extension are installed (see *
 
 ---
 
-## 1. Automatic `.code-workspace` & AI Agent Sync
+## 1. Multi-IDE Sync Driven by Unity External Tools
 
-Whenever Unity loads your project, resolves UPM packages, or regenerates C# project files, Monocle non-destructively maintains:
+Monocle automatically inspects Unity's **External Script Editor** (`Edit > Preferences > External Tools`) and routes workspace sync to the matching `IMonocleIdeBackend` module:
 
-- **`<ProjectName>.code-workspace`** at the Unity project root — safe to commit or keep local. Any custom workspace folders, custom `"settings"`, or extra `"launch"` configurations you add by hand are **preserved across syncs**.
+- **VS Code & Compatible Forks (`VsCodeCompatibleBackend`):** Non-destructively syncs `<ProjectName>.code-workspace` with multi-root `[UPM]` folders, read-only cache locks, headless Git repositories, and `vstuc` / Open VSX `unity` launch configurations.
+- **RSCode (`RscodeBackend` — Full Parity):** Auto-discovers RSCode in Unity's External Tools dropdown via `MonocleExternalCodeEditor`, keeps SDK-style `.csproj` / `.slnx` generation active, installs `monocle-vscode.vsix` into RSCode's Bun extension host, keeps configs at workspace root, and targets Open VSX Unity debugging (`type: "unity"`) without requiring proprietary Microsoft C# Dev Kit.
+- **Zed (`ZedIdeBackend` — Headless / Native):** Auto-discovers Zed in Unity's dropdown, keeps SDK-style `.csproj` / `.slnx` generation active for Zed's `roslyn` LSP, non-destructively syncs `.zed/settings.json` (`.meta` exclusions, Roslyn solution path & `monocle-unity` MCP `context_servers`), `.zed/debug.json` (`unity` DAP attach), and `.zed/tasks.json` (8 `[Monocle]` tasks for UPM, Refresh/Compile, Tests, Console, YAML Usages & Style Verification), and opens editable UPM packages as multi-root Zed worktrees (`zed <ProjectRoot> --add <LocalPkg>`).
+- **Unsupported Editors (`DormantIdeBackend`):** Switching to Rider, Visual Studio, Vim, or Unity's internal opener pauses Monocle background watchers and leaves existing `.code-workspace`, `.vscode/`, and `.zed/` files untouched on disk.
+
+Across all supported IDEs, whenever Unity loads your project, resolves UPM packages, or regenerates C# project files, Monocle non-destructively maintains:
+
+- **`<ProjectName>.code-workspace` or `.zed/*`** (depending on the active IDE backend) — safe to commit or keep local. Custom workspace folders, settings, tasks, and launch/debug configurations you add by hand are **preserved across syncs**.
 - **`Library/Monocle/upm-packages.json` (schema v2)** — authoritative UPM dependency graph, enclosing Git repository topology, and `.asmdef` assembly/GUID index across `Assets/` and all UPM packages.
 - **`Library/Monocle/bridge.json`** — live loopback IPC endpoint while Unity Editor is open.
 - **`Library/Monocle/mcp/monocle-mcp.js` & `Library/Monocle/agent-context.md`** — zero-dependency `monocle-unity` MCP server (12 tools), AI Agent UPM & assembly context map, workspace MCP configs (`.agents/plugins/monocle-unity/`, `.mcp.json`), and harvested `.agents/skills/` from UPM `Skills~/` folders.
@@ -45,7 +52,7 @@ When `injectUnityAttachLaunchConfig` is `true` in `ProjectSettings/Monocle.json`
 ### Diagnosing Solution & Resetting Roslyn Cache
 If C# IntelliSense ever shows stale red squiggles after switching branches or moving assemblies:
 
-- **In Unity Editor:** Run **Assets > Monocle > Diagnose Solution & C# Dev Kit** to verify `com.unity.ide.visualstudio`, check for deprecated `com.unity.ide.vscode`, and confirm every `Local` and `Embedded` `.asmdef` is present in `.slnx` / `.sln`.
+- **In Unity Editor:** Run **Assets > Monocle > Diagnose Solution & IDE Integration** to verify active IDE module status, `com.unity.ide.visualstudio`, Open VSX / C# Dev Kit / Zed Roslyn readiness, and confirm every `Local` and `Embedded` `.asmdef` is present in `.slnx` / `.sln`.
 - **In Your IDE:** Run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** (`monocle.resetCSharpCache`) from the Command Palette to purge stale `.vs` cache state and restart the C# language server cleanly.
 
 ---
