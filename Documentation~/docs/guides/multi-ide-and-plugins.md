@@ -71,15 +71,27 @@ flowchart LR
   Core["MoritzWundke.Monocle.Editor\n(IMonocleIdeBackend + MonocleIdeRouter)"]
   VsCode["MoritzWundke.Monocle.Editor.Ide.VsCode\n(VsCodeCompatible p=50, Rscode p=100)"]
   Zed["MoritzWundke.Monocle.Editor.Ide.Zed\n(ZedIdeBackend p=100)"]
-  Custom["MyStudio.Monocle.Editor.Ide.Neovim\n(External UPM Plugin p=100+)"]
+  Custom["MoritzWundke.Monocle.Samples.Ide.Neovim\n(Included Sample or External UPM Plugin p=100+)"]
 
   VsCode --> Core
   Zed --> Core
   Custom -. "References MoritzWundke.Monocle.Editor" .-> Core
 ```
 
-To publish support for another IDE as a standalone UPM package or internal studio assembly:
+### Complete Working Example: Included Neovim IDE Plugin Sample (`Samples~/NeovimIdePlugin`)
 
-1. Create an Editor-only `.asmdef` referencing `"MoritzWundke.Monocle.Editor"`.
-2. Add a class implementing `IMonocleIdeBackend` with a parameterless constructor (see the full C# example in **[API & Config Reference](../api-reference.md#authoring-a-custom-ide-plugin-assembly-imonocleidebackend)**).
+Monocle ships a production-ready **Neovim / Neovide / `nvim-qt` / Goneovim** plugin assembly right inside `Samples~/NeovimIdePlugin/` (`MoritzWundke.Monocle.Samples.Ide.Neovim`), built **exclusively against Monocle's public `IMonocleIdeBackend` contract**:
+
+- **Try it in 1 click:** Open **Window > Package Manager > Monocle > Samples** in Unity (or right-click `Monocle` in Monocle's **UPM Packages** tree → **Import Sample into `Assets/Samples/...`**) and import **Custom IDE Plugin — Neovim (Roslyn & Neovide)**.
+- **What `NeovimIdeBackend` does automatically on domain reload:**
+  1. Registers **Neovide**, **Neovim Qt**, **Goneovim**, and **Neovim** in **Edit > Preferences > External Tools** across macOS, Windows, and Linux, while keeping Unity's SDK-style `.csproj` and `.sln` / `.slnx` generation alive.
+  2. Non-destructively maintains a `-- BEGIN MONOCLE:NEOVIM ... -- END MONOCLE:NEOVIM` block inside `<ProjectRoot>/.nvim.lua` (loaded when `vim.o.exrc = true` + `:trust`), pinning `vim.g.roslyn_nvim_selected_solution` for [`seblyng/roslyn.nvim`](https://github.com/seblyng/roslyn.nvim), exporting editable UPM package roots (`vim.g.monocle_upm_packages`), hiding `*.meta` and `Library/` in `wildignore`, and defining `:UnityRefresh`, `:UnityPackages`, `:UnityTestsEditMode`, `:UnityTestsPlayMode`, `:UnityConsole`, and `:UnityVerifyStyle` commands backed by `monocle-mcp.js`.
+  3. Reuses a single running Neovim / Neovide window via a project RPC socket (`Temp/monocle-nvim.sock` on macOS/Linux, `\\.\pipe\monocle-nvim-<hash>` on Windows) so double-clicking scripts or Unity Console stack traces jumps instantaneously via `--server --remote-send` (`:edit <file>` + `:call cursor(line, col)`).
+
+### Packaging Your Own Standalone UPM IDE Plugin
+
+To publish support for Neovim (or another editor like Helix, Emacs, or JetBrains Fleet) as an independent UPM package:
+
+1. Create a new repository with a `package.json` depending on `"com.moritzwundke.monocle"` and copy `Samples~/NeovimIdePlugin/Editor/` as your starting template.
+2. Ensure your Editor-only `.asmdef` references `"MoritzWundke.Monocle.Editor"` and your `IMonocleIdeBackend` class has a parameterless constructor (see **[API & Config Reference](../api-reference.md#authoring-a-custom-ide-plugin-assembly-imonocleidebackend)**).
 3. On domain reload, Unity picks up your module automatically and lists its assembly under **Preferences > Monocle > Discovered IDE Plugin Modules**.

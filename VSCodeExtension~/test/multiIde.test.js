@@ -14,6 +14,10 @@ const {
   syncMcpConfigurationFiles
 } = require('../src/agent/agentSync');
 const { MonocleMcpRuntime } = require('../src/agent/mcpTools');
+const {
+  discoverPackageSamples,
+  copySampleToAssetsOnDisk
+} = require('../src/upmLifecycleActions');
 
 function createTempUnityProject(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'monocle-multi-ide-'));
@@ -194,4 +198,37 @@ test('unity_manage_upm_packages supports full embedPackageId -> unembedPackageId
   } finally {
     runtime.dispose();
   }
+});
+
+test('Monocle package.json ships importable Custom IDE Plugin — Neovim sample in Samples~/NeovimIdePlugin', (t) => {
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+
+  const samples = discoverPackageSamples({
+    name: pkgJson.name,
+    displayName: pkgJson.displayName,
+    version: pkgJson.version,
+    resolvedPath: repoRoot
+  });
+
+  const neovimSample = samples.find((s) => s.folderName === 'NeovimIdePlugin');
+  assert.ok(neovimSample, 'Expected Samples~/NeovimIdePlugin to be discoverable via package.json samples');
+  assert.match(neovimSample.displayName, /Neovim/i);
+
+  const destProject = createTempUnityProject(t);
+  const importedDir = copySampleToAssetsOnDisk(
+    destProject,
+    { name: pkgJson.name, displayName: pkgJson.displayName, version: pkgJson.version },
+    neovimSample,
+    true
+  );
+
+  assert.equal(
+    fs.existsSync(path.join(importedDir, 'Editor', 'MoritzWundke.Monocle.Samples.Ide.Neovim.asmdef')),
+    true
+  );
+  assert.equal(
+    fs.existsSync(path.join(importedDir, 'Editor', 'NeovimIdeBackend.cs')),
+    true
+  );
 });

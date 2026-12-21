@@ -127,6 +127,8 @@ All Unity menu items live under **`Assets > Monocle`**:
 
 ### Authoring a Custom IDE Plugin Assembly (`IMonocleIdeBackend`)
 
+> **Full Reference Sample Included:** Monocle ships a complete, working **Neovim / Neovide** plugin assembly inside `Samples~/NeovimIdePlugin/` (`MoritzWundke.Monocle.Samples.Ide.Neovim` — importable via **Window > Package Manager > Monocle > Samples** or Monocle's `Samples~` importer) featuring `.nvim.lua` `roslyn.nvim` solution pinning, `:UnityRefresh` / `:UnityTests*` commands, and single-instance `--server` RPC socket navigation.
+
 External UPM packages or studio assemblies can add support for additional IDEs (e.g. Neovim, Helix, JetBrains Fleet) without modifying Monocle:
 
 1. Create an Editor-only `.asmdef` referencing `"MoritzWundke.Monocle.Editor"`.

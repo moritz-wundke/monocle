@@ -13,6 +13,7 @@
     "vscode",
     "rscode",
     "zed",
+    "neovim",
     "workspace",
     "upm",
     "ide",
@@ -36,5 +37,12 @@
   },
   "bugs": {
     "url": "https://github.com/moritz-wundke/monocle/issues"
-  }
+  },
+  "samples": [
+    {
+      "displayName": "Custom IDE Plugin — Neovim (Roslyn & Neovide)",
+      "description": "Complete IMonocleIdeBackend plugin assembly adding Neovim / Neovide / nvim-qt support (.nvim.lua Roslyn solution pinning, editable UPM package paths, :UnityRefresh / :UnityTests* commands, and single-instance RPC socket navigation). Import directly or copy as a template for standalone UPM IDE plugin packages.",
+      "path": "Samples~/NeovimIdePlugin"
+    }
+  ]
 }
