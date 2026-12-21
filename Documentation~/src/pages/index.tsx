@@ -253,7 +253,7 @@ function FeaturesSection(): React.ReactElement {
 const QUICK_INSTALL_SNIPPET = `# 1. Install the Unity package via OpenUPM (or UPM Git URL):
 openupm add com.moritzwundke.monocle
 #    or in Packages/manifest.json:
-#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.7.0"
+#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.8.0"
 
 # 2. In Unity Editor, install the companion IDE extension in one click:
 #    Assets > Monocle > Install or Update IDE Extension

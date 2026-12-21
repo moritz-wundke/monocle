@@ -75,4 +75,4 @@ flowchart LR
 3. **[Getting Started](./getting-started.md)** — Understand `.code-workspace` & `.zed/` sync, `.slnx` / `.sln` C# configuration, `F5` Unity debugging, and tour every workflow.
 4. **[Usage Guides](./guides/upm-and-unity-explorer.md)** — Visual step-by-step guides with screenshots for every Monocle feature (including **[Custom IDE Plugins (`IMonocleIdeBackend`)](./guides/multi-ide-and-plugins.md)**).
 5. **[API, Settings & Commands Reference](./api-reference.md)** — Exhaustive reference for `ProjectSettings/Monocle.json`, Unity menus, C# & `IMonocleIdeBackend` APIs, MCP tools, schemas, diagnostics, and all IDE settings/commands.
-6. **[Changelog](./changelog.mdx)** — Full release history from `v0.0.1` to `v0.7.0`.
+6. **[Changelog](./changelog.mdx)** — Full release history from `v0.0.1` to `v0.8.0`.

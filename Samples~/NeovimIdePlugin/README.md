@@ -55,7 +55,7 @@ To distribute this integration across multiple projects as an independent UPM pa
      "displayName": "Monocle — Neovim IDE Plugin",
      "unity": "2021.3",
      "dependencies": {
-       "com.moritzwundke.monocle": "0.7.0"
+       "com.moritzwundke.monocle": "0.8.0"
      }
    }
    ```
