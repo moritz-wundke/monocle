@@ -87,10 +87,10 @@ Run **Assets > Monocle > Create or Edit Config** in Unity Editor to generate and
 | `enforceReadOnlyPackages` | `bool` | `true` | Inject `files.readonlyInclude` (`**/Library/PackageCache/**`, `**/Resources/PackageManager/BuiltInPackages/**`) and `files.readonlyExclude` (`**/Packages/**`) into `.code-workspace`. |
 | `injectUnityAttachLaunchConfig` | `bool` | `true` | Ensure a `vstuc` `"Attach to Unity Editor"` launch configuration exists in `.code-workspace`. |
 | `enableLiveBridge` | `bool` | `true` | Start the loopback IPC server (`MonocleBridgeServer` on `127.0.0.1`) for background `AssetDatabase.Refresh()`, Play Mode controls, live Unity Console streaming, UPM `Client` search/install, asset highlighting, and EditMode/PlayMode test execution. |
-| `enableUnityRoslynAnalyzers` | `bool` | `true` | When `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` is installed, automatically inject `<Analyzer Include="..." />` into generated `.csproj` files via `OnGeneratedCSProject`. |
+| `enableUnityRoslynAnalyzers` | `bool` | `true` | When `Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll` is installed, automatically inject `<Analyzer Include="..." />` into editable `.csproj` assemblies (`Assets/` and writable `Embedded` / `Local` UPM packages) via `OnGeneratedCSProject`. |
 | `enableAgentIntegration` | `bool` | `true` | Sync the built-in `monocle-unity` MCP server (`Library/Monocle/mcp/monocle-mcp.js`), generate `Library/Monocle/agent-context.md`, and maintain `.agents/skills/monocle-unity/SKILL.md`. |
 | `autoConfigureMcp` | `bool` | `true` | Non-destructively register `monocle-unity` in `.agents/plugins/monocle-unity/mcp_config.json`, `.mcp.json`, and (when present/active) `.cursor/mcp.json` & `.vscode/mcp.json`. |
-| `harvestPackageSkills` | `bool` | `true` | Scan installed UPM packages for `Skills~/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, or root `SKILL.md` and sync them into `.agents/skills/` with automatic cleanup when packages are removed. |
+| `harvestPackageSkills` | `bool` | `true` | Scan installed UPM packages for `Skills~/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.agent/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, or root `SKILL.md` and sync them into `.agents/skills/` with automatic cleanup when packages are removed. |
 | `autoConfigureUnityCli` | `bool` | `true` | Detect the official `unity` CLI and automatically wire `unity-cli` (`unity mcp`) alongside `monocle-unity` when `com.unity.pipeline` is installed. |
 | `excludedPackages` | `string[]` | `["com.moritzwundke.monocle"]` | Package names or trailing-wildcard prefixes (e.g. `"com.mycompany.internal.*"`) excluded from being mounted as `[UPM]` folders in `.code-workspace` and from missing-`.csproj` warnings. Excluded packages still appear in **UPM Packages**. |
 | `styleGuide` | `StyleGuideConfig` | `{ "enabled": false, "autoActivateOnStylePack": true, "preset": "unity-modern", ... }` | Configures built-in C# style presets, UPM `MonocleStyle~` Style Pack inheritance, editable-only Roslyn `.csproj` & `Monocle.globalconfig` injection, multi-agent rule fan-out (`AGENTS.md`, `CLAUDE.md`, `.mdc`, Windsurf, Copilot), `.gitignore` shim management, and `.monocle/topology.json` + [Rigor](https://moritz-wundke.github.io/rigor/) ([GitHub](https://github.com/moritz-wundke/rigor)) verification. |
@@ -390,7 +390,7 @@ Synced automatically to `Library/Monocle/mcp/monocle-mcp.js` (speaks MCP JSON-RP
 
 ### 2. Live IPC Bridge Discovery (`Library/Monocle/bridge.json`) & NDJSON Protocol
 
-Written atomically by `MonocleBridgeServer` while Unity Editor is running (updated to `"status": "reloading"` during Domain Reloads and deleted on Editor quit):
+Written atomically by `MonocleBridgeServer` while Unity Editor is running (updated to `"status": "domainReload"` or `"restart"` during reloads and deleted on Editor quit):
 
 ```json
 {
@@ -408,8 +408,11 @@ Written atomically by `MonocleBridgeServer` while Unity Editor is running (updat
 
 Clients connect to `127.0.0.1:<port>` using newline-delimited JSON (`\n`):
 
-- **Client Requests (`{ "id", "type": "request", "method", "params" }`):**
-  - `hello` — Authenticates with `{ "token": "<sessionToken>", "client": "monocle-vscode" }` and receives initial Editor state + buffered log history.
+- **Session Handshake:**
+  - Client sends `{ "type": "hello", "token": "<sessionToken>", "client": "monocle-vscode" }`.
+  - Server responds with `{ "type": "welcome", "state": { ... } }` (followed immediately by a `logHistory` push event if buffered startup/reload logs exist).
+- **Client RPC Requests (`{ "id", "method", "params" }` → `{ "id", "type": "response", "ok": true, "result" }`):**
+  - `ping` / `getState` — Returns the current Editor state snapshot (`unityVersion`, `isPlaying`, `isPaused`, `isCompiling`, `isUpdating`, `scriptCompilationFailed`, `hasTestFramework`).
   - `refresh` — Runs `AssetDatabase.Refresh()` and regenerates `.csproj` / `.sln` files (`{ "force": bool }`).
   - `setPlayMode` — Controls Play Mode (`{ "action": "play" | "stop" | "togglePlay" | "pause" | "unpause" | "togglePause" | "step" }`).
   - `getConsoleLogs` — Non-blocking ring-buffer query (`{ "level", "search", "sinceId", "limit" }`).
@@ -425,6 +428,70 @@ Clients connect to `127.0.0.1:<port>` using newline-delimited JSON (`\n`):
   - `verifyStyle` — Queries live Unity compilation & Roslyn (`CS####`/`UNT####`/`IDE####`) diagnostic state.
   - `discoverTests` / `runTests` — Queries or executes `EditMode` and `PlayMode` NUnit tests via `TestRunnerApi`.
 - **Server Push Events (`{ "type": "event", "event", "data" }`):**
-  - `stateChanged` (`isPlaying`, `isPaused`, `isCompiling`, `isUpdating`, `hasCompileErrors`, `unityVersion`)
+  - `state` (`unityVersion`, `isPlaying`, `isPaused`, `isCompiling`, `isUpdating`, `scriptCompilationFailed`, `hasTestFramework`)
+  - `reloading` (`reason`)
   - `log`, `logHistory`, `logCleared`
-  - `testsInvalidated`, `testStarted`, `testFinished`, `testRunFinished`
+  - `testsInvalidated`, `testRunStarted`, `testStarted`, `testFinished`, `testRunFinished`
+
+### 3. Project Topology Contract (`.monocle/topology.json` — Schema `v1`)
+
+Exported automatically during Style Guide sync (`styleGuide.verifier.exportTopologyManifest: true`) for `unity_verify_style` and offline PITL verifiers such as [Rigor](https://moritz-wundke.github.io/rigor/):
+
+```json
+{
+  "schemaVersion": 1,
+  "unityVersion": "6000.0.28f1",
+  "projectName": "MyUnityGame",
+  "projectRoot": ".",
+  "solutionFile": "MyUnityGame.slnx",
+  "editableRoots": [
+    {
+      "id": "project.assets",
+      "path": "Assets",
+      "source": "Assets",
+      "isExternalToProjectRoot": false,
+      "requiresMeta": true
+    },
+    {
+      "id": "com.studio.gameplay",
+      "path": "../../packages/com.studio.gameplay",
+      "source": "Local",
+      "isExternalToProjectRoot": true,
+      "requiresMeta": true
+    }
+  ],
+  "readOnlyRoots": [
+    "Library/PackageCache",
+    "ProjectSettings/Packages"
+  ],
+  "assemblies": [
+    {
+      "name": "Studio.Gameplay",
+      "guid": "e0cd26848372d4e5c891c569017e11f1",
+      "asmdefPath": "../../packages/com.studio.gameplay/Runtime/Studio.Gameplay.asmdef",
+      "asmdefDir": "../../packages/com.studio.gameplay/Runtime",
+      "packageId": "com.studio.gameplay",
+      "rootNamespace": "Studio.Gameplay",
+      "kind": "runtime",
+      "isEditorOnly": false,
+      "isTestAssembly": false,
+      "noEngineReferences": false,
+      "includePlatforms": [],
+      "excludePlatforms": [],
+      "defineConstraints": [],
+      "references": ["Unity.InputSystem"]
+    }
+  ],
+  "styleGuide": {
+    "active": true,
+    "activationReason": "enabled",
+    "preset": "unity-modern",
+    "editorConfigPath": ".editorconfig",
+    "globalConfigPath": "Library/Monocle/Style/Monocle.globalconfig",
+    "excludedPaths": ["**/*.g.cs", "**/*.gen.cs", "**/AssemblyMonoScriptTypes*.cs", "Assets/ThirdParty/**"],
+    "analyzers": ["Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll"],
+    "stylePacks": []
+  },
+  "rigorRulePacks": []
+}
+```

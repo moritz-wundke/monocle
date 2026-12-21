@@ -53,7 +53,8 @@ Use the toolbar icons in the view header to tailor how packages are organized:
 | **Group by Source** | Tree icon (`monocle.switchLayoutBySource`) | Organizes packages into **`Editable (Local & Embedded)`**, **`Registry Packages`**, **`Git & Tarball Packages`**, **`Built-in Packages`**, and **`Modules`**. |
 | **Editable Packages Only** | Filter icon (`monocle.filterEditableOnlyOn` / `Off`) | Toggles read-only packages on/off so you can focus strictly on writable `Local` and `Embedded` packages. |
 | **Toggle `.meta` Files** | `•••` → `Toggle Unity .meta Files in UPM View` | Hides `.meta` files by default (`monocle.upmView.showMetaFiles: false`) to keep folders clean; toggle on whenever you need to inspect raw `.meta` YAML. |
-| **Auto-Reveal Active File** | `•••` → `Reveal Active File in UPM Packages` | Automatically expands and selects whichever file is active in the editor (`monocle.upmView.autoRevealActiveFile: true`), or trigger manually via the compass action. |
+| **Auto-Reveal Active File** | `•••` → `Reveal Active File in UPM Packages` | Automatically expands and selects whichever file is active in the editor (`monocle.upmView.autoRevealActiveFile: true`), or trigger manually from the `•••` menu. |
+| **AI Agents & Style Guides** | `•••` → `Configure AI Agents...` / `Open AI Agent Project Context Map` / `Initialize or Configure Unity Style Guide...` / `Verify Style...` | One-click access to AI agent MCP setup, `agent-context.md`, C# Style Guide initialization, and style/topology verification directly from the view header. |
 
 ---
 
@@ -66,7 +67,7 @@ Monocle indexes every `.asmdef` and `.asmref` across `Assets/` and all UPM packa
 - **`asmdef • editmode tests`** / **`asmdef • playmode tests`** — Folder contains an NUnit test assembly (`TestRunner` / `UNITY_INCLUDE_TESTS`).
 - **`asmref → <TargetAssembly>`** — Folder contains an `.asmref` extending another assembly across folders.
 - **`no .csproj` Warning:** If an editable `Local` or `Embedded` package contains `.asmdef` files that are missing from your `.sln` / `.slnx` solution, Monocle flags the package node with `no .csproj` and explains in its hover tooltip how to enable **Local packages** / **Embedded packages** under **Unity > Edit > Preferences > External Tools**.
-- **Unity-Ignored Folders (`*~`):** Folders ending in `~` (such as `Samples~` and `Documentation~`) or starting with `.` are visually dimmed and labeled as ignored by Unity's Asset Importer.
+- **Unity-Ignored Folders (`*~`):** Folders ending in `~` (such as `Samples~`, `Documentation~`, and `MonocleStyle~`) or starting with `.` are visually dimmed with a `~` badge and labeled `unindexed` (or `sample • unindexed` for importable sample folders) to show they are ignored by Unity's Asset Importer.
 
 ---
 
@@ -102,4 +103,4 @@ If leftover `.meta` files accumulate from external shell commands or Git branch 
 
 1. Open the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) or click `•••` in the UPM view header and run **`Monocle: Check & Clean Orphaned .meta Files`**.
 2. Monocle scans `Assets/` and every writable `Embedded` and `Local` package for `.meta` files whose corresponding file or directory no longer exists.
-3. Uncheck any items you want to inspect manually, then press **`Enter`** to delete the selected orphaned `.meta` files (and trigger a background Unity refresh if connected).
+3. Uncheck any items you want to inspect manually, then press **`Enter`** to move the selected orphaned `.meta` files safely to the OS Trash (and trigger a background Unity refresh if connected).
