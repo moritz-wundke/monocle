@@ -16,7 +16,8 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 ## Visual Usage Guides
 
 - **[Installation & Setup](./Documentation~/docs/installation.md)** — OpenUPM / Git installation, multi-IDE `.vsix` installer, External Tools setup, and `Microsoft.Unity.Analyzers`.
-- **[Getting Started & Workspace Sync](./Documentation~/docs/getting-started.md)** — Automatic `.code-workspace` sync, Unity 6 `.slnx` / `.sln`, and `F5` Unity debugger setup.
+- **[Supported IDEs, Feature Matrix & Per-IDE Setup](./Documentation~/docs/supported-ides.mdx)** — Feature comparison and step-by-step setup for VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium, Zed, and the Neovim plugin sample.
+- **[Getting Started & Workspace Sync](./Documentation~/docs/getting-started.md)** — Automatic `.code-workspace` & `.zed/` sync, Unity 6 `.slnx` / `.sln`, and `F5` Unity debugger setup.
 - **[UPM Packages, Unity Explorer & `.meta` Guardian](./Documentation~/docs/guides/upm-and-unity-explorer.md)** — Unified `Assets` + `Packages` + `ProjectSettings` tree, `.asmdef` badges, workspace-wide `.meta` sync, and orphan `.meta` cleanup.
 - **[Package Lifecycle, Read-Only Protection & `Samples~`](./Documentation~/docs/guides/package-lifecycle-and-samples.md)** — Live Unity Registry & OpenUPM search, read-only cache guardrails, Embed / Un-Embed, and `Samples~` importer.
 - **[Multi-Repo Git Integration](./Documentation~/docs/guides/multi-repo-git.md)** — Headless `vscode.git` monorepo registration with zero duplicate workspace folders and package-scoped Git actions.
@@ -80,7 +81,7 @@ Add directly to your Unity project's `Packages/manifest.json`:
 ```
 
 ### 2. Companion IDE Extension (VS Code Forks & RSCode)
-In Unity, run **Assets > Monocle > Install or Update IDE Extension** (automatically packages `VSCodeExtension~` into a `.vsix` and installs it into your configured External Script Editor—such as **RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, or **VS Code**). When **Zed** is selected as your External Script Editor, Monocle automatically syncs `.zed/settings.json`, `.zed/debug.json`, `.zed/tasks.json`, and `monocle-unity` MCP `context_servers` instead.
+In Unity, run **Assets > Monocle > Install or Update IDE Extension** (automatically packages `VSCodeExtension~` into a `.vsix` and installs it into your configured External Script Editor—such as **RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, or **VS Code**). When **Zed** or the **Neovim** sample is selected as your External Script Editor, Monocle automatically syncs `.zed/*` or `.nvim.lua` instead—see **[Supported IDEs, Feature Matrix & Setup](./Documentation~/docs/supported-ides.mdx)** for full per-IDE instructions.
 
 ### Configuration
 Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectSettings/Monocle.json`:

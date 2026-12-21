@@ -98,8 +98,10 @@ You do not need Node.js or external build tools to install the extension—the U
 1. In Unity Editor, select **Assets > Monocle > Install or Update IDE Extension**.
 2. Monocle packages `Temp/monocle-vscode-<version>.vsix` and automatically installs it via CLI into:
    - Your active **External Script Editor** configured in Unity (`Edit > Preferences > External Tools`), and
-   - Any detected installations of **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **VS Code** on Windows, macOS, or Linux.
+   - Any detected installations of **RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, and **VS Code** on Windows, macOS, or Linux.
 3. In your code editor, open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **`Developer: Reload Window`**.
+
+*(Using **Zed** or the **Neovim** plugin sample? Skip `.vsix` installation and jump straight to **[Supported IDEs, Feature Matrix & Setup](./supported-ides.mdx)**.)*
 
 ### Manual `.vsix` Installation (Works in Any Compatible Fork)
 
@@ -139,5 +141,6 @@ Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet i
 
 ## Next Steps
 
-- Continue to **[Getting Started](./getting-started.md)** to see how `.code-workspace` syncing, `.slnx` / `.sln` solutions, and `F5` Unity debugging work.
+- Check **[Supported IDEs, Feature Matrix & Setup](./supported-ides.mdx)** to compare features and set up C#, Unity debugging, and MCP for **VS Code**, **RSCode**, **Antigravity**, **Cursor**, **Windsurf**, **GrokCode**, **VSCodium**, **Zed**, or **Neovim**.
+- Continue to **[Getting Started](./getting-started.md)** to see how `.code-workspace` & `.zed/` syncing, `.slnx` / `.sln` solutions, and `F5` Unity debugging work.
 - Dive straight into the **[Visual Usage Guides](./guides/upm-and-unity-explorer.md)**.

@@ -4,6 +4,7 @@ const sidebars: SidebarsConfig = {
   docsSidebar: [
     'index',
     'installation',
+    'supported-ides',
     'getting-started',
     {
       type: 'category',

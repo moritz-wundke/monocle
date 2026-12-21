@@ -8,20 +8,21 @@ sidebar_position: 10
 
 # Multi-IDE Support (RSCode, Zed, VS Code Forks) & Custom IDE Plugins
 
-Monocle adapts automatically to whichever **External Script Editor** you select inside Unity (**Edit > Preferences > External Tools**, or **Unity > Settings > External Tools** on macOS)—making switching across **VS Code & forks**, **RSCode**, **Zed**, and even unsupported editors like **Rider** or **Visual Studio** seamless and non-destructive.
+Monocle adapts automatically to whichever **External Script Editor** you select inside Unity (**Edit > Preferences > External Tools**, or **Unity > Settings > External Tools** on macOS)—making switching across **VS Code & forks**, **RSCode**, **Zed**, **Neovim** (via the included UPM sample), and even unsupported editors like **Rider** or **Visual Studio** seamless and non-destructive.
+
+:::tip Full Per-IDE Feature Matrix & Tabbed Setup Guides
+Looking for the feature comparison matrix and step-by-step setup for **VS Code**, **RSCode**, **Antigravity**, **Cursor**, **Windsurf**, **GrokCode**, **VSCodium**, **Zed**, and **Neovim**? See **[Supported IDEs, Feature Matrix & Setup](../supported-ides.mdx)**.
+:::
 
 ---
 
-## 1. Capability Matrix by Editor
+## 1. How Monocle Routes Across Editors
 
-| Capability | VS Code & Forks (`Antigravity`, `Cursor`, `Windsurf`, `GrokCode`, `VSCodium`) | RSCode (`rokartur/rscode`) | Zed (`zed-industries/zed`) | Unsupported Editors (`Rider`, `Visual Studio`, `Vim`, Internal) |
-| :--- | :--- | :--- | :--- | :--- |
-| **`IExternalCodeEditor` Owner** | `com.unity.ide.visualstudio` or fork package (`VsCodeCompatibleBackend` observes passively) | **Monocle** (`MonocleExternalCodeEditor` + `RscodeBackend`) | **Monocle** (`MonocleExternalCodeEditor` + `ZedIdeBackend`) | Native IDE package or Unity internal (`DormantIdeBackend`) |
-| **Multi-root UPM workspace** | `<Project>.code-workspace` | `<Project>.code-workspace` (launch & settings kept at root) | Multi-root CLI worktrees (`zed "<Root>" --add "<Pkg>"`) | Paused (leaves existing files untouched) |
-| **Companion `.vsix` (`monocle-vscode`)** | Full parity | **Full parity** (runs unmodified in RSCode's Bun extension host) | Not applicable (Zed uses Rust-to-WASM extensions) | Disabled |
-| **UPM Actions, Console & Tests** | Sidebar TreeView, Status Bar, Webview Console & Testing UI | Sidebar TreeView, Status Bar, Webview Console & Testing UI | **`monocle-unity` MCP** (`context_servers`) + **8 `[Monocle]` Zed Tasks** (`.zed/tasks.json`) | Disabled |
-| **`.meta` hiding & GUID safety** | `files.exclude` + `monocle-vscode` rename/delete hooks | `files.exclude` + `monocle-vscode` rename/delete hooks | `file_scan_exclusions` in `.zed/settings.json` + `unity_move_or_delete_asset` MCP tool | Untouched |
-| **C# LSP & Unity Debugger (`F5`)** | SDK-style `.csproj` / `.slnx` + `"type": "vstuc"` (or `"unity"` on VSCodium) | SDK-style `.csproj` / `.slnx` + Open VSX `"type": "unity"` (no MS C# Dev Kit required) | SDK-style `.csproj` / `.slnx` + `lsp.roslyn` + `.zed/debug.json` (`"adapter": "unity"`) | Managed by active IDE |
+| Mode | Active Editors | Unity External Tools Behavior |
+| :--- | :--- | :--- |
+| **Passive Observer** | VS Code, Antigravity, Cursor, Windsurf, GrokCode, VSCodium | Yields `IExternalCodeEditor` to `com.unity.ide.visualstudio`; syncs `.code-workspace` & `.vsix`. |
+| **Active External Editor** | RSCode, Zed, Neovim Sample, Custom Plugins | Auto-discovers installations in External Tools, keeps `.csproj` / `.slnx` alive, and syncs IDE configs. |
+| **Dormant Mode** | Rider, Visual Studio, Unity Internal | Pauses postprocessors, analyzer injection, and live bridge; leaves existing IDE files untouched. |
 
 ---
 
@@ -68,14 +69,14 @@ Monocle discovers IDE backends dynamically across all loaded Editor assemblies v
 
 ```mermaid
 flowchart LR
-  Core["MoritzWundke.Monocle.Editor\n(IMonocleIdeBackend + MonocleIdeRouter)"]
-  VsCode["MoritzWundke.Monocle.Editor.Ide.VsCode\n(VsCodeCompatible p=50, Rscode p=100)"]
-  Zed["MoritzWundke.Monocle.Editor.Ide.Zed\n(ZedIdeBackend p=100)"]
-  Custom["MoritzWundke.Monocle.Samples.Ide.Neovim\n(Included Sample or External UPM Plugin p=100+)"]
+  VsCode["Ide.VsCode (VS Code Forks & RSCode)"]
+  Zed["Ide.Zed (ZedIdeBackend)"]
+  Custom["Samples.Ide.Neovim (or Custom UPM Plugin)"]
+  Core["Monocle.Editor (IMonocleIdeBackend Router)"]
 
   VsCode --> Core
   Zed --> Core
-  Custom -. "References MoritzWundke.Monocle.Editor" .-> Core
+  Custom -.->|"TypeCache discovery"| Core
 ```
 
 ### Complete Working Example: Included Neovim IDE Plugin Sample (`Samples~/NeovimIdePlugin`)

@@ -2,12 +2,12 @@
 id: getting-started
 title: Getting Started
 sidebar_label: Getting Started
-sidebar_position: 3
+sidebar_position: 4
 ---
 
 # Getting Started
 
-Once both the Unity package and the companion IDE extension are installed (see **[Installation](./installation.md)**), Monocle works automatically in the background across your editor and AI coding agents. This guide walks through workspace syncing, C# solution & debugger setup, and links to dedicated visual guides for every feature.
+Once both the Unity package and the companion IDE extension are installed (see **[Installation](./installation.md)** and **[Supported IDEs, Feature Matrix & Setup](./supported-ides.mdx)**), Monocle works automatically in the background across your editor and AI coding agents. This guide walks through workspace syncing, C# solution & debugger setup, and links to dedicated visual guides for every feature.
 
 ![Synced Monocle workspace overview showing UPM Packages, C# CodeLenses, Unity Console, and status bar toolbar](/img/screenshots/workspace-overview.png)
 
