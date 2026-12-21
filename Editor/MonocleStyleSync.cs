@@ -74,7 +74,7 @@ namespace MoritzWundke.Monocle.Editor
             public List<string> RigorRulePacks = new List<string>();
         }
 
-        [MenuItem("Assets/Monocle/Initialize or Sync Style Guide", priority = 1056)]
+        [MenuItem("Assets/Monocle/Initialize or Sync Style Guide", priority = 1057)]
         public static void InitializeOrSyncStyleGuideMenu()
         {
             string projectRoot = MonocleWorkspaceSync.GetProjectRoot();
@@ -135,6 +135,9 @@ namespace MoritzWundke.Monocle.Editor
                 try { CodeEditor.CurrentEditor?.SyncAll(); } catch { }
             }
         }
+
+        [MenuItem("Assets/Monocle/Initialize or Sync Style Guide", true)]
+        private static bool ValidateInitializeOrSyncStyleGuideMenu() => MonocleIdeRouter.IsEnabled;
 
         internal static Dictionary<string, object> SyncStyleGuide(
             string projectRoot,
@@ -1416,9 +1419,15 @@ namespace MoritzWundke.Monocle.Editor
                 return configured;
             }
 
-            string configuredEditor = EditorPrefs.GetString("kScriptsDefaultApp", string.Empty) ?? string.Empty;
+            string configuredEditor = MonocleIdeRouter.CurrentTarget.RawInstallationPath ?? string.Empty;
             if (configured.Contains("agents-md")) active.Add("agents-md");
             if (configured.Contains("claude")) active.Add("claude");
+
+            if (Directory.Exists(Path.Combine(projectRoot, ".zed")) ||
+                string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase))
+            {
+                active.Add("agents-md");
+            }
 
             if (configured.Contains("antigravity") &&
                 (Directory.Exists(Path.Combine(projectRoot, ".agents")) ||

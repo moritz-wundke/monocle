@@ -7,7 +7,7 @@
 
 **Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.**
 
-Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode, Cursor, Windsurf, VSCodium, Visual Studio Code**, or any VSIX / `.code-workspace`-compatible IDE—through two lightweight companion pieces: a Unity Editor package (`com.moritzwundke.monocle`) and a companion IDE extension (`monocle-vscode`), so you can see, navigate, search, and manage your entire Unity project without blind spots.
+Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode, Cursor, Windsurf, VSCodium, Visual Studio Code, RSCode**, **Zed**, or any custom IDE via Monocle's extensible `IMonocleIdeBackend` plugin assemblies—driven automatically from Unity's **External Script Editor** setting (`Edit > Preferences > External Tools`), so you can see, navigate, search, and manage your entire Unity project without blind spots.
 
 **[Documentation & Guides →](https://moritz-wundke.github.io/monocle/)** *(offline source in [`Documentation~/`](./Documentation~/docs/index.md))*
 
@@ -16,7 +16,8 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 ## Visual Usage Guides
 
 - **[Installation & Setup](./Documentation~/docs/installation.md)** — OpenUPM / Git installation, multi-IDE `.vsix` installer, External Tools setup, and `Microsoft.Unity.Analyzers`.
-- **[Getting Started & Workspace Sync](./Documentation~/docs/getting-started.md)** — Automatic `.code-workspace` sync, Unity 6 `.slnx` / `.sln`, and `F5` Unity debugger setup.
+- **[Supported IDEs, Feature Matrix & Per-IDE Setup](./Documentation~/docs/supported-ides.mdx)** — Feature comparison and step-by-step setup for VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium, Zed, and the Neovim plugin sample.
+- **[Getting Started & Workspace Sync](./Documentation~/docs/getting-started.md)** — Automatic `.code-workspace` & `.zed/` sync, Unity 6 `.slnx` / `.sln`, and `F5` Unity debugger setup.
 - **[UPM Packages, Unity Explorer & `.meta` Guardian](./Documentation~/docs/guides/upm-and-unity-explorer.md)** — Unified `Assets` + `Packages` + `ProjectSettings` tree, `.asmdef` badges, workspace-wide `.meta` sync, and orphan `.meta` cleanup.
 - **[Package Lifecycle, Read-Only Protection & `Samples~`](./Documentation~/docs/guides/package-lifecycle-and-samples.md)** — Live Unity Registry & OpenUPM search, read-only cache guardrails, Embed / Un-Embed, and `Samples~` importer.
 - **[Multi-Repo Git Integration](./Documentation~/docs/guides/multi-repo-git.md)** — Headless `vscode.git` monorepo registration with zero duplicate workspace folders and package-scoped Git actions.
@@ -26,6 +27,7 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 - **[Scene & Prefab YAML Usages & Unity C# Intelligence](./Documentation~/docs/guides/yaml-usages-and-csharp-intelligence.md)** — Background YAML asset & `UnityEvent` usage CodeLenses, safe `[FormerlySerializedAs]` renames, 60+ Unity Event Function generator, magic-string completions, and Unity Docs lookup.
 - **[AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI](./Documentation~/docs/guides/ai-agents-mcp-and-unity-cli.md)** — Zero-config `monocle-unity` MCP server (14 tools), `agent-context.md`, UPM `Skills~` harvesting, official `unity` CLI, and Safe Mode `CS####` diagnostics.
 - **[Unity Style Guides, Multi-Agent Rules & Rigor Verification](./Documentation~/docs/guides/style-guides-and-verification.md)** — One-click `unity-modern` / `minimal` presets, cross-project UPM `MonocleStyle~` packs, non-destructive `AGENTS.md` / `CLAUDE.md` / `.mdc` fan-out, editable-only Roslyn `.csproj` enforcement, and `.monocle/topology.json` + [Rigor](https://moritz-wundke.github.io/rigor/) ([GitHub](https://github.com/moritz-wundke/rigor)) PITL verification.
+- **[Multi-IDE Support (RSCode, Zed, VS Code Forks) & Custom IDE Plugins](./Documentation~/docs/guides/multi-ide-and-plugins.md)** — Automatic routing from Unity External Tools, full-parity **RSCode** (Open VSX), native/headless **Zed** (`.zed/`, Roslyn, MCP & Tasks), graceful **Dormant Mode**, and an importable **Neovim (`Samples~/NeovimIdePlugin`)** `IMonocleIdeBackend` plugin sample.
 - **[API, Settings & Commands Reference](./Documentation~/docs/api-reference.md)** — Full `Monocle.json`, C# API, MCP tools, Schema v2, NDJSON IPC protocol, and IDE command reference.
 
 ## Features
@@ -39,7 +41,7 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 - **Scene / Prefab YAML Usages & Unity C# Intelligence:** Background worker-thread YAML indexing shows live **Scene & Prefab usage CodeLenses** (`4 asset usages (1 Scene, 3 Prefabs)` and `UnityEvent` callbacks) with one-click Hierarchy GameObject highlighting in Unity, safe **`[FormerlySerializedAs]`** field renaming, a **Generate Unity Event Functions** QuickPick, implicit `Unity event` hints, `TagManager` / `EditorBuildSettings` / `InputManager` / Coroutine magic-string completions, version-matched offline/online **Unity Scripting Reference** links, and one-click **`Microsoft.Unity.Analyzers`** Roslyn `.csproj` integration.
 - **Unity Style Guides, UPM `MonocleStyle~` Packs, Multi-Agent Fan-Out & Rigor Verification:** One-click single-project initialization (`unity-modern` or `minimal`) or zero-touch studio-wide inheritance from any UPM package shipping a `MonocleStyle~/monocle.style.json` pack. Compiles one canonical spec non-destructively into `.editorconfig`, `Monocle.globalconfig` (`is_global = true`), `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `.cursor/rules/monocle-unity-style.mdc`, `.windsurf/rules/monocle-style.md`, `.github/copilot-instructions.md`, and `.gitignore` shims; scopes Roslyn `<Analyzer>` and `<EditorConfigFiles>` strictly to editable `.csproj` assemblies (skipping `Library/PackageCache`); and exports `.monocle/topology.json` for unified `.meta`/namespace/Roslyn/[Rigor](https://moritz-wundke.github.io/rigor/) (`unity_verify_style`) verification.
 - **Zero-Config AI Agents, Built-in MCP Server, UPM `Skills~` Harvester & Unity CLI Bridge:** Automatically syncs a zero-dependency **`monocle-unity` MCP server** (`Library/Monocle/mcp/monocle-mcp.js`, 14 tools + resources + prompts supporting **Unity 2021.3+ through Unity 6**), generates an authoritative **Agent Project & UPM Context Map** (`Library/Monocle/agent-context.md`), wires workspace MCP configs (`.agents/plugins/monocle-unity/`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`), harvests `SKILL.md` skills shipped inside UPM packages (`Skills~/`, `.agents/skills/`) into `.agents/skills/`, and auto-detects the official **`unity` CLI** & **`com.unity.pipeline`** with built-in **Safe Mode** compile-error diagnostics.
-- **Automatic Workspace, C# & Debugger Sync:** Keeps your `.code-workspace`, C# solution (`.sln` and Unity 6 `.slnx`), Quick Open (`Ctrl+P` / `Cmd+P`) search paths, and **"Attach to Unity Editor"** debugger setup automatically in sync whenever packages or scripts change—plus built-in diagnostics for C# Dev Kit.
+- **Automatic Multi-IDE Workspace, C# & Debugger Sync (VS Code Forks, RSCode, Zed & Extensible Plugin Assemblies):** Automatically adapts to your selected **External Script Editor** in Unity (`Preferences > External Tools` & `Preferences > Monocle`). Delivers full `.code-workspace` + `monocle-vscode` `.vsix` parity for **VS Code, Cursor, Windsurf, Antigravity, GrokCode, VSCodium**, and **RSCode** (with Open VSX C# / DotRush support and automatic `IExternalCodeEditor` registration); headless/native `.zed/settings.json`, `.zed/debug.json`, `.zed/tasks.json`, `monocle-unity` MCP `context_servers`, and multi-root CLI package worktrees for **Zed**; non-destructive **Dormant Mode** pause when switching to Rider / Visual Studio / unsupported editors; and `TypeCache`-discovered **`IMonocleIdeBackend` plugin assemblies** so studios can add new IDEs without modifying core code.
 
 ## Installation
 
@@ -66,7 +68,7 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
     }
   ],
   "dependencies": {
-    "com.moritzwundke.monocle": "0.7.0"
+    "com.moritzwundke.monocle": "0.8.0"
   }
 }
 ```
@@ -75,11 +77,11 @@ Or add the OpenUPM scoped registry to your Unity project's `Packages/manifest.js
 Add directly to your Unity project's `Packages/manifest.json`:
 
 ```json
-"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.7.0"
+"com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.8.0"
 ```
 
-### 2. Companion IDE Extension
-In Unity, run **Assets > Monocle > Install or Update IDE Extension** (automatically packages `VSCodeExtension~` into a `.vsix` and installs it into your configured External Script Editor and detected IDEs such as Antigravity, GrokCode, Cursor, Windsurf, VSCodium, and VS Code).
+### 2. Companion IDE Extension (VS Code Forks & RSCode)
+In Unity, run **Assets > Monocle > Install or Update IDE Extension** (automatically packages `VSCodeExtension~` into a `.vsix` and installs it into your configured External Script Editor—such as **RSCode**, **Antigravity**, **GrokCode**, **Cursor**, **Windsurf**, **VSCodium**, or **VS Code**). When **Zed** or the **Neovim** sample is selected as your External Script Editor, Monocle automatically syncs `.zed/*` or `.nvim.lua` instead—see **[Supported IDEs, Feature Matrix & Setup](./Documentation~/docs/supported-ides.mdx)** for full per-IDE instructions.
 
 ### Configuration
 Run **Assets > Monocle > Create or Edit Config** in Unity to customize `ProjectSettings/Monocle.json`:

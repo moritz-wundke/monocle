@@ -18,6 +18,7 @@ const {
   makeTreeWritableSync,
   writeManifestDependency,
   removeManifestDependency,
+  resolveUnembedTargetSpec,
   discoverPackageSamples
 } = require('../upmLifecycleActions');
 const { AsmdefIndex } = require('../asmdef/asmdefIndex');
@@ -252,6 +253,11 @@ class MonocleMcpRuntime {
               type: 'string',
               description:
                 'Optional read-only installed package ID to copy into Packages/<id> so it becomes editable.'
+            },
+            unembedPackageId: {
+              type: 'string',
+              description:
+                'Optional embedded package ID (Packages/<id>) to remove from disk and restore as a managed version in Packages/manifest.json.'
             },
             autoConfigureOpenUpm: {
               type: 'boolean',
@@ -925,12 +931,16 @@ class MonocleMcpRuntime {
       ? args.packagesToRemove.map((s) => String(s || '').trim()).filter(Boolean)
       : [];
     const embedId = args.embedPackageId ? String(args.embedPackageId).trim() : '';
+    const unembedId = args.unembedPackageId ? String(args.unembedPackageId).trim() : '';
     const autoOpenUpm = args.autoConfigureOpenUpm !== false;
 
-    if (toAdd.length === 0 && toRemove.length === 0 && !embedId) {
+    if (toAdd.length === 0 && toRemove.length === 0 && !embedId && !unembedId) {
       throw new Error(
-        'Provide at least one of packagesToAdd, packagesToRemove, or embedPackageId.'
+        'Provide at least one of packagesToAdd, packagesToRemove, embedPackageId, or unembedPackageId.'
       );
+    }
+    if (embedId && unembedId && embedId === unembedId) {
+      throw new Error(`Cannot embed and un-embed '${embedId}' in the same call.`);
     }
 
     const { packagesMap } = this.loadIndexes(root);
@@ -952,6 +962,32 @@ class MonocleMcpRuntime {
       }
       fs.cpSync(targetPkg.resolvedPath, embeddedDest, { recursive: true });
       makeTreeWritableSync(embeddedDest);
+    }
+
+    // 1b. Optional Un-Embed package from Packages/<id> and restore managed dependency spec
+    let unembeddedInfo = null;
+    if (unembedId) {
+      const embeddedDir = path.join(root, 'Packages', unembedId);
+      if (!fs.existsSync(embeddedDir)) {
+        throw new Error(`Embedded package directory '${embeddedDir}' does not exist.`);
+      }
+      const pkgRecord = packagesMap.get(unembedId) || {
+        name: unembedId,
+        resolvedPath: embeddedDir
+      };
+      const restoredSpec = resolveUnembedTargetSpec(root, pkgRecord);
+      if (!restoredSpec) {
+        throw new Error(
+          `Could not determine a managed version to restore for '${unembedId}'. Pass '${unembedId}@<version>' in packagesToAdd first.`
+        );
+      }
+      writeManifestDependency(root, unembedId, restoredSpec);
+      fs.rmSync(embeddedDir, { recursive: true, force: true });
+      unembeddedInfo = {
+        packageId: unembedId,
+        removedEmbeddedPath: embeddedDir,
+        restoredSpec
+      };
     }
 
     // 2. Auto-detect non-com.unity.* registry specs hosted on OpenUPM so scopedRegistries is wired automatically
@@ -989,13 +1025,14 @@ class MonocleMcpRuntime {
     const connected = await this.ensureBridgeConnected();
 
     if (connected) {
-      if (embeddedDest && normalizedAdds.length === 0 && toRemove.length === 0) {
+      if ((embeddedDest || unembeddedInfo) && normalizedAdds.length === 0 && toRemove.length === 0) {
         await this._bridge.refreshAssets(false);
         syncAgentEnvironmentOnDisk(root, { forceConfigure: true });
         return {
           ok: true,
           mode: 'LiveUnityEditor',
-          embeddedPath: embeddedDest
+          embeddedPath: embeddedDest,
+          unembedded: unembeddedInfo
         };
       }
 
@@ -1021,6 +1058,7 @@ class MonocleMcpRuntime {
         ...rpcRes,
         mode: 'LiveUnityEditor',
         embeddedPath: embeddedDest,
+        unembedded: unembeddedInfo,
         openUpmScopesAdded: openUpmScopes
       };
     }
@@ -1066,6 +1104,7 @@ class MonocleMcpRuntime {
       added: addedOffline,
       removed: removedOffline,
       embeddedPath: embeddedDest,
+      unembedded: unembeddedInfo,
       openUpmScopesAdded: openUpmScopes
     };
   }

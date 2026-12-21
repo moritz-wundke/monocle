@@ -74,7 +74,7 @@ function HeroSection(): React.ReactElement {
           <div className={styles.heroCopy}>
             <div className={styles.eyebrow}>
               <span className={styles.eyebrowDot} />
-              Unity 2021.3+ &amp; Unity 6 · Any Modern IDE (Antigravity, GrokCode, Cursor, VS Code &amp; more)
+              Unity 2021.3+ &amp; Unity 6 · VS Code, RSCode, Zed, Antigravity, Cursor, Windsurf &amp; Custom IDE Plugins
             </div>
             <Heading as="h1" className={styles.heroTitle}>
               Zero blind spots across{' '}
@@ -90,8 +90,8 @@ function HeroSection(): React.ReactElement {
               <code>.asmdef</code> GUID intelligence, live Play Mode, Unity
               Console &amp; Test Runner, Scene/Prefab YAML usage CodeLenses,
               cross-project Style Guides, zero-config AI agent MCP tools, and
-              duplicate-free multi-repo Git across any VSIX /{' '}
-              <code>.code-workspace</code> editor.
+              duplicate-free multi-repo Git across <strong>VS Code forks</strong>,{' '}
+              <strong>RSCode</strong>, <strong>Zed</strong>, and custom IDE plugins.
             </p>
 
             <div className={styles.ctaRow}>
@@ -253,14 +253,14 @@ function FeaturesSection(): React.ReactElement {
 const QUICK_INSTALL_SNIPPET = `# 1. Install the Unity package via OpenUPM (or UPM Git URL):
 openupm add com.moritzwundke.monocle
 #    or in Packages/manifest.json:
-#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.7.0"
+#    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.8.0"
 
 # 2. In Unity Editor, install the companion IDE extension in one click:
 #    Assets > Monocle > Install or Update IDE Extension
 
-# 3. Reload your editor (Antigravity, GrokCode, Cursor, Windsurf,
-#    VSCodium, VS Code, etc.) — Monocle auto-switches to your synced
-#    .code-workspace and opens UPM Packages!`;
+# 3. Reload your editor (VS Code, RSCode, Antigravity, GrokCode, Cursor,
+#    Windsurf, VSCodium) — or select Zed in Unity External Tools for
+#    automatic .zed/ Roslyn, MCP & multi-root worktree sync!`;
 
 function QuickInstallSection(): React.ReactElement {
   return (

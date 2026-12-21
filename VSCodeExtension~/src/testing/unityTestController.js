@@ -1,4 +1,9 @@
-const vscode = require('vscode');
+let vscode = null;
+try {
+  vscode = require('vscode');
+} catch {
+  // Loaded outside VS Code host (e.g. Node.js automated tests)
+}
 const { indexWorkspaceTestSources } = require('./testSourceLocator');
 const {
   resolveUnityPathToFsPath,
@@ -13,6 +18,66 @@ const {
  *  - Real-time test execution & failure stack-location reporting (`testStarted`, `testFinished`, `testRunFinished`)
  *  - Automatic Unity debugger attachment (`Attach to Unity Editor` / `vstuc`) on Debug runs
  */
+/**
+ * Determine ordered Unity attach debug configurations to try across both Microsoft C# Dev Kit (`vstuc`)
+ * and Open VSX / RSCode / VSCodium debuggers (`unity`, e.g. DotRush / Unity Code).
+ *
+ * @param {{ workspaceConfigurations?: Array<any>, installedExtensionIds?: Array<string>, appName?: string }} [options]
+ * @returns {Array<{ name: string, type: string, request: string }>}
+ */
+function resolvePreferredUnityDebugConfigurations(options = {}) {
+  const workspaceConfigs = Array.isArray(options.workspaceConfigurations)
+    ? options.workspaceConfigurations
+    : [];
+  const extIds = new Set(
+    (Array.isArray(options.installedExtensionIds) ? options.installedExtensionIds : []).map((id) =>
+      String(id || '').toLowerCase()
+    )
+  );
+  const appLower = String(options.appName || '').toLowerCase();
+
+  const candidates = [];
+  const pushUnique = (cfg) => {
+    if (!cfg || !cfg.type) return;
+    if (!candidates.some((c) => c.type.toLowerCase() === String(cfg.type).toLowerCase())) {
+      candidates.push(cfg);
+    }
+  };
+
+  // 1. Respect an explicit Unity attach configuration already defined in .code-workspace / launch.json
+  for (const cfg of workspaceConfigs) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    const t = String(cfg.type || '').toLowerCase();
+    const n = String(cfg.name || '');
+    if (t === 'vstuc' || t === 'unity' || (cfg.request === 'attach' && /unity/i.test(n))) {
+      pushUnique(cfg);
+    }
+  }
+
+  // 2. Order fallback debug adapter types by installed extensions and host IDE (RSCode / VSCodium -> Open VSX "unity" first)
+  const hasVstuc = extIds.has('visualstudiotoolsforunity.vstuc');
+  const hasOpenVsxUnity =
+    extIds.has('nromanov.dotrush') ||
+    extIds.has('deitry.unity-code') ||
+    extIds.has('klebersw.unity-code') ||
+    extIds.has('unity.unity-debug');
+  const isOpenVsxHost = appLower.includes('rscode') || appLower.includes('codium');
+
+  const preferOpenVsxFirst =
+    !hasVstuc && (hasOpenVsxUnity || isOpenVsxHost);
+
+  const orderedTypes = preferOpenVsxFirst ? ['unity', 'vstuc'] : ['vstuc', 'unity'];
+  for (const type of orderedTypes) {
+    pushUnique({
+      name: 'Attach to Unity Editor',
+      type,
+      request: 'attach'
+    });
+  }
+
+  return candidates;
+}
+
 class UnityTestController {
   /**
    * @param {import('../bridge/unityBridgeClient').UnityBridgeClient} bridgeClient
@@ -385,23 +450,39 @@ class UnityTestController {
 
   async _ensureDebuggerAttached() {
     const active = vscode.debug.activeDebugSession;
-    if (active && (active.type === 'vstuc' || /unity/i.test(active.name))) {
+    if (active && (active.type === 'vstuc' || active.type === 'unity' || /unity/i.test(active.name))) {
       return;
     }
 
     const folders = vscode.workspace.workspaceFolders;
     const folder = folders && folders.length > 0 ? folders[0] : undefined;
-    try {
-      await vscode.debug.startDebugging(folder, {
-        name: 'Attach to Unity Editor',
-        type: 'vstuc',
-        request: 'attach'
-      });
-    } catch {
-      vscode.window.showWarningMessage(
-        'Monocle: Could not auto-attach Unity debugger (ensure a Unity C# debugger extension is installed). Running tests without debugger.'
-      );
+    const launchCfg = vscode.workspace.getConfiguration('launch');
+    const workspaceConfigurations = launchCfg ? launchCfg.get('configurations', []) : [];
+    const installedExtensionIds = Array.isArray(vscode.extensions && vscode.extensions.all)
+      ? vscode.extensions.all.map((e) => e.id)
+      : [];
+    const appName = (vscode.env && vscode.env.appName) || '';
+
+    const candidates = resolvePreferredUnityDebugConfigurations({
+      workspaceConfigurations,
+      installedExtensionIds,
+      appName
+    });
+
+    for (const debugConfig of candidates) {
+      try {
+        const started = await vscode.debug.startDebugging(folder, debugConfig);
+        if (started !== false) {
+          return;
+        }
+      } catch {
+        // Try next candidate debug adapter type
+      }
     }
+
+    vscode.window.showWarningMessage(
+      'Monocle: Could not auto-attach Unity debugger (ensure a Unity C# debugger extension such as VSTUC or DotRush is installed). Running tests without debugger.'
+    );
   }
 
   async _executeTestRequest(request, cancellationToken, isDebug) {
@@ -507,5 +588,6 @@ class UnityTestController {
 }
 
 module.exports = {
-  UnityTestController
+  UnityTestController,
+  resolvePreferredUnityDebugConfigurations
 };

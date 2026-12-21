@@ -90,6 +90,11 @@ const config: Config = {
           label: 'Docs',
         },
         {
+          to: '/docs/supported-ides',
+          label: 'Supported IDEs',
+          position: 'left',
+        },
+        {
           to: '/docs/getting-started',
           label: 'Getting Started',
           position: 'left',
@@ -140,6 +145,7 @@ const config: Config = {
           items: [
             {label: 'Overview', to: '/docs'},
             {label: 'Installation', to: '/docs/installation'},
+            {label: 'Supported IDEs & Setup', to: '/docs/supported-ides'},
             {label: 'Getting Started', to: '/docs/getting-started'},
             {label: 'Usage Guides', to: '/docs/guides'},
           ],

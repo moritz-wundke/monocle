@@ -82,3 +82,42 @@
   border-color: rgba(15, 23, 42, 0.16);
   box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
 }
+
+/* Compact zero-scroll feature matrix & wrapping IDE selector tabs */
+.monocle-matrix-table table {
+  display: table;
+  width: 100%;
+  font-size: 0.9rem;
+}
+
+.monocle-matrix-table th,
+.monocle-matrix-table td {
+  padding: 0.55rem 0.7rem;
+  vertical-align: middle;
+}
+
+.monocle-ide-tabs .tabs {
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  padding-bottom: 0.5rem;
+}
+
+.monocle-ide-tabs .tabs__item {
+  padding: 0.42rem 0.82rem;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  border-bottom: none;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.monocle-ide-tabs .tabs__item--active {
+  color: #fff;
+  background: var(--ifm-color-primary-dark);
+}
+
+[data-theme='dark'] .monocle-ide-tabs .tabs__item--active {
+  color: #0b0f17;
+  background: var(--ifm-color-primary);
+}
