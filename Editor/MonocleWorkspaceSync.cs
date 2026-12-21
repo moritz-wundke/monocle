@@ -8,6 +8,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Unity.CodeEditor;
 using UnityEditor;
 using UnityEditor.PackageManager;
@@ -19,10 +20,13 @@ namespace MoritzWundke.Monocle.Editor
     [InitializeOnLoad]
     public sealed class MonocleWorkspaceSync : AssetPostprocessor
     {
-        private const string ConfigRelativePath = "ProjectSettings/Monocle.json";
-        private const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
-        private const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
+        internal const string ConfigRelativePath = "ProjectSettings/Monocle.json";
+        internal const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
+        internal const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
+        internal const string SyncStateRelativePath = "Library/Monocle/sync-state.json";
         private const string FallbackAnalyzerVersion = "1.22.0";
+
+        internal static volatile bool IsAnalyzerInstallInProgress;
 
         internal static List<string> DefaultStyleExcludedPaths() => new List<string>
         {
@@ -171,6 +175,16 @@ namespace MoritzWundke.Monocle.Editor
         public static void OnGeneratedCSProjectFiles()
         {
             if (!MonocleIdeRouter.IsEnabled) return;
+            try
+            {
+                string projectRoot = GetProjectRoot();
+                SyncConfig cfg = LoadOrCreateConfig(projectRoot, createIfMissing: false);
+                MonocleProjectStateInspector.RecordCsprojSynced(projectRoot, cfg);
+            }
+            catch
+            {
+                // Best-effort sync state update
+            }
             SyncIfAutoEnabled(slnPathOverride: null, slnContentOverride: null);
         }
 
@@ -267,10 +281,159 @@ namespace MoritzWundke.Monocle.Editor
         [MenuItem("Assets/Monocle/Install or Update Unity Roslyn Analyzers", true)]
         private static bool ValidateInstallUnityAnalyzersMenu() => MonocleIdeRouter.IsEnabled;
 
+        [MenuItem("Assets/Monocle/Monocle Project Settings...", priority = 1079)]
+        public static void OpenMonocleProjectSettingsMenu()
+        {
+            SettingsService.OpenProjectSettings("Project/Monocle");
+        }
+
         [MenuItem("Assets/Monocle/Monocle Preferences...", priority = 1080)]
         public static void OpenMonoclePreferencesMenu()
         {
             SettingsService.OpenUserPreferences("Preferences/Monocle");
+        }
+
+        internal static void InstallUnityAnalyzersAsync(Action<bool, string> onCompleted = null)
+        {
+            if (IsAnalyzerInstallInProgress) return;
+            IsAnalyzerInstallInProgress = true;
+            string projectRoot = GetProjectRoot();
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                bool ok = TryDownloadUnityAnalyzers(projectRoot, out string version, out string error);
+                EditorApplication.delayCall += () =>
+                {
+                    IsAnalyzerInstallInProgress = false;
+                    if (ok)
+                    {
+                        RegenerateProjectFilesAndSync(silent: true);
+                        Debug.Log($"[Monocle] Installed Microsoft.Unity.Analyzers v{version} into '{AnalyzerDllRelativePath}' and updated .csproj files.");
+                        onCompleted?.Invoke(true, version);
+                    }
+                    else
+                    {
+                        Debug.LogWarning($"[Monocle] Failed to install Microsoft.Unity.Analyzers: {error}");
+                        onCompleted?.Invoke(false, error);
+                    }
+                };
+            });
+        }
+
+        internal static void RegenerateProjectFilesAndSync(bool silent = false)
+        {
+            try
+            {
+                CodeEditor.CurrentEditor?.SyncAll();
+            }
+            catch
+            {
+                // Ignore if no external editor active
+            }
+
+            try
+            {
+                if (MonocleCsprojGeneratorBridge.IsGeneratorAvailable)
+                {
+                    MonocleCsprojGeneratorBridge.SyncAll();
+                }
+            }
+            catch
+            {
+                // Ignore generator fallback failures
+            }
+
+            string projectRoot = GetProjectRoot();
+            SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: false);
+            MonocleProjectStateInspector.RecordCsprojSynced(projectRoot, config);
+            SyncWorkspace(silent: silent, slnPathOverride: null, slnContentOverride: null);
+        }
+
+        internal static void InstallVsixPackage(
+            MonocleEditorTarget target,
+            string projectRoot,
+            bool alsoBroadcastAllEditors)
+        {
+            if (!TryBuildVsixPackage(projectRoot, out string vsixPath, out string extVersion, out string error))
+            {
+                Debug.LogWarning($"[Monocle] Failed to package IDE extension: {error}");
+                return;
+            }
+
+            List<string> installedTargets = TryInstallVsixIntoTargetAndDetectedEditors(
+                target,
+                vsixPath,
+                alsoInstallIntoOtherDetectedEditors: alsoBroadcastAllEditors);
+
+            if (installedTargets.Count > 0)
+            {
+                Debug.Log(
+                    $"[Monocle] Installed monocle-vscode v{extVersion} into: {string.Join(", ", installedTargets)}. Run 'Developer: Reload Window' in your editor to activate.");
+            }
+            else
+            {
+                if (!Application.isBatchMode)
+                {
+                    EditorUtility.RevealInFinder(vsixPath);
+                }
+                Debug.Log(
+                    $"[Monocle] Built '{vsixPath}' (v{extVersion}). In your IDE, run 'Extensions: Install from VSIX...' and select this file.");
+            }
+        }
+
+        internal static string GetShippedExtensionVersion(string projectRoot)
+        {
+            try
+            {
+                string extDir = ResolveMonocleExtensionSourceDir(projectRoot);
+                if (!string.IsNullOrEmpty(extDir))
+                {
+                    string pkgJson = Path.Combine(extDir, "package.json");
+                    if (File.Exists(pkgJson) &&
+                        MiniJson.Deserialize(StripJsonComments(File.ReadAllText(pkgJson, Encoding.UTF8))) is Dictionary<string, object> dict &&
+                        dict.TryGetValue("version", out object vObj) &&
+                        vObj is string vs &&
+                        !string.IsNullOrWhiteSpace(vs))
+                    {
+                        return vs.Trim();
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to default version below
+            }
+            return "0.8.0";
+        }
+
+        internal static string GetInstalledAnalyzerVersion(string projectRoot)
+        {
+            string dllPath = Path.Combine(projectRoot, AnalyzerDllRelativePath);
+            if (!File.Exists(dllPath)) return null;
+
+            try
+            {
+                string verFile = Path.Combine(Path.GetDirectoryName(dllPath)!, "version.txt");
+                if (File.Exists(verFile))
+                {
+                    string ver = File.ReadAllText(verFile, Encoding.UTF8).Trim();
+                    if (!string.IsNullOrEmpty(ver)) return ver;
+                }
+
+                FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(dllPath);
+                if (!string.IsNullOrWhiteSpace(fvi.ProductVersion))
+                {
+                    string pv = fvi.ProductVersion.Trim();
+                    int plusIdx = pv.IndexOf('+');
+                    return plusIdx > 0 ? pv.Substring(0, plusIdx) : pv;
+                }
+            }
+            catch
+            {
+                // Fall back to generic marker
+            }
+
+            return "installed";
         }
 
         internal static bool TryDownloadUnityAnalyzers(string projectRoot, out string installedVersion, out string error)
@@ -354,6 +517,11 @@ namespace MoritzWundke.Monocle.Editor
         [MenuItem("Assets/Monocle/Diagnose Solution & IDE Integration", priority = 1053)]
         public static void DiagnoseSlnMenu()
         {
+            Debug.Log(BuildSolutionAndIdeDiagnosticReport());
+        }
+
+        internal static string BuildSolutionAndIdeDiagnosticReport()
+        {
             MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
             string projectRoot = GetProjectRoot();
             string slnPath = ResolveSolutionFilePath(projectRoot);
@@ -370,8 +538,7 @@ namespace MoritzWundke.Monocle.Editor
             if (!MonocleIdeRouter.IsEnabled)
             {
                 activeBackend.AppendIdeDiagnostics(target, projectRoot, report);
-                Debug.Log(report.ToString());
-                return;
+                return report.ToString();
             }
 
             // 1. Check Visual Studio Editor package (drives SDK-style .csproj generation for VS Code, RSCode, and Zed)
@@ -436,7 +603,7 @@ namespace MoritzWundke.Monocle.Editor
 
                 if (missingCount > 0)
                 {
-                    report.AppendLine("  -> FIX: Open Edit > Preferences > External Tools, check 'Embedded packages' and 'Local packages' under 'Generate .csproj files for', and click 'Regenerate project files'.");
+                    report.AppendLine("  -> FIX: Open Edit > Project Settings > Monocle (or Preferences > External Tools), enable 'Embedded packages' and 'Local packages' under 'Generate .csproj files for', and regenerate project files.");
                 }
             }
 
@@ -446,7 +613,7 @@ namespace MoritzWundke.Monocle.Editor
                 b => b.AppendIdeDiagnostics(target, projectRoot, report),
                 "AppendIdeDiagnostics");
 
-            Debug.Log(report.ToString());
+            return report.ToString();
         }
 
         public static void SyncWorkspace(bool silent, string slnPathOverride, string slnContentOverride)
@@ -747,8 +914,10 @@ namespace MoritzWundke.Monocle.Editor
 
             if (missingCsprojWarnings > 0)
             {
-                Debug.LogWarning($"[Monocle] {missingCsprojWarnings} writable package(s) have .asmdef files missing from '{slnFileName}'. Enable 'Embedded packages' and 'Local packages' in Edit > Preferences > External Tools and regenerate project files.");
+                Debug.LogWarning($"[Monocle] {missingCsprojWarnings} writable package(s) have .asmdef files missing from '{slnFileName}'. Enable 'Embedded packages' and 'Local packages' in Edit > Project Settings > Monocle (or Preferences > External Tools) and regenerate project files.");
             }
+
+            MonocleProjectStateInspector.RecordWorkspaceSynced(projectRoot, config);
         }
 
         private static bool IsPackageReadOnly(
@@ -802,7 +971,7 @@ namespace MoritzWundke.Monocle.Editor
             return normCandidate.StartsWith(prefix, PathStringComparison);
         }
 
-        private static string ResolveSolutionFilePath(string projectRoot)
+        internal static string ResolveSolutionFilePath(string projectRoot)
         {
             string projectName = Path.GetFileName(projectRoot);
             string slnxPath = Path.Combine(projectRoot, $"{projectName}.slnx");
@@ -814,14 +983,14 @@ namespace MoritzWundke.Monocle.Editor
             return slnxPath;
         }
 
-        private static bool IsAsmdefInSolution(string asmdefPath, string slnText)
+        internal static bool IsAsmdefInSolution(string asmdefPath, string slnText)
         {
             string asmName = GetAssemblyNameFromAsmdef(asmdefPath);
             return slnText.IndexOf($"\"{asmName}.csproj\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    slnText.IndexOf($"\"{asmName}\"", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private static IEnumerable<string> EnumerateActiveAsmdefFiles(string rootDir)
+        internal static IEnumerable<string> EnumerateActiveAsmdefFiles(string rootDir)
         {
             if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) yield break;
 
@@ -1030,7 +1199,7 @@ namespace MoritzWundke.Monocle.Editor
             return Path.GetFileNameWithoutExtension(asmdefPath);
         }
 
-        private static bool IsPackageExcluded(string packageName, List<string> excludedPatterns)
+        internal static bool IsPackageExcluded(string packageName, List<string> excludedPatterns)
         {
             if (excludedPatterns == null || excludedPatterns.Count == 0) return false;
             foreach (string pattern in excludedPatterns)

@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace MoritzWundke.Monocle.Editor
 {
@@ -36,6 +38,11 @@ namespace MoritzWundke.Monocle.Editor
 
                     if (!insideExternalToolsPreferences)
                     {
+                        if (GUILayout.Button("Project Settings...", EditorStyles.miniButton, GUILayout.Width(122f)))
+                        {
+                            SettingsService.OpenProjectSettings("Project/Monocle");
+                        }
+
                         if (GUILayout.Button("External Tools...", EditorStyles.miniButton, GUILayout.Width(115f)))
                         {
                             SettingsService.OpenUserPreferences("Preferences/External Tools");
@@ -43,9 +50,9 @@ namespace MoritzWundke.Monocle.Editor
                     }
                     else
                     {
-                        if (GUILayout.Button("Monocle Settings...", EditorStyles.miniButton, GUILayout.Width(125f)))
+                        if (GUILayout.Button("Monocle Project Settings...", EditorStyles.miniButton, GUILayout.Width(168f)))
                         {
-                            SettingsService.OpenUserPreferences("Preferences/Monocle");
+                            SettingsService.OpenProjectSettings("Project/Monocle");
                         }
                     }
                 }
@@ -145,6 +152,10 @@ namespace MoritzWundke.Monocle.Editor
         }
     }
 
+    /// <summary>
+    /// User-scoped Unity Preferences provider (<c>Edit &gt; Preferences &gt; Monocle</c>) built with UI Toolkit,
+    /// displaying active IDE routing, discovered plugin assemblies, and a live link to <c>Project Settings &gt; Monocle</c>.
+    /// </summary>
     internal static class MonocleSettingsProvider
     {
         [SettingsProvider]
@@ -157,28 +168,257 @@ namespace MoritzWundke.Monocle.Editor
                 {
                     "Monocle", "IDE", "Workspace", "VS Code", "RSCode", "Zed", "VSIX", "MCP", "UPM"
                 }),
-                guiHandler = _ =>
-                {
-                    MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
-                    EditorGUILayout.Space(6f);
-                    MonocleStatusBanner.Draw(insideExternalToolsPreferences: false);
-                    EditorGUILayout.Space(8f);
-
-                    EditorGUILayout.BeginHorizontal();
-                    {
-                        if (GUILayout.Button("Edit ProjectSettings/Monocle.json"))
-                        {
-                            MonocleWorkspaceSync.CreateOrEditConfigMenu();
-                        }
-
-                        if (GUILayout.Button("Run Solution & IDE Diagnostics"))
-                        {
-                            MonocleWorkspaceSync.DiagnoseSlnMenu();
-                        }
-                    }
-                    EditorGUILayout.EndHorizontal();
-                }
+                activateHandler = (_, rootElement) => BuildPreferencesUi(rootElement)
             };
+        }
+
+        private static void BuildPreferencesUi(VisualElement root)
+        {
+            root.Clear();
+            MonocleUiToolkitHelper.ApplyThemeAndStyles(root);
+
+            var scroll = new ScrollView(ScrollViewMode.Vertical);
+            scroll.AddToClassList("monocle-scroll");
+            root.Add(scroll);
+
+            // 1. Active IDE & Plugin Modules Card
+            var heroCard = new VisualElement();
+            heroCard.AddToClassList("monocle-hero-card");
+
+            var topRow = new VisualElement();
+            topRow.AddToClassList("monocle-row--wrap");
+
+            var dot = MonocleUiToolkitHelper.CreateStatusDot(MonocleHealthLevel.Ready);
+            var title = new Label("Monocle IDE Integration");
+            title.AddToClassList("monocle-title");
+            var badge = MonocleUiToolkitHelper.CreateHealthBadge(MonocleHealthLevel.Ready);
+
+            topRow.Add(dot);
+            topRow.Add(title);
+            topRow.Add(badge);
+
+            var spacer = new VisualElement();
+            spacer.AddToClassList("monocle-spacer");
+            topRow.Add(spacer);
+
+            var btnProjectSettingsTop = new Button(() => SettingsService.OpenProjectSettings("Project/Monocle"))
+            {
+                text = "Project Settings..."
+            };
+            btnProjectSettingsTop.AddToClassList("monocle-btn--small");
+            topRow.Add(btnProjectSettingsTop);
+
+            var btnExtTools = new Button(() => SettingsService.OpenUserPreferences("Preferences/External Tools"))
+            {
+                text = "External Tools..."
+            };
+            btnExtTools.AddToClassList("monocle-btn--small");
+            topRow.Add(btnExtTools);
+            heroCard.Add(topRow);
+
+            var editorLabel = new Label();
+            editorLabel.AddToClassList("monocle-muted");
+            editorLabel.style.marginTop = 6;
+            heroCard.Add(editorLabel);
+
+            var moduleLabel = new Label();
+            moduleLabel.AddToClassList("monocle-muted");
+            moduleLabel.style.marginTop = 2;
+            heroCard.Add(moduleLabel);
+
+            var dormantBox = new HelpBox(
+                "Monocle workspace generation, .csproj analyzer hooks, and background watchers are paused so your current IDE setup stays untouched. Switch External Script Editor to a supported IDE (or install a Monocle IDE plugin assembly) to resume automatically.",
+                HelpBoxMessageType.Info);
+            dormantBox.style.marginTop = 6;
+            heroCard.Add(dormantBox);
+
+            var customGuiSlot = new VisualElement();
+            heroCard.Add(customGuiSlot);
+
+            var actionBar = new VisualElement();
+            actionBar.AddToClassList("monocle-action-bar");
+
+            var btnSync = new Button(() => MonocleIdeRouter.RequestSync(isManualSync: true))
+            {
+                text = "Sync Workspace Now"
+            };
+            btnSync.AddToClassList("monocle-btn");
+            btnSync.AddToClassList("monocle-btn--primary");
+
+            var btnOpen = new Button(() => MonocleIdeRouter.RequestOpenProject())
+            {
+                text = "Open Workspace in IDE"
+            };
+            btnOpen.AddToClassList("monocle-btn");
+
+            var btnVsix = new Button(() => MonocleIdeRouter.RequestExtensionInstall())
+            {
+                text = "Install / Update Extension (.vsix)"
+            };
+            btnVsix.AddToClassList("monocle-btn");
+
+            actionBar.Add(btnSync);
+            actionBar.Add(btnOpen);
+            actionBar.Add(btnVsix);
+            heroCard.Add(actionBar);
+
+            var modulesFoldout = new Foldout
+            {
+                text = "Discovered IDE Plugin Modules",
+                value = false
+            };
+            modulesFoldout.AddToClassList("monocle-foldout");
+            modulesFoldout.style.marginTop = 6;
+            var modulesList = new VisualElement();
+            modulesList.AddToClassList("monocle-indent");
+            modulesFoldout.Add(modulesList);
+            heroCard.Add(modulesFoldout);
+
+            scroll.Add(heroCard);
+
+            // 2. Project Configuration & Health Link Card
+            var projectCard = new VisualElement();
+            projectCard.AddToClassList("monocle-card");
+
+            var projHeader = new VisualElement();
+            projHeader.AddToClassList("monocle-row");
+            var projDot = MonocleUiToolkitHelper.CreateStatusDot(MonocleHealthLevel.Ready);
+            var projTitle = new Label("Project Configuration & Live Health Dashboard");
+            projTitle.AddToClassList("monocle-headline");
+            projHeader.Add(projDot);
+            projHeader.Add(projTitle);
+            projectCard.Add(projHeader);
+
+            var projDesc = new Label();
+            projDesc.AddToClassList("monocle-detail");
+            projDesc.style.marginTop = 4;
+            projectCard.Add(projDesc);
+
+            var projActions = new VisualElement();
+            projActions.AddToClassList("monocle-action-bar");
+
+            var btnOpenProjSettings = new Button(() => SettingsService.OpenProjectSettings("Project/Monocle"))
+            {
+                text = "Open Project Settings > Monocle"
+            };
+            btnOpenProjSettings.AddToClassList("monocle-btn");
+            btnOpenProjSettings.AddToClassList("monocle-btn--primary");
+
+            var btnEditJson = new Button(() => MonocleWorkspaceSync.CreateOrEditConfigMenu())
+            {
+                text = "Edit ProjectSettings/Monocle.json"
+            };
+            btnEditJson.AddToClassList("monocle-btn");
+
+            TextField diagField = null;
+            VisualElement diagBox = null;
+
+            var btnDiag = new Button(() =>
+            {
+                string report = MonocleWorkspaceSync.BuildSolutionAndIdeDiagnosticReport();
+                Debug.Log(report);
+                if (diagField != null && diagBox != null)
+                {
+                    diagField.SetValueWithoutNotify(report);
+                    diagBox.style.display = DisplayStyle.Flex;
+                }
+            })
+            {
+                text = "Run Solution & IDE Diagnostics"
+            };
+            btnDiag.AddToClassList("monocle-btn");
+
+            projActions.Add(btnOpenProjSettings);
+            projActions.Add(btnEditJson);
+            projActions.Add(btnDiag);
+            projectCard.Add(projActions);
+
+            diagBox = new VisualElement();
+            diagBox.AddToClassList("monocle-diag-box");
+            diagBox.style.display = DisplayStyle.None;
+            diagField = new TextField
+            {
+                multiline = true,
+                isReadOnly = true
+            };
+            diagField.AddToClassList("monocle-diag-output");
+            diagBox.Add(diagField);
+            projectCard.Add(diagBox);
+
+            scroll.Add(projectCard);
+
+            string mountedBackendId = null;
+
+            void RefreshUi()
+            {
+                MonocleUiToolkitHelper.ApplyThemeAndStyles(root);
+                MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
+
+                IMonocleIdeBackend backend = MonocleIdeRouter.CurrentBackend ?? DormantIdeBackend.Instance;
+                MonocleEditorTarget target = MonocleIdeRouter.CurrentTarget;
+                bool isActive = MonocleIdeRouter.IsEnabled;
+
+                MonocleHealthLevel ideHealth = isActive ? MonocleHealthLevel.Ready : MonocleHealthLevel.Info;
+                MonocleUiToolkitHelper.ApplyDotLevel(dot, ideHealth);
+                MonocleUiToolkitHelper.ApplyBadgeLevel(badge, ideHealth, isActive ? backend.DisplayName : "PAUSED");
+
+                string configuredDisplay = target.IsEmpty
+                    ? "Open by file extension (Unity Internal)"
+                    : $"{Path.GetFileName(target.RawInstallationPath)} ({target.RawInstallationPath})";
+                editorLabel.text = $"External Script Editor: {configuredDisplay}";
+                moduleLabel.text = $"Active Module: {backend.DisplayName} [{backend.Id}]  •  Assembly: {backend.GetType().Assembly.GetName().Name}";
+
+                dormantBox.style.display = isActive ? DisplayStyle.None : DisplayStyle.Flex;
+
+                bool wantsCustom = isActive && MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CustomSettingsGui);
+                string nextId = wantsCustom ? backend.Id : null;
+                if (!string.Equals(mountedBackendId, nextId, StringComparison.Ordinal))
+                {
+                    mountedBackendId = nextId;
+                    customGuiSlot.Clear();
+                    if (wantsCustom)
+                    {
+                        var imgui = new IMGUIContainer(() =>
+                        {
+                            IMonocleIdeBackend cur = MonocleIdeRouter.CurrentBackend;
+                            if (cur != null && MonocleIdeRouter.IsEnabled)
+                            {
+                                MonocleIdeRouter.TryInvoke(cur, b => b.DrawSettingsGui(MonocleIdeRouter.CurrentTarget), "DrawSettingsGui");
+                            }
+                        });
+                        imgui.style.marginTop = 6;
+                        customGuiSlot.Add(imgui);
+                    }
+                }
+
+                btnSync.SetEnabled(MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.WorkspaceSync));
+                btnOpen.SetEnabled(MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.MultiRootCliOpen));
+                btnVsix.SetEnabled(MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension));
+
+                IReadOnlyList<IMonocleIdeBackend> modules = MonocleIdeRouter.RegisteredBackends;
+                modulesFoldout.text = $"Discovered IDE Plugin Modules ({modules.Count})";
+                modulesList.Clear();
+                foreach (IMonocleIdeBackend mod in modules)
+                {
+                    bool isCurrent = ReferenceEquals(mod, backend);
+                    var lbl = new Label(
+                        $"{(isCurrent ? "●" : "○")}  {mod.DisplayName} ({mod.Id})  —  Priority {mod.Priority} | {mod.GetType().Assembly.GetName().Name} | {mod.Capabilities}");
+                    lbl.style.fontSize = 11;
+                    lbl.style.unityFontStyleAndWeight = isCurrent ? FontStyle.Bold : FontStyle.Normal;
+                    lbl.style.marginBottom = 2;
+                    lbl.style.whiteSpace = WhiteSpace.Normal;
+                    modulesList.Add(lbl);
+                }
+
+                MonocleProjectStateSnapshot snap = MonocleProjectStateInspector.InspectLiveProject();
+                MonocleUiToolkitHelper.ApplyDotLevel(projDot, snap.OverallHealth);
+                projDesc.text = snap.PendingActions.Count > 0
+                    ? $"{snap.OverallHeadline} — open Project Settings > Monocle to view installed tools, pending re-runs, and edit settings visually."
+                    : $"{snap.OverallHeadline} — edit ProjectSettings/Monocle.json visually and run all actions in Project Settings > Monocle.";
+            }
+
+            RefreshUi();
+            root.schedule.Execute(RefreshUi).Every(2000);
         }
     }
 }

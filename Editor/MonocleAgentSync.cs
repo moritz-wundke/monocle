@@ -16,18 +16,71 @@ namespace MoritzWundke.Monocle.Editor
 {
     public static class MonocleAgentSync
     {
-        private const string McpBundleRelativeDir = "Library/Monocle/mcp";
-        private const string McpEntryRelativePath = "Library/Monocle/mcp/monocle-mcp.js";
-        private const string AgentContextRelativePath = "Library/Monocle/agent-context.md";
-        private const string AgentStatusRelativePath = "Library/Monocle/agent-status.json";
-        private const string HarvestedManifestRelativePath = "Library/Monocle/harvested-skills.json";
+        internal const string McpBundleRelativeDir = "Library/Monocle/mcp";
+        internal const string McpEntryRelativePath = "Library/Monocle/mcp/monocle-mcp.js";
+        internal const string AgentContextRelativePath = "Library/Monocle/agent-context.md";
+        internal const string AgentStatusRelativePath = "Library/Monocle/agent-status.json";
+        internal const string HarvestedManifestRelativePath = "Library/Monocle/harvested-skills.json";
         private const string HarvestMarkerFileName = ".monocle-harvested.json";
         private const string BuiltInSkillName = "monocle-unity";
 
         private static string _cachedUnityCliPath;
         private static string _cachedUnityCliVersion;
         private static bool _unityCliProbed;
+        private static volatile bool _unityCliProbeRunning;
         private static AddAndRemoveRequest _pendingPipelineInstallReq;
+
+        internal static bool IsPipelineInstallInProgress =>
+            _pendingPipelineInstallReq != null && !_pendingPipelineInstallReq.IsCompleted;
+
+        internal static void RequestInstallUnityPipelinePackage() => InstallUnityPipelinePackage();
+
+        internal static string FindSystemExecutable(string exeName) => FindExecutableOnSystem(exeName);
+
+        internal static int GetUnityMajorVersion() => ParseUnityMajorVersion(Application.unityVersion);
+
+        internal static string PeekUnityCliStatus(out string version, out bool versionVerified)
+        {
+            if (_unityCliProbed)
+            {
+                version = _cachedUnityCliVersion;
+                versionVerified = true;
+                return _cachedUnityCliPath;
+            }
+
+            version = null;
+            versionVerified = false;
+            foreach (string candidate in GetUnityCliCandidates())
+            {
+                if (File.Exists(candidate) &&
+                    candidate.IndexOf("Unity.app/Contents/MacOS", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    return MonocleWorkspaceSync.NormalizePath(candidate);
+                }
+            }
+            return null;
+        }
+
+        internal static void ProbeUnityCliAsync(Action onCompleted = null)
+        {
+            if (_unityCliProbeRunning) return;
+            _unityCliProbeRunning = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    DetectUnityCliBinary(forceRefresh: true, out string _);
+                }
+                finally
+                {
+                    _unityCliProbeRunning = false;
+                    if (onCompleted != null)
+                    {
+                        EditorApplication.delayCall += () => onCompleted();
+                    }
+                }
+            });
+        }
 
         [MenuItem("Assets/Monocle/Configure AI Agents & Unity CLI", priority = 1058)]
         public static void ConfigureAgentsMenu()
@@ -73,6 +126,11 @@ namespace MoritzWundke.Monocle.Editor
         [MenuItem("Assets/Monocle/Diagnose AI Agents, Unity CLI & Safe Mode", priority = 1059)]
         public static void DiagnoseAgentsMenu()
         {
+            Debug.Log(BuildAgentsDiagnosticReport());
+        }
+
+        internal static string BuildAgentsDiagnosticReport()
+        {
             _unityCliProbed = false;
             string projectRoot = MonocleWorkspaceSync.GetProjectRoot();
             MonocleWorkspaceSync.SyncConfig config = MonocleWorkspaceSync.LoadOrCreateConfig(projectRoot, createIfMissing: false);
@@ -88,7 +146,7 @@ namespace MoritzWundke.Monocle.Editor
             string mcpScript = Path.Combine(projectRoot, McpEntryRelativePath);
             report.AppendLine(File.Exists(mcpScript)
                 ? $"  - OK: Built-in MCP server synced at '{McpEntryRelativePath}'."
-                : $"  - MISSING: Built-in MCP server not found at '{McpEntryRelativePath}'. Run 'Assets > Monocle > Configure AI Agents & Unity CLI'.");
+                : $"  - MISSING: Built-in MCP server not found at '{McpEntryRelativePath}'. Run 'Configure AI Agents & Unity CLI' in Edit > Project Settings > Monocle.");
 
             string nodePath = FindExecutableOnSystem("node");
             report.AppendLine(!string.IsNullOrEmpty(nodePath)
@@ -146,7 +204,7 @@ namespace MoritzWundke.Monocle.Editor
             }
             else if (major >= 6000)
             {
-                report.AppendLine("  - INFO: 'com.unity.pipeline' is not installed (optional for Unity 6+ live Scene/GameObject CLI commands; run 'Assets > Monocle > Configure AI Agents & Unity CLI' to install).");
+                report.AppendLine("  - INFO: 'com.unity.pipeline' is not installed (optional for Unity 6+ live Scene/GameObject CLI commands; install it from Edit > Project Settings > Monocle).");
             }
             else
             {
@@ -157,13 +215,13 @@ namespace MoritzWundke.Monocle.Editor
                 MonocleStyleSync.DiscoverUpmStylePacks(allPackages, config.styleGuide);
             bool styleActive = MonocleStyleSync.IsStyleGuideActive(config.styleGuide, stylePacks);
             report.AppendLine(
-                $"  - Style Guide: {(styleActive ? $"ACTIVE (preset: {config.styleGuide.preset}, UPM style packs: {stylePacks.Count})" : "INACTIVE (run 'Assets > Monocle > Initialize or Sync Style Guide' to enable)")}");
+                $"  - Style Guide: {(styleActive ? $"ACTIVE (preset: {config.styleGuide.preset}, UPM style packs: {stylePacks.Count})" : "INACTIVE (enable or initialize in Edit > Project Settings > Monocle)")}");
             string rigorBin = FindExecutableOnSystem(MonocleWorkspaceSync.IsWindows ? "rigor.exe" : "rigor");
             report.AppendLine(!string.IsNullOrEmpty(rigorBin)
                 ? $"  - OK: Rigor deterministic verifier detected at '{rigorBin}'."
                 : "  - INFO: Rigor CLI ('rigor') not detected on PATH (optional PITL verifier; Monocle topology/.meta + Roslyn checks remain active).");
 
-            Debug.Log(report.ToString());
+            return report.ToString();
         }
 
         private static void InstallUnityPipelinePackage()
@@ -377,6 +435,8 @@ namespace MoritzWundke.Monocle.Editor
                     $"{wiredMcpFiles.Count} MCP config(s), {harvestedSkills.Count} workspace/package skill(s), " +
                     $"Unity CLI: {(hasUnityCli ? "detected" : "not installed")}, Pipeline: {(hasPipeline ? "installed" : "not installed")}.");
             }
+
+            MonocleProjectStateInspector.RecordAgentsSynced(projectRoot, config);
 
             return statusSummary;
         }
@@ -989,18 +1049,8 @@ namespace MoritzWundke.Monocle.Editor
                 "- If `unity status` / live bridge cannot connect even though Unity is open, call `unity_cli_doctor` (or `unity pipeline list`) to check if C# compile errors forced Unity into **Safe Mode**, fix the `error CS####` source files, and relaunch/focus Unity.\n";
         }
 
-        private static string DetectUnityCliBinary(bool forceRefresh, out string version)
+        private static List<string> GetUnityCliCandidates()
         {
-            if (_unityCliProbed && !forceRefresh)
-            {
-                version = _cachedUnityCliVersion;
-                return _cachedUnityCliPath;
-            }
-
-            _unityCliProbed = true;
-            _cachedUnityCliPath = null;
-            _cachedUnityCliVersion = null;
-
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var candidates = new List<string>();
 
@@ -1023,6 +1073,23 @@ namespace MoritzWundke.Monocle.Editor
                 string fromPath = FindExecutableOnSystem("unity");
                 if (!string.IsNullOrEmpty(fromPath)) candidates.Add(fromPath);
             }
+
+            return candidates;
+        }
+
+        private static string DetectUnityCliBinary(bool forceRefresh, out string version)
+        {
+            if (_unityCliProbed && !forceRefresh)
+            {
+                version = _cachedUnityCliVersion;
+                return _cachedUnityCliPath;
+            }
+
+            _unityCliProbed = true;
+            _cachedUnityCliPath = null;
+            _cachedUnityCliVersion = null;
+
+            List<string> candidates = GetUnityCliCandidates();
 
             var tried = new HashSet<string>(MonocleWorkspaceSync.PathStringComparer);
             foreach (string candidate in candidates)

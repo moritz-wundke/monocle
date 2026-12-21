@@ -1,0 +1,573 @@
+/* ==========================================================================
+   Monocle Settings UI Toolkit Design System (Unity 2021.3 LTS – Unity 6+)
+   Supports both Unity Dark (.monocle-theme--dark) and Light (.monocle-theme--light)
+   ========================================================================== */
+
+.monocle-root {
+    flex-grow: 1;
+    flex-direction: column;
+}
+
+.monocle-scroll {
+    flex-grow: 1;
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-top: 10px;
+    padding-bottom: 20px;
+}
+
+/* --- Cards & Surfaces --- */
+
+.monocle-card {
+    border-radius: 6px;
+    border-width: 1px;
+    padding: 12px;
+    margin-bottom: 10px;
+}
+
+.monocle-theme--dark .monocle-card {
+    background-color: rgba(255, 255, 255, 0.035);
+    border-color: rgba(255, 255, 255, 0.09);
+}
+
+.monocle-theme--light .monocle-card {
+    background-color: rgba(255, 255, 255, 0.65);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+.monocle-hero-card {
+    border-radius: 6px;
+    border-width: 1px;
+    padding: 14px;
+    margin-bottom: 10px;
+}
+
+.monocle-theme--dark .monocle-hero-card {
+    background-color: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.13);
+}
+
+.monocle-theme--light .monocle-hero-card {
+    background-color: rgba(255, 255, 255, 0.85);
+    border-color: rgba(0, 0, 0, 0.18);
+}
+
+/* --- Callout / Pending Re-runs Banner --- */
+
+.monocle-callout {
+    border-radius: 6px;
+    border-width: 1px;
+    border-left-width: 4px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+}
+
+.monocle-callout--ready {
+    border-left-color: rgb(46, 196, 98);
+}
+
+.monocle-theme--dark .monocle-callout--ready {
+    background-color: rgba(46, 196, 98, 0.08);
+    border-top-color: rgba(46, 196, 98, 0.22);
+    border-right-color: rgba(46, 196, 98, 0.22);
+    border-bottom-color: rgba(46, 196, 98, 0.22);
+}
+
+.monocle-theme--light .monocle-callout--ready {
+    background-color: rgba(46, 196, 98, 0.12);
+    border-top-color: rgba(34, 150, 74, 0.3);
+    border-right-color: rgba(34, 150, 74, 0.3);
+    border-bottom-color: rgba(34, 150, 74, 0.3);
+}
+
+.monocle-callout--warn {
+    border-left-color: rgb(240, 168, 40);
+}
+
+.monocle-theme--dark .monocle-callout--warn {
+    background-color: rgba(240, 168, 40, 0.09);
+    border-top-color: rgba(240, 168, 40, 0.26);
+    border-right-color: rgba(240, 168, 40, 0.26);
+    border-bottom-color: rgba(240, 168, 40, 0.26);
+}
+
+.monocle-theme--light .monocle-callout--warn {
+    background-color: rgba(240, 168, 40, 0.14);
+    border-top-color: rgba(196, 130, 18, 0.35);
+    border-right-color: rgba(196, 130, 18, 0.35);
+    border-bottom-color: rgba(196, 130, 18, 0.35);
+}
+
+.monocle-callout--error {
+    border-left-color: rgb(232, 74, 74);
+}
+
+.monocle-theme--dark .monocle-callout--error {
+    background-color: rgba(232, 74, 74, 0.10);
+    border-top-color: rgba(232, 74, 74, 0.28);
+    border-right-color: rgba(232, 74, 74, 0.28);
+    border-bottom-color: rgba(232, 74, 74, 0.28);
+}
+
+.monocle-theme--light .monocle-callout--error {
+    background-color: rgba(232, 74, 74, 0.13);
+    border-top-color: rgba(190, 48, 48, 0.35);
+    border-right-color: rgba(190, 48, 48, 0.35);
+    border-bottom-color: rgba(190, 48, 48, 0.35);
+}
+
+.monocle-callout--info {
+    border-left-color: rgb(88, 156, 236);
+}
+
+.monocle-theme--dark .monocle-callout--info {
+    background-color: rgba(88, 156, 236, 0.09);
+    border-top-color: rgba(88, 156, 236, 0.24);
+    border-right-color: rgba(88, 156, 236, 0.24);
+    border-bottom-color: rgba(88, 156, 236, 0.24);
+}
+
+.monocle-theme--light .monocle-callout--info {
+    background-color: rgba(88, 156, 236, 0.13);
+    border-top-color: rgba(52, 118, 198, 0.32);
+    border-right-color: rgba(52, 118, 198, 0.32);
+    border-bottom-color: rgba(52, 118, 198, 0.32);
+}
+
+/* --- Layout Helpers --- */
+
+.monocle-row {
+    flex-direction: row;
+    align-items: center;
+}
+
+.monocle-row--wrap {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.monocle-row--space-between {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.monocle-col {
+    flex-direction: column;
+}
+
+.monocle-spacer {
+    flex-grow: 1;
+}
+
+/* --- Typography --- */
+
+.monocle-title {
+    font-size: 16px;
+    -unity-font-style: bold;
+    margin-right: 8px;
+}
+
+.monocle-headline {
+    font-size: 13px;
+    -unity-font-style: bold;
+    white-space: normal;
+}
+
+.monocle-section-heading {
+    font-size: 13px;
+    -unity-font-style: bold;
+    margin-top: 4px;
+    margin-bottom: 6px;
+}
+
+.monocle-subsection-title {
+    font-size: 11px;
+    -unity-font-style: bold;
+    margin-top: 8px;
+    margin-bottom: 4px;
+    opacity: 0.9;
+}
+
+.monocle-muted {
+    font-size: 11px;
+    opacity: 0.75;
+    white-space: normal;
+}
+
+.monocle-detail {
+    font-size: 11px;
+    opacity: 0.72;
+    white-space: normal;
+    margin-top: 2px;
+}
+
+/* --- Status Dots & Badges --- */
+
+.monocle-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    margin-right: 8px;
+    flex-shrink: 0;
+}
+
+.monocle-dot--ready {
+    background-color: rgb(46, 196, 98);
+}
+
+.monocle-dot--warn {
+    background-color: rgb(240, 168, 40);
+}
+
+.monocle-dot--error {
+    background-color: rgb(232, 74, 74);
+}
+
+.monocle-dot--info {
+    background-color: rgb(118, 138, 162);
+}
+
+.monocle-badge {
+    font-size: 10px;
+    -unity-font-style: bold;
+    padding: 2px 7px;
+    border-radius: 10px;
+    margin-right: 6px;
+    flex-shrink: 0;
+}
+
+.monocle-badge--ready {
+    background-color: rgba(46, 196, 98, 0.20);
+    color: rgb(72, 220, 122);
+}
+
+.monocle-theme--light .monocle-badge--ready {
+    background-color: rgba(46, 196, 98, 0.22);
+    color: rgb(20, 118, 52);
+}
+
+.monocle-badge--warn {
+    background-color: rgba(240, 168, 40, 0.22);
+    color: rgb(252, 194, 76);
+}
+
+.monocle-theme--light .monocle-badge--warn {
+    background-color: rgba(240, 168, 40, 0.25);
+    color: rgb(148, 92, 0);
+}
+
+.monocle-badge--error {
+    background-color: rgba(232, 74, 74, 0.22);
+    color: rgb(255, 116, 116);
+}
+
+.monocle-theme--light .monocle-badge--error {
+    background-color: rgba(232, 74, 74, 0.22);
+    color: rgb(164, 24, 24);
+}
+
+.monocle-badge--info {
+    background-color: rgba(130, 150, 175, 0.20);
+}
+
+/* --- KPI Chips --- */
+
+.monocle-kpi-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    margin-bottom: 6px;
+}
+
+.monocle-chip {
+    font-size: 11px;
+    border-radius: 4px;
+    border-width: 1px;
+    padding: 2px 7px;
+    margin-right: 6px;
+    margin-bottom: 5px;
+}
+
+.monocle-theme--dark .monocle-chip {
+    background-color: rgba(0, 0, 0, 0.22);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+.monocle-theme--light .monocle-chip {
+    background-color: rgba(0, 0, 0, 0.05);
+    border-color: rgba(0, 0, 0, 0.12);
+}
+
+/* --- Segmented Navigation Tabs --- */
+
+.monocle-tabs {
+    flex-direction: row;
+    margin-bottom: 10px;
+    border-radius: 5px;
+    padding: 2px;
+    border-width: 1px;
+}
+
+.monocle-theme--dark .monocle-tabs {
+    background-color: rgba(0, 0, 0, 0.22);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+.monocle-theme--light .monocle-tabs {
+    background-color: rgba(0, 0, 0, 0.06);
+    border-color: rgba(0, 0, 0, 0.12);
+}
+
+.monocle-tab-btn {
+    flex-grow: 1;
+    height: 24px;
+    margin: 1px;
+    border-width: 0;
+    border-radius: 4px;
+    background-color: rgba(0, 0, 0, 0);
+    font-size: 11px;
+}
+
+.monocle-theme--dark .monocle-tab-btn:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+.monocle-theme--light .monocle-tab-btn:hover {
+    background-color: rgba(255, 255, 255, 0.55);
+}
+
+.monocle-theme--dark .monocle-tab-btn--active {
+    background-color: rgba(255, 255, 255, 0.14);
+    -unity-font-style: bold;
+}
+
+.monocle-theme--light .monocle-tab-btn--active {
+    background-color: rgb(255, 255, 255);
+    -unity-font-style: bold;
+}
+
+/* --- Buttons --- */
+
+.monocle-action-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.monocle-btn {
+    height: 25px;
+    padding-left: 10px;
+    padding-right: 10px;
+    margin-right: 6px;
+    margin-bottom: 4px;
+    border-radius: 4px;
+}
+
+.monocle-btn--small {
+    height: 21px;
+    padding-left: 8px;
+    padding-right: 8px;
+    margin-left: 4px;
+    font-size: 11px;
+    border-radius: 4px;
+}
+
+.monocle-btn--primary {
+    -unity-font-style: bold;
+}
+
+.monocle-theme--dark .monocle-btn--primary {
+    background-color: rgb(38, 108, 196);
+    border-color: rgb(68, 138, 228);
+    color: rgb(255, 255, 255);
+}
+
+.monocle-theme--dark .monocle-btn--primary:hover {
+    background-color: rgb(52, 124, 216);
+}
+
+.monocle-theme--light .monocle-btn--primary {
+    background-color: rgb(32, 102, 190);
+    border-color: rgb(24, 82, 158);
+    color: rgb(255, 255, 255);
+}
+
+.monocle-action-grid-row {
+    flex-direction: row;
+    margin-bottom: 6px;
+}
+
+.monocle-action-grid-btn {
+    flex-grow: 1;
+    flex-basis: 0;
+    height: 26px;
+    margin-right: 6px;
+    border-radius: 4px;
+}
+
+/* --- Component & Pending Action Rows --- */
+
+.monocle-component-row {
+    flex-direction: row;
+    align-items: flex-start;
+    padding-top: 7px;
+    padding-bottom: 7px;
+    border-bottom-width: 1px;
+}
+
+.monocle-theme--dark .monocle-component-row {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.monocle-theme--light .monocle-component-row {
+    border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+.monocle-component-row--last {
+    border-bottom-width: 0;
+    padding-bottom: 2px;
+}
+
+.monocle-component-main {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-direction: column;
+    margin-right: 8px;
+}
+
+.monocle-component-title {
+    font-size: 12px;
+    -unity-font-style: bold;
+    min-width: 215px;
+    margin-right: 8px;
+}
+
+.monocle-component-summary {
+    font-size: 12px;
+    white-space: normal;
+    flex-shrink: 1;
+}
+
+.monocle-pending-item {
+    flex-direction: row;
+    align-items: center;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    border-top-width: 1px;
+}
+
+.monocle-theme--dark .monocle-pending-item {
+    border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.monocle-theme--light .monocle-pending-item {
+    border-top-color: rgba(0, 0, 0, 0.09);
+}
+
+/* --- Form Controls & Indentation --- */
+
+.monocle-field {
+    margin-top: 2px;
+    margin-bottom: 3px;
+}
+
+.monocle-field > .unity-base-field__label {
+    min-width: 250px;
+}
+
+.monocle-indent {
+    margin-left: 18px;
+    padding-left: 10px;
+    border-left-width: 2px;
+    margin-top: 2px;
+    margin-bottom: 4px;
+}
+
+.monocle-theme--dark .monocle-indent {
+    border-left-color: rgba(255, 255, 255, 0.09);
+}
+
+.monocle-theme--light .monocle-indent {
+    border-left-color: rgba(0, 0, 0, 0.12);
+}
+
+.monocle-target-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 2px;
+    margin-bottom: 4px;
+}
+
+.monocle-target-toggle {
+    min-width: 240px;
+    margin-right: 12px;
+    margin-bottom: 2px;
+}
+
+/* --- String List Editor --- */
+
+.monocle-list-box {
+    margin-top: 6px;
+    padding: 8px;
+    border-radius: 4px;
+    border-width: 1px;
+}
+
+.monocle-theme--dark .monocle-list-box {
+    background-color: rgba(0, 0, 0, 0.16);
+    border-color: rgba(255, 255, 255, 0.07);
+}
+
+.monocle-theme--light .monocle-list-box {
+    background-color: rgba(0, 0, 0, 0.035);
+    border-color: rgba(0, 0, 0, 0.10);
+}
+
+.monocle-list-row {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 3px;
+}
+
+.monocle-list-input {
+    flex-grow: 1;
+    margin-right: 4px;
+}
+
+/* --- Diagnostics Output Pane --- */
+
+.monocle-diag-box {
+    margin-top: 8px;
+    padding: 8px;
+    border-radius: 5px;
+    border-width: 1px;
+}
+
+.monocle-theme--dark .monocle-diag-box {
+    background-color: rgba(0, 0, 0, 0.28);
+    border-color: rgba(255, 255, 255, 0.10);
+}
+
+.monocle-theme--light .monocle-diag-box {
+    background-color: rgba(0, 0, 0, 0.05);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+.monocle-diag-output {
+    max-height: 220px;
+    margin-top: 6px;
+    white-space: normal;
+}
+
+.monocle-search-field {
+    min-width: 175px;
+    max-width: 240px;
+    margin-right: 6px;
+}
+
+.monocle-foldout > .unity-foldout__toggle {
+    margin-left: 0;
+    -unity-font-style: bold;
+}

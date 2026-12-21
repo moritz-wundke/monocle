@@ -53,7 +53,7 @@ When `injectUnityAttachLaunchConfig` is `true` in `ProjectSettings/Monocle.json`
 ### Diagnosing Solution & Resetting Roslyn Cache
 If C# IntelliSense ever shows stale red squiggles after switching branches or moving assemblies:
 
-- **In Unity Editor:** Run **Assets > Monocle > Diagnose Solution & IDE Integration** to verify active IDE module status, `com.unity.ide.visualstudio`, Open VSX / C# Dev Kit / Zed Roslyn readiness, and confirm every `Local` and `Embedded` `.asmdef` is present in `.slnx` / `.sln`.
+- **In Unity Editor:** Open **Edit > Project Settings > Monocle** to see live installation status and what needs to re-run, or click **Diagnose Solution & IDE Integration** (also available via **Assets > Monocle > Diagnose Solution & IDE Integration**) to verify active IDE module status, `com.unity.ide.visualstudio`, Open VSX / C# Dev Kit / Zed Roslyn readiness, and confirm every `Local` and `Embedded` `.asmdef` is present in `.slnx` / `.sln`.
 - **In Your IDE:** Run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** (`monocle.resetCSharpCache`) from the Command Palette to purge stale `.vs` cache state and restart the C# language server cleanly.
 
 ---

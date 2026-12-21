@@ -1,0 +1,472 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security;
+using System.Text;
+using MoritzWundke.Monocle.Editor.Ide.VsCode;
+using MoritzWundke.Monocle.Editor.Ide.Zed;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.PackageManager;
+
+namespace MoritzWundke.Monocle.Editor.Tests
+{
+    [TestFixture]
+    public sealed class MonocleProjectStateTests
+    {
+        private string _projectRoot;
+        private string _fakeHome;
+        private string _fakeExtSource;
+
+        [SetUp]
+        public void SetUp()
+        {
+            string baseTemp = Path.Combine(Path.GetTempPath(), "monocle_state_tests_" + Guid.NewGuid().ToString("N"));
+            _projectRoot = Path.Combine(baseTemp, "SampleGame");
+            _fakeHome = Path.Combine(baseTemp, "Home");
+            _fakeExtSource = Path.Combine(baseTemp, "VSCodeExtension~");
+
+            Directory.CreateDirectory(Path.Combine(_projectRoot, "Assets"));
+            Directory.CreateDirectory(Path.Combine(_projectRoot, "Packages"));
+            Directory.CreateDirectory(Path.Combine(_projectRoot, "ProjectSettings"));
+            Directory.CreateDirectory(_fakeHome);
+            Directory.CreateDirectory(_fakeExtSource);
+
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "Packages", "manifest.json"),
+                "{\n  \"dependencies\": {\n    \"com.moritzwundke.monocle\": \"0.8.0\"\n  }\n}\n",
+                Encoding.UTF8);
+
+            File.WriteAllText(
+                Path.Combine(_fakeExtSource, "monocle-mcp.js"),
+                "// monocle-mcp test bundle v0.8.0\n",
+                Encoding.UTF8);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            MonocleIdeRouter.ResetToProductionState();
+            string parent = Directory.GetParent(_projectRoot)?.FullName;
+            if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+            {
+                try
+                {
+                    Directory.Delete(parent, recursive: true);
+                }
+                catch
+                {
+                    // Best-effort temp cleanup
+                }
+            }
+        }
+
+        [Test]
+        public void UnsyncedFreshProject_SurfacesMissingPrerequisitesAndPendingSyncActions()
+        {
+            Directory.CreateDirectory(Path.Combine(_fakeHome, ".cursor", "extensions"));
+
+            var cfg = MonocleWorkspaceSync.EnsureConfigDefaults(new MonocleWorkspaceSync.SyncConfig());
+            var packages = new List<MonoclePackageDescriptor>
+            {
+                new MonoclePackageDescriptor
+                {
+                    Name = "com.moritzwundke.monocle",
+                    Version = "0.8.0",
+                    Source = PackageSource.Registry
+                },
+                new MonoclePackageDescriptor
+                {
+                    Name = "com.unity.ide.vscode",
+                    Version = "1.2.5",
+                    Source = PackageSource.Registry
+                }
+            };
+
+            MonocleProjectStateSnapshot snap = MonocleProjectStateInspector.Inspect(new MonocleInspectionOptions
+            {
+                ProjectRoot = _projectRoot,
+                Config = cfg,
+                Target = MonocleIdeRouter.BuildTarget("/Applications/Cursor.app"),
+                ActiveBackend = new VsCodeCompatibleBackend(),
+                Packages = packages,
+                UnityVersion = "6000.0.40f1",
+                BridgeRunning = false,
+                UserHomeDirectory = _fakeHome,
+                ShippedExtensionVersion = "0.8.0",
+                MonocleExtensionSourceDir = _fakeExtSource,
+                NodeBinaryPath = "/usr/local/bin/node",
+                OverrideNodeBinaryPath = true,
+                OverrideUnityCli = true,
+                OverrideRigorBinaryPath = true
+            });
+
+            Assert.AreEqual(MonocleHealthLevel.Error, snap.OverallHealth);
+            Assert.AreEqual(MonocleExtensionInstallStatus.NotInstalled, snap.ExtensionStatus);
+            Assert.IsTrue(snap.NeedsExtensionInstallOrUpdate);
+            Assert.IsTrue(snap.NeedsAnalyzerInstall);
+            Assert.IsTrue(snap.NeedsWorkspaceSync);
+            Assert.IsTrue(snap.NeedsAgentSync);
+            Assert.IsTrue(snap.NeedsBridgeApply);
+
+            string[] actionIds = snap.PendingActions.Select(a => a.ActionId).ToArray();
+            CollectionAssert.Contains(actionIds, MonocleProjectStateInspector.ActionInstallVstu);
+            CollectionAssert.Contains(actionIds, MonocleProjectStateInspector.ActionRemoveLegacyVsCode);
+            CollectionAssert.Contains(actionIds, MonocleProjectStateInspector.ActionInstallVsix);
+            CollectionAssert.Contains(actionIds, MonocleProjectStateInspector.ActionInstallAnalyzers);
+            CollectionAssert.Contains(actionIds, MonocleProjectStateInspector.ActionSyncWorkspace);
+            CollectionAssert.Contains(actionIds, MonocleProjectStateInspector.ActionConfigureAgents);
+            CollectionAssert.Contains(actionIds, MonocleProjectStateInspector.ActionApplyBridge);
+        }
+
+        [Test]
+        public void VsixDetector_DistinguishesNotInstalledOutdatedObsoleteAndUpToDate()
+        {
+            MonocleEditorTarget rscodeTarget = MonocleIdeRouter.BuildTarget("/Applications/RSCode.app");
+            string extRoot = Path.Combine(_fakeHome, ".rscode", "extensions");
+            Directory.CreateDirectory(extRoot);
+
+            // 1. Empty extensions folder -> NotInstalled
+            Assert.AreEqual(
+                MonocleExtensionInstallStatus.NotInstalled,
+                MonocleProjectStateInspector.DetectInstalledVsixStatus(rscodeTarget, _fakeHome, "0.8.0", out string v1, out _));
+            Assert.IsNull(v1);
+
+            // 2. Older v0.7.0 installed -> UpdateAvailable
+            string oldDir = Path.Combine(extRoot, "moritzwundke.monocle-vscode-0.7.0");
+            Directory.CreateDirectory(oldDir);
+            File.WriteAllText(Path.Combine(oldDir, "package.json"), "{\"name\":\"monocle-vscode\",\"version\":\"0.7.0\"}", Encoding.UTF8);
+
+            Assert.AreEqual(
+                MonocleExtensionInstallStatus.UpdateAvailable,
+                MonocleProjectStateInspector.DetectInstalledVsixStatus(rscodeTarget, _fakeHome, "0.8.0", out string v2, out _));
+            Assert.AreEqual("0.7.0", v2);
+
+            // 3. Current v0.8.0 installed alongside v0.7.0 -> picks highest SemVer -> InstalledUpToDate
+            string curDir = Path.Combine(extRoot, "moritzwundke.monocle-vscode-0.8.0");
+            Directory.CreateDirectory(curDir);
+            File.WriteAllText(Path.Combine(curDir, "package.json"), "{\"name\":\"monocle-vscode\",\"version\":\"0.8.0\"}", Encoding.UTF8);
+
+            Assert.AreEqual(
+                MonocleExtensionInstallStatus.InstalledUpToDate,
+                MonocleProjectStateInspector.DetectInstalledVsixStatus(rscodeTarget, _fakeHome, "0.8.0", out string v3, out _));
+            Assert.AreEqual("0.8.0", v3);
+
+            // 4. If .obsolete marks 0.8.0 obsolete, detector ignores it and falls back to active 0.7.0
+            File.WriteAllText(
+                Path.Combine(extRoot, ".obsolete"),
+                "{\"moritzwundke.monocle-vscode-0.8.0\":true}",
+                Encoding.UTF8);
+
+            Assert.AreEqual(
+                MonocleExtensionInstallStatus.UpdateAvailable,
+                MonocleProjectStateInspector.DetectInstalledVsixStatus(rscodeTarget, _fakeHome, "0.8.0", out string v4, out _));
+            Assert.AreEqual("0.7.0", v4);
+        }
+
+        [Test]
+        public void SyncedProject_ReportsReadyThenFlagsExactSubsystemsWhenConfigDrifts()
+        {
+            var zedBackend = new ZedIdeBackend();
+            MonocleEditorTarget zedTarget = MonocleIdeRouter.BuildTarget("/Applications/Zed.app");
+            MonocleIdeRouter.SetRegisteredBackendsForTesting(new IMonocleIdeBackend[] { zedBackend });
+            MonocleIdeRouter.EditorPathProviderOverride = () => "/Applications/Zed.app";
+            MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
+
+            var cfg = MonocleWorkspaceSync.EnsureConfigDefaults(new MonocleWorkspaceSync.SyncConfig());
+            SeedFullySyncedZedProject(cfg);
+
+            var packages = new List<MonoclePackageDescriptor>
+            {
+                new MonoclePackageDescriptor
+                {
+                    Name = "com.unity.ide.visualstudio",
+                    Version = "2.0.23",
+                    Source = PackageSource.Registry
+                },
+                new MonoclePackageDescriptor
+                {
+                    Name = "com.unity.test-framework",
+                    Version = "1.4.5",
+                    Source = PackageSource.Registry
+                }
+            };
+
+            MonocleInspectionOptions BuildOpts() => new MonocleInspectionOptions
+            {
+                ProjectRoot = _projectRoot,
+                Config = cfg,
+                Target = zedTarget,
+                ActiveBackend = zedBackend,
+                Packages = packages,
+                UnityVersion = "6000.0.40f1",
+                BridgeRunning = true,
+                BridgePort = 54123,
+                BridgeConnectedClients = 1,
+                HasLiveTestProvider = true,
+                UserHomeDirectory = _fakeHome,
+                ShippedExtensionVersion = "0.8.0",
+                MonocleExtensionSourceDir = _fakeExtSource,
+                NodeBinaryPath = "/opt/homebrew/bin/node",
+                OverrideNodeBinaryPath = true,
+                OverrideUnityCli = true,
+                OverrideRigorBinaryPath = true
+            };
+
+            // 1. Fully synced baseline -> Ready with 0 pending actions
+            MonocleProjectStateSnapshot readySnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.AreEqual(MonocleHealthLevel.Ready, readySnap.OverallHealth);
+            Assert.AreEqual(0, readySnap.PendingActions.Count);
+            Assert.AreEqual(MonocleExtensionInstallStatus.NotApplicable, readySnap.ExtensionStatus);
+
+            // 2. Mutating a workspace mounting option marks ONLY NeedsWorkspaceSync
+            cfg.includeUnityModules = true;
+            MonocleProjectStateSnapshot wsDriftSnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.AreEqual(MonocleHealthLevel.NeedsAction, wsDriftSnap.OverallHealth);
+            Assert.IsTrue(wsDriftSnap.NeedsWorkspaceSync);
+            Assert.IsFalse(wsDriftSnap.NeedsCsprojRegeneration);
+            Assert.IsFalse(wsDriftSnap.NeedsStyleSync);
+            Assert.IsFalse(wsDriftSnap.NeedsAgentSync);
+
+            // Re-recording workspace sync clears NeedsWorkspaceSync
+            MonocleProjectStateInspector.RecordWorkspaceSynced(_projectRoot, cfg);
+            Assert.AreEqual(0, MonocleProjectStateInspector.Inspect(BuildOpts()).PendingActions.Count);
+
+            // 3. Enabling Style Guide marks NeedsStyleSync (and NeedsCsprojRegeneration once .editorconfig exists or fingerprint changes)
+            cfg.styleGuide.enabled = true;
+            MonocleProjectStateSnapshot styleDriftSnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.IsTrue(styleDriftSnap.NeedsStyleSync);
+            Assert.IsTrue(styleDriftSnap.NeedsCsprojRegeneration);
+
+            // 4. Disabling Live Bridge while server is still running marks NeedsBridgeApply
+            cfg.styleGuide.enabled = false;
+            MonocleProjectStateInspector.RecordCsprojSynced(_projectRoot, cfg);
+            cfg.enableLiveBridge = false;
+            MonocleProjectStateSnapshot bridgeDriftSnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.IsTrue(bridgeDriftSnap.NeedsBridgeApply);
+            Assert.AreEqual(1, bridgeDriftSnap.PendingActions.Count);
+            Assert.AreEqual(MonocleProjectStateInspector.ActionApplyBridge, bridgeDriftSnap.PendingActions[0].ActionId);
+        }
+
+        [Test]
+        public void EditablePackageMissingFromSolution_RecommendsEnablingPackageCsprojFlags()
+        {
+            string embeddedPkgDir = Path.Combine(_projectRoot, "Packages", "com.studio.gameplay");
+            Directory.CreateDirectory(embeddedPkgDir);
+            File.WriteAllText(
+                Path.Combine(embeddedPkgDir, "Studio.Gameplay.asmdef"),
+                "{\n  \"name\": \"Studio.Gameplay\"\n}\n",
+                Encoding.UTF8);
+
+            // Solution exists, but only contains Assembly-CSharp.csproj (missing Studio.Gameplay.csproj)
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "SampleGame.slnx"),
+                "<Solution>\n  <Project Path=\"Assembly-CSharp.csproj\" />\n</Solution>\n",
+                Encoding.UTF8);
+
+            var cfg = MonocleWorkspaceSync.EnsureConfigDefaults(new MonocleWorkspaceSync.SyncConfig());
+            var packages = new List<MonoclePackageDescriptor>
+            {
+                new MonoclePackageDescriptor
+                {
+                    Name = "com.unity.ide.visualstudio",
+                    Version = "2.0.23",
+                    Source = PackageSource.Registry
+                },
+                new MonoclePackageDescriptor
+                {
+                    Name = "com.studio.gameplay",
+                    Version = "1.0.0",
+                    Source = PackageSource.Embedded,
+                    ResolvedPath = embeddedPkgDir,
+                    IsDirectDependency = true
+                }
+            };
+
+            MonocleProjectStateSnapshot snap = MonocleProjectStateInspector.Inspect(new MonocleInspectionOptions
+            {
+                ProjectRoot = _projectRoot,
+                Config = cfg,
+                Target = MonocleIdeRouter.BuildTarget("code"),
+                ActiveBackend = new VsCodeCompatibleBackend(),
+                Packages = packages,
+                BridgeRunning = true,
+                UserHomeDirectory = _fakeHome,
+                MonocleExtensionSourceDir = _fakeExtSource,
+                NodeBinaryPath = "/usr/bin/node",
+                OverrideNodeBinaryPath = true,
+                OverrideUnityCli = true,
+                OverrideRigorBinaryPath = true
+            });
+
+            Assert.AreEqual(1, snap.MissingEditablePackageCsprojCount);
+            CollectionAssert.Contains(snap.MissingEditablePackagesInSolution, "com.studio.gameplay");
+            Assert.IsTrue(snap.NeedsCsprojRegeneration);
+            Assert.IsTrue(snap.PendingActions.Any(a => a.ActionId == MonocleProjectStateInspector.ActionFixPackageCsprojFlags));
+
+            // Excluding the package suppresses the missing-.csproj warning cleanly
+            cfg.excludedPackages.Add("com.studio.gameplay");
+            MonocleProjectStateSnapshot excludedSnap = MonocleProjectStateInspector.Inspect(new MonocleInspectionOptions
+            {
+                ProjectRoot = _projectRoot,
+                Config = cfg,
+                Target = MonocleIdeRouter.BuildTarget("code"),
+                ActiveBackend = new VsCodeCompatibleBackend(),
+                Packages = packages,
+                BridgeRunning = true,
+                UserHomeDirectory = _fakeHome,
+                MonocleExtensionSourceDir = _fakeExtSource,
+                NodeBinaryPath = "/usr/bin/node",
+                OverrideNodeBinaryPath = true,
+                OverrideUnityCli = true,
+                OverrideRigorBinaryPath = true
+            });
+            Assert.AreEqual(0, excludedSnap.MissingEditablePackageCsprojCount);
+        }
+
+        [Test]
+        public void DormantMode_ReportsPausedInfoWithoutSpuriousSyncErrors()
+        {
+            var cfg = MonocleWorkspaceSync.EnsureConfigDefaults(new MonocleWorkspaceSync.SyncConfig());
+            MonocleProjectStateSnapshot snap = MonocleProjectStateInspector.Inspect(new MonocleInspectionOptions
+            {
+                ProjectRoot = _projectRoot,
+                Config = cfg,
+                Target = MonocleIdeRouter.BuildTarget("/Applications/Rider.app"),
+                ActiveBackend = DormantIdeBackend.Instance,
+                Packages = Array.Empty<MonoclePackageDescriptor>(),
+                BridgeRunning = false,
+                UserHomeDirectory = _fakeHome,
+                MonocleExtensionSourceDir = _fakeExtSource,
+                OverrideNodeBinaryPath = true,
+                OverrideUnityCli = true,
+                OverrideRigorBinaryPath = true
+            });
+
+            Assert.IsFalse(snap.IsIdeEnabled);
+            Assert.AreEqual(MonocleHealthLevel.Info, snap.OverallHealth);
+            Assert.AreEqual(0, snap.PendingActions.Count);
+        }
+
+        [Test]
+        public void SettingsProviders_UseUiToolkitActivateHandlerWithoutLegacyImguiHandler()
+        {
+            MethodInfo projFactory = typeof(MonocleProjectSettingsProvider)
+                .GetMethod(nameof(MonocleProjectSettingsProvider.CreateProjectSettingsProvider), BindingFlags.Public | BindingFlags.Static);
+            MethodInfo userFactory = typeof(MonocleSettingsProvider)
+                .GetMethod(nameof(MonocleSettingsProvider.CreateProvider), BindingFlags.Public | BindingFlags.Static);
+
+            Assert.IsNotNull(projFactory);
+            Assert.IsNotNull(projFactory.GetCustomAttribute<SettingsProviderAttribute>());
+            Assert.IsNotNull(userFactory);
+            Assert.IsNotNull(userFactory.GetCustomAttribute<SettingsProviderAttribute>());
+
+            try
+            {
+                SettingsProvider projectProvider = (SettingsProvider)projFactory.Invoke(null, null);
+                Assert.IsNotNull(projectProvider);
+                Assert.AreEqual("Project/Monocle", projectProvider.settingsPath);
+                Assert.AreEqual(SettingsScope.Project, projectProvider.scope);
+                Assert.IsNotNull(projectProvider.activateHandler);
+                Assert.IsNull(projectProvider.guiHandler);
+
+                SettingsProvider userPrefsProvider = (SettingsProvider)userFactory.Invoke(null, null);
+                Assert.IsNotNull(userPrefsProvider);
+                Assert.AreEqual("Preferences/Monocle", userPrefsProvider.settingsPath);
+                Assert.AreEqual(SettingsScope.User, userPrefsProvider.scope);
+                Assert.IsNotNull(userPrefsProvider.activateHandler);
+                Assert.IsNull(userPrefsProvider.guiHandler);
+            }
+            catch (TargetInvocationException tie) when (tie.InnerException is SecurityException)
+            {
+                // Standalone .NET host outside native Unity C++ runtime (UnityEditor.L10n.Tr ECall):
+                // inspect factory method IL metadata tokens to verify set_activateHandler is wired and set_guiHandler is absent.
+                AssertMethodCallsSetter(projFactory, expectedSetter: "set_activateHandler", forbiddenSetter: "set_guiHandler");
+                AssertMethodCallsSetter(userFactory, expectedSetter: "set_activateHandler", forbiddenSetter: "set_guiHandler");
+            }
+        }
+
+        private static void AssertMethodCallsSetter(MethodInfo factoryMethod, string expectedSetter, string forbiddenSetter)
+        {
+            byte[] il = factoryMethod.GetMethodBody()?.GetILAsByteArray() ?? Array.Empty<byte>();
+            Module mod = factoryMethod.Module;
+            var calledMemberNames = new HashSet<string>(StringComparer.Ordinal);
+
+            for (int i = 0; i < il.Length - 4; i++)
+            {
+                // OP_CALL (0x28) or OP_CALLVIRT (0x6F) followed by 4-byte metadata token (table 0x06 MethodDef or 0x0A MemberRef)
+                if (il[i] != 0x28 && il[i] != 0x6F) continue;
+                int token = BitConverter.ToInt32(il, i + 1);
+                int table = (token >> 24) & 0xFF;
+                if (table != 0x06 && table != 0x0A) continue;
+                try
+                {
+                    MethodBase resolved = mod.ResolveMethod(token);
+                    if (resolved != null) calledMemberNames.Add(resolved.Name);
+                }
+                catch
+                {
+                    // Ignore non-method operands that happen to contain 0x28/0x6F bytes
+                }
+            }
+
+            CollectionAssert.Contains(calledMemberNames, expectedSetter);
+            CollectionAssert.DoesNotContain(calledMemberNames, forbiddenSetter);
+        }
+
+        private void SeedFullySyncedZedProject(MonocleWorkspaceSync.SyncConfig cfg)
+        {
+            // Solution & sample editable .csproj with analyzer injected
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "SampleGame.slnx"),
+                "<Solution>\n  <Project Path=\"Assembly-CSharp.csproj\" />\n</Solution>\n",
+                Encoding.UTF8);
+
+            string analyzerDll = Path.Combine(_projectRoot, MonocleWorkspaceSync.AnalyzerDllRelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(analyzerDll)!);
+            File.WriteAllBytes(analyzerDll, new byte[] { 0x4D, 0x5A });
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(analyzerDll)!, "version.txt"), "1.22.0\n", Encoding.UTF8);
+
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "Assembly-CSharp.csproj"),
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n" +
+                "  <ItemGroup>\n" +
+                "    <Analyzer Include=\"Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll\" />\n" +
+                "  </ItemGroup>\n" +
+                "</Project>\n",
+                Encoding.UTF8);
+
+            // UPM index & Zed workspace files
+            string upmIndex = Path.Combine(_projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(upmIndex)!);
+            File.WriteAllText(
+                upmIndex,
+                "{\"schemaVersion\":2,\"packages\":[],\"assemblies\":[],\"gitRepositories\":[]}\n",
+                Encoding.UTF8);
+
+            Directory.CreateDirectory(Path.Combine(_projectRoot, ".zed"));
+            File.WriteAllText(Path.Combine(_projectRoot, ".zed", "settings.json"), "{}\n", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(_projectRoot, ".zed", "tasks.json"), "[]\n", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(_projectRoot, ".zed", "debug.json"), "[]\n", Encoding.UTF8);
+
+            // Agent & MCP artifacts
+            string mcpDest = Path.Combine(_projectRoot, MonocleAgentSync.McpEntryRelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(mcpDest)!);
+            File.Copy(Path.Combine(_fakeExtSource, "monocle-mcp.js"), mcpDest, overwrite: true);
+
+            File.WriteAllText(Path.Combine(_projectRoot, MonocleAgentSync.AgentContextRelativePath), "# Context\n", Encoding.UTF8);
+            Directory.CreateDirectory(Path.Combine(_projectRoot, ".agents", "skills", "monocle-unity"));
+            File.WriteAllText(Path.Combine(_projectRoot, ".agents", "skills", "monocle-unity", "SKILL.md"), "# Skill\n", Encoding.UTF8);
+            Directory.CreateDirectory(Path.Combine(_projectRoot, ".agents", "plugins", "monocle-unity"));
+            File.WriteAllText(Path.Combine(_projectRoot, ".agents", "plugins", "monocle-unity", "mcp_config.json"), "{}\n", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(_projectRoot, ".mcp.json"), "{}\n", Encoding.UTF8);
+
+            MonocleProjectStateInspector.RecordWorkspaceSynced(_projectRoot, cfg);
+            MonocleProjectStateInspector.RecordCsprojSynced(_projectRoot, cfg);
+            MonocleProjectStateInspector.RecordStyleGuideSynced(_projectRoot, cfg, isActive: false);
+            MonocleProjectStateInspector.RecordAgentsSynced(_projectRoot, cfg);
+        }
+    }
+}
