@@ -14,12 +14,16 @@ namespace MoritzWundke.Monocle.Editor.Tests
     public sealed class MonocleMultiIdePluginTests
     {
         private string _tempDir;
+        private string _zedHubBaseDir;
 
         [SetUp]
         public void SetUp()
         {
             _tempDir = Path.Combine(Path.GetTempPath(), "monocle_ide_tests_" + Guid.NewGuid().ToString("N"));
+            _zedHubBaseDir = Path.Combine(Path.GetTempPath(), "monocle_zed_hubs_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
+            Directory.CreateDirectory(_zedHubBaseDir);
+            MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = _zedHubBaseDir;
         }
 
         [TearDown]
@@ -27,15 +31,18 @@ namespace MoritzWundke.Monocle.Editor.Tests
         {
             MonocleCsprojGeneratorBridge.ResetForTesting();
             MonocleIdeRouter.ResetToProductionState();
-            if (!string.IsNullOrEmpty(_tempDir) && Directory.Exists(_tempDir))
+            foreach (string dir in new[] { _tempDir, _zedHubBaseDir })
             {
-                try
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
                 {
-                    Directory.Delete(_tempDir, recursive: true);
-                }
-                catch
-                {
-                    // Best-effort temp cleanup
+                    try
+                    {
+                        Directory.Delete(dir, recursive: true);
+                    }
+                    catch
+                    {
+                        // Best-effort temp cleanup
+                    }
                 }
             }
         }
@@ -152,12 +159,21 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 "[\n  {\n    \"label\": \"Custom User Build\",\n    \"command\": \"echo\",\n    \"args\": [\"hi\"]\n  }\n]\n",
                 Encoding.UTF8);
 
+            string externalCoreDir = Path.Combine(_zedHubBaseDir, "ext_repos", "com.studio.core");
+            string embeddedDir = Path.Combine(_tempDir, "Packages", "com.studio.embedded");
+            string readOnlyUguiDir = Path.Combine(_tempDir, "Library", "PackageCache", "com.unity.ugui@2.0.0");
+            Directory.CreateDirectory(externalCoreDir);
+            Directory.CreateDirectory(embeddedDir);
+            Directory.CreateDirectory(readOnlyUguiDir);
+            File.WriteAllText(Path.Combine(embeddedDir, "EmbeddedMarker.cs"), "class EmbeddedMarker {}\n", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(readOnlyUguiDir, "Button.cs"), "class Button {}\n", Encoding.UTF8);
+
             var mounted = new List<MonocleMountedPackage>
             {
                 new MonocleMountedPackage(
                     "com.studio.core",
                     "Studio Core",
-                    Path.Combine(_tempDir, "..", "com.studio.core"),
+                    externalCoreDir,
                     "../com.studio.core",
                     isReadOnly: false,
                     isDirectDependency: true,
@@ -165,9 +181,17 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 new MonocleMountedPackage(
                     "com.studio.embedded",
                     "Studio Embedded",
-                    Path.Combine(_tempDir, "Packages", "com.studio.embedded"),
+                    embeddedDir,
                     "Packages/com.studio.embedded",
                     isReadOnly: false,
+                    isDirectDependency: true,
+                    isExternalToProjectRoot: false),
+                new MonocleMountedPackage(
+                    "com.unity.ugui",
+                    "Unity UI",
+                    readOnlyUguiDir,
+                    "Library/PackageCache/com.unity.ugui@2.0.0",
+                    isReadOnly: true,
                     isDirectDependency: true,
                     isExternalToProjectRoot: false)
             };
@@ -186,14 +210,29 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 includeUnityCliMcp: true,
                 mountedPackages: mounted);
 
-            bool firstChanged = ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out int externalWorktrees);
+            bool firstChanged = ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out int extraWorktrees, out int hubPkgCount);
             Assert.IsTrue(firstChanged);
-            // Only external editable packages count as extra Zed worktrees; embedded Packages/* stay inside _tempDir
-            Assert.AreEqual(1, externalWorktrees);
+            // 1 external editable Local worktree + 1 `UPM Packages` hub worktree (hosting all 3 mounted UPM packages)
+            Assert.AreEqual(2, extraWorktrees);
+            Assert.AreEqual(3, hubPkgCount);
 
-            // Second identical sync must be idempotent (no unnecessary disk rewrites)
-            bool secondChanged = ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out _);
+            // Second identical sync must be idempotent (no unnecessary disk rewrites or symlink churn)
+            bool secondChanged = ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out _, out _);
             Assert.IsFalse(secondChanged);
+
+            string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(_tempDir);
+            Assert.IsTrue(Directory.Exists(hubDir));
+            Assert.AreEqual("UPM Packages", Path.GetFileName(hubDir));
+            Assert.IsTrue(Directory.Exists(Path.Combine(hubDir, "[UPM] Studio Core (com.studio.core)")));
+            Assert.IsTrue(Directory.Exists(Path.Combine(hubDir, "[UPM] Studio Embedded (com.studio.embedded)")));
+            Assert.IsTrue(Directory.Exists(Path.Combine(hubDir, "[UPM] 🔒 Unity UI (com.unity.ugui)")));
+            Assert.IsTrue(File.Exists(Path.Combine(hubDir, "[UPM] 🔒 Unity UI (com.unity.ugui)", "Button.cs")));
+
+            Dictionary<string, object> hubSettings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(hubDir, ".zed", "settings.json"));
+            var hubExclusions = ((List<object>)hubSettings["file_scan_exclusions"]).Cast<string>().ToList();
+            CollectionAssert.Contains(hubExclusions, "**/*.meta");
+            var hubReadOnly = ((List<object>)hubSettings["read_only_files"]).Cast<string>().ToList();
+            CollectionAssert.Contains(hubReadOnly, "**/[UPM] 🔒 */**");
 
             Dictionary<string, object> settings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(zedDir, "settings.json"));
             Assert.AreEqual("One Dark", settings["theme"]);
@@ -210,6 +249,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
             CollectionAssert.DoesNotContain(exclusions, "**/Documentation~/**");
 
             var readOnlyFiles = ((List<object>)settings["read_only_files"]).Cast<string>().ToList();
+            CollectionAssert.Contains(readOnlyFiles, "**/[UPM] 🔒 */**");
             CollectionAssert.Contains(readOnlyFiles, "**/Library/PackageCache/**");
             CollectionAssert.Contains(readOnlyFiles, "**/Resources/PackageManager/BuiltInPackages/**");
             CollectionAssert.Contains(readOnlyFiles, "...");
@@ -329,6 +369,35 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 List<string> loaded = ZedIdeBackend.LoadExternalEditablePackagePathsFromIndex(_tempDir);
                 Assert.AreEqual(1, loaded.Count);
                 Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(externalIncludedDir), loaded[0]);
+
+                // ResolveZedExtraWorktreeRoots mounts BOTH the external Local package AND the `UPM Packages` hub
+                // containing all non-excluded packages (Local + Embedded + ReadOnly Registry)
+                List<string> allZedRoots = ZedIdeBackend.ResolveZedExtraWorktreeRoots(_tempDir);
+                string expectedHubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(_tempDir);
+                Assert.AreEqual(2, allZedRoots.Count);
+                Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(externalIncludedDir), allZedRoots[0]);
+                Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(expectedHubDir), allZedRoots[1]);
+
+                Assert.IsTrue(Directory.Exists(Path.Combine(expectedHubDir, "[UPM] com.studio.gameplay")));
+                Assert.IsTrue(Directory.Exists(Path.Combine(expectedHubDir, "[UPM] com.studio.embedded")));
+                Assert.IsTrue(Directory.Exists(Path.Combine(expectedHubDir, "[UPM] 🔒 com.unity.ugui")));
+                Assert.IsFalse(Directory.Exists(Path.Combine(expectedHubDir, "[UPM] com.studio.internal.tools")));
+
+                // Pruning a removed package (AND a dangling symlink whose PackageCache folder Unity deleted)
+                // must unlink ONLY the symlink inside `UPM Packages` and NEVER delete target files!
+                string preciousEmbeddedFile = Path.Combine(embeddedChildDir, "PreciousSource.cs");
+                File.WriteAllText(preciousEmbeddedFile, "public class PreciousSource {}\n", Encoding.UTF8);
+                Directory.Delete(cachedReadOnlyDir, recursive: true); // makes `[UPM] 🔒 com.unity.ugui` a dangling symlink
+
+                File.WriteAllText(
+                    Path.Combine(_tempDir, "ProjectSettings", "Monocle.json"),
+                    "{\n  \"includeEmbeddedPackages\": false,\n  \"excludedPackages\": [\n    \"com.moritzwundke.monocle\",\n    \"com.studio.internal.*\"\n  ]\n}\n",
+                    Encoding.UTF8);
+
+                ZedIdeBackend.ResolveZedExtraWorktreeRoots(_tempDir);
+                Assert.IsFalse(Directory.Exists(Path.Combine(expectedHubDir, "[UPM] com.studio.embedded")));
+                Assert.IsFalse(ZedIdeBackend.TryReadPosixSymlinkTarget(Path.Combine(expectedHubDir, "[UPM] 🔒 com.unity.ugui"), out _));
+                Assert.IsTrue(File.Exists(preciousEmbeddedFile), "Unlinking UPM hub symlink must NEVER delete target package files!");
             }
             finally
             {

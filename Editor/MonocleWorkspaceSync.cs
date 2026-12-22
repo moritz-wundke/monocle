@@ -7,6 +7,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Unity.CodeEditor;
@@ -24,6 +25,8 @@ namespace MoritzWundke.Monocle.Editor
         internal const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
         internal const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
         internal const string SyncStateRelativePath = "Library/Monocle/sync-state.json";
+        internal const string ZedUpmPackagesHubFolderName = "UPM Packages";
+        internal static string ZedWorkspacesBaseDirOverrideForTesting;
         private const string FallbackAnalyzerVersion = "1.22.0";
 
         // Heavy generated/binary Unity Library subdirectories excluded from IDE file trees, search, and watchers
@@ -2105,6 +2108,101 @@ namespace MoritzWundke.Monocle.Editor
 
         internal static string ResolveSolutionFileNameForRoot(string projectRoot) =>
             Path.GetFileName(ResolveSolutionFilePath(projectRoot));
+
+        internal static string GetZedWorkspaceSlotDirectory(string projectRoot)
+        {
+            string normRoot = NormalizePath(projectRoot);
+            string rawName = Path.GetFileName(normRoot);
+            string slug = SanitizeSinglePathSegment(string.IsNullOrWhiteSpace(rawName) ? "UnityProject" : rawName, maxLength: 40);
+
+            string hashInput = IsWindows ? normRoot.ToLowerInvariant() : normRoot;
+            string hash8;
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(hashInput));
+                var sb = new StringBuilder(8);
+                for (int i = 0; i < 4; i++)
+                {
+                    sb.Append(bytes[i].ToString("x2", CultureInfo.InvariantCulture));
+                }
+                hash8 = sb.ToString();
+            }
+
+            string baseDir;
+            if (!string.IsNullOrWhiteSpace(ZedWorkspacesBaseDirOverrideForTesting))
+            {
+                baseDir = NormalizePath(ZedWorkspacesBaseDirOverrideForTesting);
+            }
+            else if (IsMacOS)
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                baseDir = Path.Combine(home, "Library", "Application Support", "Monocle", "ZedWorkspaces");
+            }
+            else if (IsWindows)
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(localApp))
+                {
+                    localApp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local");
+                }
+                baseDir = Path.Combine(localApp, "Monocle", "ZedWorkspaces");
+            }
+            else
+            {
+                string xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+                string dataRoot = !string.IsNullOrWhiteSpace(xdgData)
+                    ? xdgData
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
+                baseDir = Path.Combine(dataRoot, "monocle", "zed-workspaces");
+            }
+
+            return Path.Combine(baseDir, $"{slug}-{hash8}");
+        }
+
+        internal static string GetZedUpmPackagesHubDirectory(string projectRoot) =>
+            Path.Combine(GetZedWorkspaceSlotDirectory(projectRoot), ZedUpmPackagesHubFolderName);
+
+        internal static string SanitizeSinglePathSegment(string raw, int maxLength = 80)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "package";
+
+            var sb = new StringBuilder(raw.Length);
+            bool prevSpace = false;
+            foreach (char c in raw.Trim())
+            {
+                if (c < 32 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+                {
+                    sb.Append('-');
+                    prevSpace = false;
+                }
+                else if (char.IsWhiteSpace(c))
+                {
+                    if (!prevSpace)
+                    {
+                        sb.Append(' ');
+                        prevSpace = true;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                    prevSpace = false;
+                }
+            }
+
+            string cleaned = sb.ToString().Trim().TrimEnd('.');
+            if (maxLength > 0 && cleaned.Length > maxLength)
+            {
+                int cut = maxLength;
+                if (char.IsHighSurrogate(cleaned[cut - 1]))
+                {
+                    cut--;
+                }
+                cleaned = cleaned.Substring(0, Math.Max(1, cut)).Trim().TrimEnd('.');
+            }
+
+            return string.IsNullOrEmpty(cleaned) ? "package" : cleaned;
+        }
 
         internal static string ToWorkspaceRelativePath(string projectRoot, string targetFullPath)
         {

@@ -33,6 +33,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Directory.CreateDirectory(Path.Combine(_projectRoot, "ProjectSettings"));
             Directory.CreateDirectory(_fakeHome);
             Directory.CreateDirectory(_fakeExtSource);
+            MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = Path.Combine(baseTemp, "ZedWorkspaces");
 
             File.WriteAllText(
                 Path.Combine(_projectRoot, "Packages", "manifest.json"),
@@ -248,6 +249,42 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Assert.IsTrue(bridgeDriftSnap.NeedsBridgeApply);
             Assert.AreEqual(1, bridgeDriftSnap.PendingActions.Count);
             Assert.AreEqual(MonocleProjectStateInspector.ActionApplyBridge, bridgeDriftSnap.PendingActions[0].ActionId);
+
+            // 5. If upm-packages.json contains mountable UPM packages for Zed before `UPM Packages` hub is synced,
+            //    Inspect flags NeedsWorkspaceSync until SyncZedUpmPackagesHub creates the hub
+            cfg.enableLiveBridge = true;
+            string cachedPkgDir = Path.Combine(_projectRoot, "Library", "PackageCache", "com.unity.ugui@2.0.0");
+            Directory.CreateDirectory(cachedPkgDir);
+            File.WriteAllText(
+                Path.Combine(_projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath),
+                "{\n" +
+                "  \"schemaVersion\": 2,\n" +
+                "  \"packages\": [\n" +
+                "    {\n" +
+                "      \"name\": \"com.unity.ugui\",\n" +
+                "      \"displayName\": \"Unity UI\",\n" +
+                "      \"source\": \"Registry\",\n" +
+                "      \"isReadOnly\": true,\n" +
+                "      \"isDirectDependency\": true,\n" +
+                "      \"isModule\": false,\n" +
+                "      \"resolvedPath\": \"" + cachedPkgDir.Replace("\\", "\\\\") + "\"\n" +
+                "    }\n" +
+                "  ],\n" +
+                "  \"assemblies\": [],\n" +
+                "  \"gitRepositories\": []\n" +
+                "}\n",
+                Encoding.UTF8);
+            MonocleProjectStateInspector.RecordWorkspaceSynced(_projectRoot, cfg);
+
+            MonocleProjectStateSnapshot missingHubSnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.IsTrue(missingHubSnap.NeedsWorkspaceSync);
+            Assert.IsFalse(missingHubSnap.IdeWorkspaceArtifactExists);
+
+            ZedIdeBackend.ResolveZedExtraWorktreeRoots(_projectRoot);
+            MonocleProjectStateSnapshot syncedHubSnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.IsFalse(syncedHubSnap.NeedsWorkspaceSync);
+            Assert.IsTrue(syncedHubSnap.IdeWorkspaceArtifactExists);
+            StringAssert.Contains("UPM Packages (1 package)", syncedHubSnap.IdeWorkspaceArtifactSummary);
         }
 
         [Test]

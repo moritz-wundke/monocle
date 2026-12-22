@@ -1225,7 +1225,7 @@ namespace MoritzWundke.Monocle.Editor
             string backendId)
         {
             var sb = new StringBuilder(512);
-            sb.Append("v1|backend=").Append(backendId ?? string.Empty);
+            sb.Append("v2|backend=").Append(backendId ?? string.Empty);
             sb.Append("|emb=").Append(cfg.includeEmbeddedPackages);
             sb.Append("|ro=").Append(cfg.includeReadOnlyPackages);
             sb.Append("|trans=").Append(cfg.includeTransitivePackages);
@@ -1579,6 +1579,25 @@ namespace MoritzWundke.Monocle.Editor
                     return;
                 }
 
+                int mountableUpmCount = CountMountablePackagesInUpmIndex(projectRoot, config);
+                if (mountableUpmCount > 0)
+                {
+                    string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(projectRoot);
+                    string hubManifest = Path.Combine(MonocleWorkspaceSync.GetZedWorkspaceSlotDirectory(projectRoot), "hub-manifest.json");
+                    if (!Directory.Exists(hubDir) || !File.Exists(hubManifest))
+                    {
+                        exists = false;
+                        summary = ".zed/ + UPM Packages";
+                        missingReason = $"Zed 'UPM Packages' worktree hub ({mountableUpmCount} package(s)) has not been synced yet.";
+                        return;
+                    }
+
+                    exists = true;
+                    summary = $".zed/ + UPM Packages ({mountableUpmCount} package{(mountableUpmCount == 1 ? "" : "s")})";
+                    missingReason = null;
+                    return;
+                }
+
                 exists = true;
                 summary = ".zed/ (settings, tasks" + (File.Exists(debugPath) ? ", debug)" : ")");
                 missingReason = null;
@@ -1597,6 +1616,62 @@ namespace MoritzWundke.Monocle.Editor
             exists = File.Exists(Path.Combine(projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath));
             summary = backend?.DisplayName ?? "Workspace";
             missingReason = exists ? null : $"'{MonocleWorkspaceSync.UpmIndexRelativePath}' has not been generated yet.";
+        }
+
+        private static int CountMountablePackagesInUpmIndex(string projectRoot, MonocleWorkspaceSync.SyncConfig config)
+        {
+            string upmIndexPath = Path.Combine(projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath);
+            if (!File.Exists(upmIndexPath)) return 0;
+
+            try
+            {
+                Dictionary<string, object> root = MonocleWorkspaceSync.LoadExistingJsonObject(upmIndexPath, backupOnParseError: false);
+                if (!root.TryGetValue("packages", out object pkgsObj) || pkgsObj is not List<object> pkgs)
+                {
+                    return 0;
+                }
+
+                int count = 0;
+                foreach (object item in pkgs)
+                {
+                    if (item is not Dictionary<string, object> pkg) continue;
+                    string name = pkg.TryGetValue("name", out object nObj) ? nObj?.ToString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrEmpty(name) || MonocleWorkspaceSync.IsPackageExcluded(name, config.excludedPackages))
+                    {
+                        continue;
+                    }
+
+                    string resolvedPath = pkg.TryGetValue("resolvedPath", out object rpObj) ? rpObj?.ToString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrWhiteSpace(resolvedPath) || !Directory.Exists(resolvedPath)) continue;
+
+                    bool isReadOnly = pkg.TryGetValue("isReadOnly", out object roObj) && roObj is bool rob && rob;
+                    string source = pkg.TryGetValue("source", out object srcObj) ? srcObj?.ToString() ?? string.Empty : string.Empty;
+                    bool isDirect = !pkg.TryGetValue("isDirectDependency", out object ddObj) || (ddObj is bool ddb && ddb);
+                    bool isModule = (pkg.TryGetValue("isModule", out object modObj) && modObj is bool mb && mb) ||
+                                    name.StartsWith("com.unity.modules.", StringComparison.OrdinalIgnoreCase);
+
+                    bool shouldMountEditable =
+                        !isReadOnly &&
+                        (string.Equals(source, "Local", StringComparison.OrdinalIgnoreCase) ||
+                         (config.includeEmbeddedPackages && string.Equals(source, "Embedded", StringComparison.OrdinalIgnoreCase)));
+
+                    bool shouldMountReadOnly =
+                        isReadOnly &&
+                        config.includeReadOnlyPackages &&
+                        (isDirect || config.includeTransitivePackages) &&
+                        (!isModule || config.includeUnityModules);
+
+                    if (shouldMountEditable || shouldMountReadOnly)
+                    {
+                        count++;
+                    }
+                }
+                return count;
+            }
+            catch
+            {
+                return 0;
+            }
         }
 
         private static string DetectWorkspaceSyncDrift(
