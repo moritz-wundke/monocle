@@ -160,14 +160,9 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
         {
             if (string.IsNullOrWhiteSpace(projectRoot)) return false;
 
-            string zedDir = Path.Combine(projectRoot, ".zed");
-            string upmIndexPath = Path.Combine(projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath);
-            if (!File.Exists(Path.Combine(zedDir, "settings.json")) ||
-                !File.Exists(Path.Combine(zedDir, "tasks.json")) ||
-                !File.Exists(upmIndexPath))
-            {
-                MonocleIdeRouter.RequestSync(isManualSync: false);
-            }
+            // SyncWorkspace uses WriteTextIfChanged (no-op when already up to date) so `.zed/settings.json`
+            // and `Library/Monocle/upm-packages.json` are always fresh after Monocle upgrades or config edits.
+            MonocleIdeRouter.RequestSync(isManualSync: false);
 
             string cli = ResolveZedCliExecutable(target);
             if (string.IsNullOrWhiteSpace(cli))
@@ -328,6 +323,53 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 if (existingExclusions.Add("**/Library/**"))
                 {
                     exclusions.Add("**/Library/**");
+                }
+            }
+
+            // Preserve Zed's built-in/user exclusions (e.g. "**/.git") via Zed's "..." inheritance sentinel
+            if (existingExclusions.Add("..."))
+            {
+                exclusions.Add("...");
+            }
+
+            // Ensure gitignored folders (like Unity's Library/) remain visible in Zed's Project Panel when ShowLibraryFolder is enabled
+            if (context.ShowLibraryFolder)
+            {
+                if (!settingsRoot.TryGetValue("project_panel", out object ppObj) ||
+                    ppObj is not Dictionary<string, object> projectPanel)
+                {
+                    projectPanel = new Dictionary<string, object>();
+                    settingsRoot["project_panel"] = projectPanel;
+                }
+
+                if (!projectPanel.ContainsKey("hide_gitignore"))
+                {
+                    projectPanel["hide_gitignore"] = false;
+                }
+            }
+
+            // Protect cached UPM packages in Zed via native `read_only_files` (matching VS Code's `files.readonlyInclude`)
+            if (context.EnforceReadOnlyPackages)
+            {
+                if (!settingsRoot.TryGetValue("read_only_files", out object roObj) ||
+                    roObj is not List<object> readOnlyFiles)
+                {
+                    readOnlyFiles = new List<object>();
+                    settingsRoot["read_only_files"] = readOnlyFiles;
+                }
+
+                var existingReadOnly = new HashSet<string>(readOnlyFiles.OfType<string>(), StringComparer.Ordinal);
+                foreach (string roPattern in new[]
+                {
+                    "**/Library/PackageCache/**",
+                    "**/Resources/PackageManager/BuiltInPackages/**",
+                    "..."
+                })
+                {
+                    if (existingReadOnly.Add(roPattern))
+                    {
+                        readOnlyFiles.Add(roPattern);
+                    }
                 }
             }
 

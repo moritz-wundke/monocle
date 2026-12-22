@@ -416,6 +416,95 @@ namespace MoritzWundke.Monocle.Editor.Tests
             CollectionAssert.DoesNotContain(calledMemberNames, forbiddenSetter);
         }
 
+        [Test]
+        public void CsprojAnalyzerInjection_InjectsEditableCsprojWithPackageCacheHintPathsAndIgnoresStaleUnreferencedCsproj()
+        {
+            var zedBackend = new ZedIdeBackend();
+            MonocleIdeRouter.SetRegisteredBackendsForTesting(new IMonocleIdeBackend[] { zedBackend });
+            MonocleIdeRouter.EditorPathProviderOverride = () => "/Applications/Zed.app";
+            MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
+
+            var cfg = MonocleWorkspaceSync.EnsureConfigDefaults(new MonocleWorkspaceSync.SyncConfig());
+            SeedFullySyncedZedProject(cfg);
+
+            // 1. Real Unity Assembly-CSharp.csproj files contain <HintPath> references into Library/PackageCache and BuiltInPackages:
+            //    InjectGeneratedCsProject must inspect <Compile Include="..."> only and still inject Microsoft.Unity.Analyzers.dll!
+            MonocleStyleSync.InvalidateCsprojCache();
+            string realisticAssemblyCSharp =
+                "<Project>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <Compile Include=\"Assets\\Scripts\\Bootstrap.cs\" />\r\n" +
+                "    <Reference Include=\"UnityEngine.UI\">\r\n" +
+                "      <HintPath>Library\\PackageCache\\com.unity.ugui@2.0.0\\Runtime\\UnityEngine.UI.dll</HintPath>\r\n" +
+                "    </Reference>\r\n" +
+                "    <Reference Include=\"nunit.framework\">\r\n" +
+                "      <HintPath>/Applications/Unity/Hub/Editor/6000.0.74f1/Unity.app/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ext.nunit/net40/unity-custom/nunit.framework.dll</HintPath>\r\n" +
+                "    </Reference>\r\n" +
+                "  </ItemGroup>\r\n" +
+                "</Project>\r\n";
+
+            string csprojPath = Path.Combine(_projectRoot, "Assembly-CSharp.csproj");
+            string injected = MonocleStyleSync.InjectGeneratedCsProject(_projectRoot, cfg, csprojPath, realisticAssemblyCSharp);
+            StringAssert.Contains("Microsoft.Unity.Analyzers.dll", injected);
+
+            // 2. Read-only package .csproj whose <Compile Include="..."> lives in Library/PackageCache must NOT be injected
+            string readOnlyPkgCsproj =
+                "<Project>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <Compile Include=\"Library\\PackageCache\\com.unity.ugui@2.0.0\\Runtime\\UI\\Core\\Graphic.cs\" />\r\n" +
+                "  </ItemGroup>\r\n" +
+                "</Project>\r\n";
+            string untouchedReadOnly = MonocleStyleSync.InjectGeneratedCsProject(
+                _projectRoot,
+                cfg,
+                Path.Combine(_projectRoot, "UnityEngine.UI.csproj"),
+                readOnlyPkgCsproj);
+            StringAssert.DoesNotContain("Microsoft.Unity.Analyzers.dll", untouchedReadOnly);
+
+            // 3. Stale unreferenced Assembly-CSharp.csproj left on disk (absent from SampleGame.slnx) must not trigger false drift
+            Directory.CreateDirectory(Path.Combine(_projectRoot, "Assets", "Runtime"));
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "Assets", "Runtime", "SampleGame.Runtime.asmdef"),
+                "{\n  \"name\": \"SampleGame.Runtime\"\n}\n",
+                Encoding.UTF8);
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "SampleGame.slnx"),
+                "<Solution>\n  <Project Path=\"SampleGame.Runtime.csproj\" />\n</Solution>\n",
+                Encoding.UTF8);
+            File.WriteAllText(csprojPath, realisticAssemblyCSharp, Encoding.UTF8); // stale uninjected Assembly-CSharp.csproj NOT in .slnx
+            File.WriteAllText(Path.Combine(_projectRoot, "SampleGame.Runtime.csproj"), injected, Encoding.UTF8);
+            MonocleProjectStateInspector.RecordWorkspaceSynced(_projectRoot, cfg);
+            MonocleProjectStateInspector.RecordCsprojSynced(_projectRoot, cfg);
+
+            var packages = new List<MonoclePackageDescriptor>
+            {
+                new MonoclePackageDescriptor { Name = "com.moritzwundke.monocle", Version = "0.8.0", Source = PackageSource.Local },
+                new MonoclePackageDescriptor { Name = "com.unity.ide.visualstudio", Version = "2.0.27", Source = PackageSource.Registry }
+            };
+
+            MonocleProjectStateSnapshot snap = MonocleProjectStateInspector.Inspect(new MonocleInspectionOptions
+            {
+                ProjectRoot = _projectRoot,
+                Config = cfg,
+                Target = MonocleIdeRouter.BuildTarget("/Applications/Zed.app"),
+                ActiveBackend = new ZedIdeBackend(),
+                Packages = packages,
+                UnityVersion = "6000.0.74f1",
+                BridgeRunning = true,
+                UserHomeDirectory = _fakeHome,
+                ShippedExtensionVersion = "0.8.0",
+                MonocleExtensionSourceDir = _fakeExtSource,
+                NodeBinaryPath = "/usr/local/bin/node",
+                OverrideNodeBinaryPath = true,
+                OverrideUnityCli = true,
+                OverrideRigorBinaryPath = true
+            });
+
+            Assert.IsFalse(snap.NeedsCsprojRegeneration);
+            Assert.AreEqual(0, snap.PendingActions.Count);
+            Assert.AreEqual(MonocleHealthLevel.Ready, snap.OverallHealth);
+        }
+
         private void SeedFullySyncedZedProject(MonocleWorkspaceSync.SyncConfig cfg)
         {
             // Solution & sample editable .csproj with analyzer injected

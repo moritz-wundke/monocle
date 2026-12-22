@@ -277,15 +277,8 @@ namespace MoritzWundke.Monocle.Editor
             string projectRoot = GetProjectRoot();
             if (TryDownloadUnityAnalyzers(projectRoot, out string version, out string error))
             {
-                try
-                {
-                    CodeEditor.CurrentEditor?.SyncAll();
-                }
-                catch
-                {
-                    // Ignore if no external editor active
-                }
-                SyncWorkspace(silent: true, slnPathOverride: null, slnContentOverride: null);
+                MonocleStyleSync.InvalidateCsprojCache();
+                RegenerateProjectFilesAndSync(silent: true);
                 Debug.Log($"[Monocle] Installed Microsoft.Unity.Analyzers v{version} into '{AnalyzerDllRelativePath}' and updated .csproj files.");
             }
             else
@@ -338,9 +331,18 @@ namespace MoritzWundke.Monocle.Editor
 
         internal static void RegenerateProjectFilesAndSync(bool silent = false)
         {
+            // Flush cached analyzer paths & assembly list BEFORE SyncAll triggers OnGeneratedCSProject
+            MonocleStyleSync.InvalidateCsprojCache();
+
+            bool syncedViaCurrentEditor = false;
             try
             {
-                CodeEditor.CurrentEditor?.SyncAll();
+                IExternalCodeEditor current = CodeEditor.CurrentEditor;
+                if (current != null)
+                {
+                    current.SyncAll();
+                    syncedViaCurrentEditor = ReferenceEquals(current, MonocleExternalCodeEditor.Instance);
+                }
             }
             catch
             {
@@ -349,7 +351,7 @@ namespace MoritzWundke.Monocle.Editor
 
             try
             {
-                if (MonocleCsprojGeneratorBridge.IsGeneratorAvailable)
+                if (!syncedViaCurrentEditor && MonocleCsprojGeneratorBridge.IsGeneratorAvailable)
                 {
                     MonocleCsprojGeneratorBridge.SyncAll();
                 }

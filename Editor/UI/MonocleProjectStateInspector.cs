@@ -1719,12 +1719,23 @@ namespace MoritzWundke.Monocle.Editor
 
         private static string FindSampleEditableCsprojPath(string projectRoot, MonocleWorkspaceSync.SyncConfig config)
         {
+            string slnPath = MonocleWorkspaceSync.ResolveSolutionFilePath(projectRoot);
+            string slnText = File.Exists(slnPath) ? File.ReadAllText(slnPath, Encoding.UTF8) : null;
+
+            bool IsActiveInSolution(string csprojFullPath)
+            {
+                if (!File.Exists(csprojFullPath)) return false;
+                if (string.IsNullOrEmpty(slnText)) return true;
+                string fileName = Path.GetFileName(csprojFullPath);
+                return slnText.IndexOf(fileName, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+
             if (config.styleGuide.scope.applyToAssets)
             {
                 foreach (string defaultAsm in new[] { "Assembly-CSharp.csproj", "Assembly-CSharp-Editor.csproj" })
                 {
                     string candidate = Path.Combine(projectRoot, defaultAsm);
-                    if (File.Exists(candidate)) return candidate;
+                    if (IsActiveInSolution(candidate)) return candidate;
                 }
 
                 string assetsDir = Path.Combine(projectRoot, "Assets");
@@ -1733,8 +1744,9 @@ namespace MoritzWundke.Monocle.Editor
                     foreach (string asmdef in MonocleWorkspaceSync.EnumerateActiveAsmdefFiles(assetsDir))
                     {
                         string asmName = ReadAsmdefNameSafe(asmdef);
+                        if (string.IsNullOrEmpty(asmName)) continue;
                         string candidate = Path.Combine(projectRoot, $"{asmName}.csproj");
-                        if (File.Exists(candidate)) return candidate;
+                        if (IsActiveInSolution(candidate)) return candidate;
                     }
                 }
             }

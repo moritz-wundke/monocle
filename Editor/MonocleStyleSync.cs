@@ -412,6 +412,15 @@ namespace MoritzWundke.Monocle.Editor
             };
         }
 
+        internal static void InvalidateCsprojCache()
+        {
+            lock (CacheLock)
+            {
+                _cachedEditableAssemblyNames = null;
+                _cachedActiveAnalyzerPaths = null;
+            }
+        }
+
         internal static string InjectGeneratedCsProject(
             string projectRoot,
             MonocleWorkspaceSync.SyncConfig config,
@@ -518,21 +527,14 @@ namespace MoritzWundke.Monocle.Editor
 
             if (!excludeReadOnly) return true;
 
-            // Fast check 1: Inspect <Compile Include="..." /> paths inside the generated .csproj
-            bool hasPackageCacheCompile =
-                content.IndexOf("Library\\PackageCache\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Library/PackageCache/", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Resources\\PackageManager\\BuiltInPackages\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0;
+            // Fast check 1: Inspect ONLY <Compile Include="..." /> items (never <Reference><HintPath> or <Analyzer>,
+            // which legitimately point into Library/PackageCache and BuiltInPackages inside Assembly-CSharp.csproj!)
+            InspectCompileIncludes(content, out bool hasReadOnlyPackageCompile, out bool hasAssetsCompile);
 
-            if (hasPackageCacheCompile)
+            if (hasReadOnlyPackageCompile && !hasAssetsCompile)
             {
                 return false;
             }
-
-            bool hasAssetsCompile =
-                content.IndexOf("Include=\"Assets\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Include=\"Assets/", StringComparison.OrdinalIgnoreCase) >= 0;
 
             if (hasAssetsCompile)
             {
@@ -560,6 +562,49 @@ namespace MoritzWundke.Monocle.Editor
             return applyPackages;
         }
 
+        private static void InspectCompileIncludes(
+            string csprojContent,
+            out bool hasReadOnlyPackageCompile,
+            out bool hasAssetsCompile)
+        {
+            hasReadOnlyPackageCompile = false;
+            hasAssetsCompile = false;
+            if (string.IsNullOrEmpty(csprojContent)) return;
+
+            const string marker = "<Compile Include=\"";
+            int searchFrom = 0;
+            while (searchFrom < csprojContent.Length)
+            {
+                int idx = csprojContent.IndexOf(marker, searchFrom, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) break;
+
+                int pathStart = idx + marker.Length;
+                int pathEnd = csprojContent.IndexOf('"', pathStart);
+                if (pathEnd < 0) break;
+
+                string includePath = csprojContent.Substring(pathStart, pathEnd - pathStart);
+                if (includePath.IndexOf("Library\\PackageCache\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    includePath.IndexOf("Library/PackageCache/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    includePath.IndexOf("Resources\\PackageManager\\BuiltInPackages\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    includePath.IndexOf("Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    hasReadOnlyPackageCompile = true;
+                }
+                else if (includePath.StartsWith("Assets\\", StringComparison.OrdinalIgnoreCase) ||
+                         includePath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasAssetsCompile = true;
+                }
+
+                if (hasReadOnlyPackageCompile && hasAssetsCompile)
+                {
+                    break;
+                }
+
+                searchFrom = pathEnd + 1;
+            }
+        }
+
         private static void EnsureCsprojCacheWarm(string projectRoot, MonocleWorkspaceSync.SyncConfig config)
         {
             lock (CacheLock)
@@ -569,7 +614,7 @@ namespace MoritzWundke.Monocle.Editor
 
             try
             {
-                UnityEditor.PackageManager.PackageInfo[] packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+                UnityEditor.PackageManager.PackageInfo[] packages = GetRegisteredPackagesNoInline();
                 List<DiscoveredStylePack> packs = DiscoverUpmStylePacks(packages, config.styleGuide);
                 bool active = IsStyleGuideActive(config.styleGuide, packs);
                 List<string> analyzers = ResolveActiveAnalyzerPaths(projectRoot, config, packs);
@@ -578,16 +623,20 @@ namespace MoritzWundke.Monocle.Editor
             }
             catch
             {
-                // Fallback to bundled analyzer only
+                // Fallback to bundled analyzer + UPM index assemblies (also safe in standalone headless .NET tests)
                 string fallbackDll = Path.Combine(projectRoot, BundledUnityAnalyzerRelPath);
-                lock (CacheLock)
-                {
-                    _cachedActiveAnalyzerPaths = File.Exists(fallbackDll)
-                        ? new List<string> { fallbackDll }
-                        : new List<string>();
-                }
+                List<string> fallbackAnalyzers = File.Exists(fallbackDll)
+                    ? new List<string> { fallbackDll }
+                    : new List<string>();
+                List<object> assemblies = LoadAssembliesFromUpmIndex(projectRoot);
+                bool active = config.styleGuide != null && config.styleGuide.enabled;
+                UpdateCsprojCache(config, assemblies, active, fallbackAnalyzers);
             }
         }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static UnityEditor.PackageManager.PackageInfo[] GetRegisteredPackagesNoInline() =>
+            UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
 
         private static void UpdateCsprojCache(
             MonocleWorkspaceSync.SyncConfig config,

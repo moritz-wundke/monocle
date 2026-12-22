@@ -123,10 +123,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
 
             string projectName = Path.GetFileName(projectRoot);
             string workspacePath = Path.Combine(projectRoot, $"{projectName}.code-workspace");
-            if (!File.Exists(workspacePath))
-            {
-                MonocleIdeRouter.RequestSync(isManualSync: false);
-            }
+            MonocleIdeRouter.RequestSync(isManualSync: false);
 
             string cli = ResolveCliExecutable(target);
             if (string.IsNullOrWhiteSpace(cli))

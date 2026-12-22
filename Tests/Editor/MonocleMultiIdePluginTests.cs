@@ -25,6 +25,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
         [TearDown]
         public void TearDown()
         {
+            MonocleCsprojGeneratorBridge.ResetForTesting();
             MonocleIdeRouter.ResetToProductionState();
             if (!string.IsNullOrEmpty(_tempDir) && Directory.Exists(_tempDir))
             {
@@ -203,9 +204,18 @@ namespace MoritzWundke.Monocle.Editor.Tests
             CollectionAssert.Contains(exclusions, "**/Library/Artifacts/**");
             CollectionAssert.Contains(exclusions, "**/Library/Bee/**");
             CollectionAssert.Contains(exclusions, "**/Documentation~/build/**");
+            CollectionAssert.Contains(exclusions, "...");
             CollectionAssert.DoesNotContain(exclusions, "**/Library/**");
             CollectionAssert.DoesNotContain(exclusions, "**/Samples~/**");
             CollectionAssert.DoesNotContain(exclusions, "**/Documentation~/**");
+
+            var readOnlyFiles = ((List<object>)settings["read_only_files"]).Cast<string>().ToList();
+            CollectionAssert.Contains(readOnlyFiles, "**/Library/PackageCache/**");
+            CollectionAssert.Contains(readOnlyFiles, "**/Resources/PackageManager/BuiltInPackages/**");
+            CollectionAssert.Contains(readOnlyFiles, "...");
+
+            var projectPanel = (Dictionary<string, object>)settings["project_panel"];
+            Assert.AreEqual(false, projectPanel["hide_gitignore"]);
 
             var contextServers = (Dictionary<string, object>)settings["context_servers"];
             Assert.IsTrue(contextServers.ContainsKey("monocle-unity"));
@@ -476,6 +486,55 @@ namespace MoritzWundke.Monocle.Editor.Tests
             CollectionAssert.Contains(zedExclHidden, "**/CustomKeep/**");
         }
 
+        [Test]
+        public void CsprojGeneratorBridge_ResolvesUnityVisualStudioEditorAssemblyAndBindsSdkGeneratorFactory()
+        {
+            // Verify fallback type-based & assembly-name discovery binds GeneratorFactory.GetInstance(GeneratorStyle.SDK)
+            System.Reflection.Assembly testAsm = typeof(MonocleMultiIdePluginTests).Assembly;
+            System.Reflection.Assembly located = MonocleCsprojGeneratorBridge.FindVstuAssembly(new[] { testAsm });
+            Assert.AreSame(testAsm, located);
+            Assert.IsTrue(MonocleCsprojGeneratorBridge.TryBindGeneratorFromAssembly(located));
+            Assert.AreEqual(
+                MonocleCsprojGeneratorBridge.GenerationFlags.Embedded | MonocleCsprojGeneratorBridge.GenerationFlags.Local,
+                MonocleCsprojGeneratorBridge.ReadCurrentFlags());
+
+            MonocleCsprojGeneratorBridge.ToggleFlag(
+                MonocleCsprojGeneratorBridge.GenerationFlags.Registry,
+                MonocleCsprojGeneratorBridge.ReadCurrentFlags());
+            Assert.AreEqual(
+                MonocleCsprojGeneratorBridge.GenerationFlags.Embedded |
+                MonocleCsprojGeneratorBridge.GenerationFlags.Local |
+                MonocleCsprojGeneratorBridge.GenerationFlags.Registry,
+                MonocleCsprojGeneratorBridge.ReadCurrentFlags());
+        }
+
+        [Test]
+        public void ExternalCodeEditor_PreventsVstuRegexFromHijackingRscodeAndKeepsDropdownNamesStable()
+        {
+            object self = MonocleExternalCodeEditor.Instance;
+            var fakeVstu = new Microsoft.Unity.VisualStudio.Editor.VisualStudioEditor();
+            var fakeDefault = new DefaultExternalCodeEditor();
+            var dedicatedThirdParty = new DedicatedRscodePluginEditor();
+
+            // Must NOT yield RSCode to com.unity.ide.visualstudio's greedy `.*Code.*.app$` regex or DefaultExternalCodeEditor
+            Assert.IsFalse(MonocleExternalCodeEditor.ShouldYieldToOtherCodeEditor(fakeVstu, self));
+            Assert.IsFalse(MonocleExternalCodeEditor.ShouldYieldToOtherCodeEditor(fakeDefault, self));
+            Assert.IsFalse(MonocleExternalCodeEditor.ShouldYieldToOtherCodeEditor(self, self));
+
+            // Still yields cleanly if a dedicated third-party IExternalCodeEditor package is installed
+            Assert.IsTrue(MonocleExternalCodeEditor.ShouldYieldToOtherCodeEditor(dedicatedThirdParty, self));
+
+            var registry = new List<object> { fakeVstu, fakeDefault, self };
+            Assert.IsTrue(MonocleExternalCodeEditor.PrioritizeEditorInList(registry, self));
+            Assert.AreSame(self, registry[0]);
+            Assert.AreSame(fakeVstu, registry[1]);
+            Assert.IsFalse(MonocleExternalCodeEditor.PrioritizeEditorInList(registry, self));
+
+            Assert.AreEqual("RSCode (Monocle)", MonocleExternalCodeEditor.FormatMonocleInstallationName("RSCode"));
+            Assert.AreEqual("Zed Preview (Monocle)", MonocleExternalCodeEditor.FormatMonocleInstallationName("Zed Preview"));
+            Assert.AreEqual("Zed (Monocle)", MonocleExternalCodeEditor.FormatMonocleInstallationName("Zed (Monocle)"));
+        }
+
         private sealed class StubIdeBackend : IMonocleIdeBackend
         {
             private readonly Func<MonocleEditorTarget, bool> _canHandle;
@@ -513,5 +572,77 @@ namespace MoritzWundke.Monocle.Editor.Tests
             public void AppendIdeDiagnostics(MonocleEditorTarget target, string projectRoot, StringBuilder report) { }
             public void DrawSettingsGui(MonocleEditorTarget target) { }
         }
+
+        private sealed class DefaultExternalCodeEditor { }
+        private sealed class DedicatedRscodePluginEditor { }
+    }
+}
+
+// Mirrors com.unity.ide.visualstudio ("Unity.VisualStudio.Editor") internal reflection surface for unit testing
+namespace Microsoft.Unity.VisualStudio.Editor
+{
+    internal sealed class VisualStudioEditor { }
+    [System.Flags]
+    internal enum ProjectGenerationFlag
+    {
+        None = 0,
+        Embedded = 1,
+        Local = 2,
+        Registry = 4,
+        Git = 8,
+        BuiltIn = 16,
+        Unknown = 32,
+        PlayerAssemblies = 64,
+        LocalTarBall = 128
+    }
+
+    internal enum GeneratorStyle
+    {
+        SDK = 1,
+        Legacy = 2
+    }
+
+    internal interface IAssemblyNameProvider
+    {
+        ProjectGenerationFlag ProjectGenerationFlag { get; }
+        void ToggleProjectGeneration(ProjectGenerationFlag preference);
+    }
+
+    internal interface IGenerator
+    {
+        bool SyncIfNeeded(System.Collections.Generic.IEnumerable<string> affectedFiles, System.Collections.Generic.IEnumerable<string> reimportedFiles);
+        void Sync();
+        bool HasSolutionBeenGenerated();
+        IAssemblyNameProvider AssemblyNameProvider { get; }
+    }
+
+    internal sealed class StubAssemblyNameProvider : IAssemblyNameProvider
+    {
+        public ProjectGenerationFlag ProjectGenerationFlag { get; private set; } =
+            ProjectGenerationFlag.Embedded | ProjectGenerationFlag.Local;
+
+        public void ToggleProjectGeneration(ProjectGenerationFlag preference)
+        {
+            ProjectGenerationFlag ^= preference;
+        }
+    }
+
+    internal class ProjectGeneration : IGenerator
+    {
+        public IAssemblyNameProvider AssemblyNameProvider { get; } = new StubAssemblyNameProvider();
+        public int SyncCount { get; private set; }
+        public void Sync() => SyncCount++;
+        public bool SyncIfNeeded(System.Collections.Generic.IEnumerable<string> affectedFiles, System.Collections.Generic.IEnumerable<string> reimportedFiles) => true;
+        public bool HasSolutionBeenGenerated() => SyncCount > 0;
+    }
+
+    internal sealed class SdkStyleProjectGeneration : ProjectGeneration
+    {
+    }
+
+    internal static class GeneratorFactory
+    {
+        public static IGenerator GetInstance(GeneratorStyle style) =>
+            style == GeneratorStyle.SDK ? new SdkStyleProjectGeneration() : new ProjectGeneration();
     }
 }
