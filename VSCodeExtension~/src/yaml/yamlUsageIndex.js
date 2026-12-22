@@ -289,11 +289,30 @@ class YamlUsageIndex extends EventEmitter {
     });
   }
 
+  _isScopedEditableYamlPath(normPath) {
+    if (!this._projectRoot || !normPath) return false;
+    const libDir = path.join(this._projectRoot, 'Library');
+    if (isPathInside(normPath, libDir)) return false;
+
+    const assetsDir = path.join(this._projectRoot, 'Assets');
+    if (isPathInside(normPath, assetsDir)) return true;
+
+    for (const pkg of this._packagesByName.values()) {
+      if (pkg && !pkg.isReadOnly && pkg.resolvedPath && isPathInside(normPath, pkg.resolvedPath)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   refreshSingleFile(fsPath) {
     if (!fsPath || !isYamlAssetPath(fsPath)) return;
     const norm = normalizeFsPath(fsPath);
     if (!fs.existsSync(norm)) {
       this.removeSingleFile(norm);
+      return;
+    }
+    if (!this._isScopedEditableYamlPath(norm)) {
       return;
     }
     const parsed = parseUnityYamlFile(norm);

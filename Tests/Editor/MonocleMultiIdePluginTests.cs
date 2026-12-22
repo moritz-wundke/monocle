@@ -140,10 +140,10 @@ namespace MoritzWundke.Monocle.Editor.Tests
             string zedDir = Path.Combine(_tempDir, ".zed");
             Directory.CreateDirectory(zedDir);
 
-            // Seed user customizations (with JSONC comments) to verify non-destructive preservation
+            // Seed user customizations (with JSONC comments) + legacy v0.8.0 Samples~/Documentation~ exclusions
             File.WriteAllText(
                 Path.Combine(zedDir, "settings.json"),
-                "// Custom user Zed config\n{\n  \"theme\": \"One Dark\",\n  \"file_scan_exclusions\": [\"**/MyCustomScratch/**\"]\n}\n",
+                "// Custom user Zed config\n{\n  \"theme\": \"One Dark\",\n  \"file_scan_exclusions\": [\"**/MyCustomScratch/**\", \"**/Samples~/**\", \"**/Documentation~/**\"]\n}\n",
                 Encoding.UTF8);
 
             File.WriteAllText(
@@ -160,7 +160,15 @@ namespace MoritzWundke.Monocle.Editor.Tests
                     "../com.studio.core",
                     isReadOnly: false,
                     isDirectDependency: true,
-                    isExternalToProjectRoot: true)
+                    isExternalToProjectRoot: true),
+                new MonocleMountedPackage(
+                    "com.studio.embedded",
+                    "Studio Embedded",
+                    Path.Combine(_tempDir, "Packages", "com.studio.embedded"),
+                    "Packages/com.studio.embedded",
+                    isReadOnly: false,
+                    isDirectDependency: true,
+                    isExternalToProjectRoot: false)
             };
 
             var ctx = new MonocleSyncContext(
@@ -177,9 +185,10 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 includeUnityCliMcp: true,
                 mountedPackages: mounted);
 
-            bool firstChanged = ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out int worktrees);
+            bool firstChanged = ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out int externalWorktrees);
             Assert.IsTrue(firstChanged);
-            Assert.AreEqual(1, worktrees);
+            // Only external editable packages count as extra Zed worktrees; embedded Packages/* stay inside _tempDir
+            Assert.AreEqual(1, externalWorktrees);
 
             // Second identical sync must be idempotent (no unnecessary disk rewrites)
             bool secondChanged = ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out _);
@@ -191,7 +200,12 @@ namespace MoritzWundke.Monocle.Editor.Tests
             var exclusions = ((List<object>)settings["file_scan_exclusions"]).Cast<string>().ToList();
             CollectionAssert.Contains(exclusions, "**/MyCustomScratch/**");
             CollectionAssert.Contains(exclusions, "**/*.meta");
-            CollectionAssert.Contains(exclusions, "**/Library/**");
+            CollectionAssert.Contains(exclusions, "**/Library/Artifacts/**");
+            CollectionAssert.Contains(exclusions, "**/Library/Bee/**");
+            CollectionAssert.Contains(exclusions, "**/Documentation~/build/**");
+            CollectionAssert.DoesNotContain(exclusions, "**/Library/**");
+            CollectionAssert.DoesNotContain(exclusions, "**/Samples~/**");
+            CollectionAssert.DoesNotContain(exclusions, "**/Documentation~/**");
 
             var contextServers = (Dictionary<string, object>)settings["context_servers"];
             Assert.IsTrue(contextServers.ContainsKey("monocle-unity"));
@@ -210,12 +224,109 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Assert.AreEqual(1, debugConfigs.Count);
             Assert.AreEqual("unity", ((Dictionary<string, object>)debugConfigs[0])["adapter"]);
 
-            // Multi-root CLI open args check
-            string pkgFull = MonocleWorkspaceSync.NormalizePath(Path.Combine(_tempDir, "Packages", "com.studio.ui"));
+            // Multi-root CLI open args check:
+            // - External packages mount as space-separated positional roots WITHOUT `--add` (which Zed's trailing_var_arg treats as a file!)
+            // - In-project Embedded child folders under <projectRoot>/Packages/* are not redundantly duplicated
+            // - Solution files (.sln/.slnx) without a line target are not opened as raw text tabs
+            string normRoot = MonocleWorkspaceSync.NormalizePath(_tempDir);
+            string externalPkgFull = MonocleWorkspaceSync.NormalizePath(Path.Combine(_tempDir, "..", "com.studio.core_" + Guid.NewGuid().ToString("N")));
+            string embeddedPkgFull = MonocleWorkspaceSync.NormalizePath(Path.Combine(_tempDir, "Packages", "com.studio.ui"));
             string scriptFull = MonocleWorkspaceSync.NormalizePath(Path.Combine(_tempDir, "Assets", "Player.cs"));
-            string cliArgs = ZedIdeBackend.BuildZedOpenArguments(_tempDir, new[] { pkgFull }, scriptFull, 42, 7);
-            StringAssert.Contains($"--add \"{pkgFull}\"", cliArgs);
-            StringAssert.EndsWith($"\"{scriptFull}:42:7\"", cliArgs);
+
+            string cliArgs = ZedIdeBackend.BuildZedOpenArguments(
+                _tempDir,
+                new[] { externalPkgFull, embeddedPkgFull },
+                scriptFull,
+                42,
+                7);
+
+            StringAssert.DoesNotContain("--add", cliArgs);
+            Assert.AreEqual($"\"{normRoot}\" \"{externalPkgFull}\" \"{scriptFull}:42:7\"", cliArgs);
+
+            string slnxOpenArgs = ZedIdeBackend.BuildZedOpenArguments(
+                _tempDir,
+                new[] { externalPkgFull },
+                Path.Combine(_tempDir, "SampleGame.slnx"),
+                line: -1,
+                column: -1);
+            Assert.AreEqual($"\"{normRoot}\" \"{externalPkgFull}\"", slnxOpenArgs);
+        }
+
+        [Test]
+        public void ZedIndexLoader_RespectsExcludedWildcardsAndSkipsInProjectOrReadOnlyPackages()
+        {
+            string siblingBase = Path.Combine(Path.GetTempPath(), "monocle_zed_ext_" + Guid.NewGuid().ToString("N"));
+            string externalIncludedDir = Path.Combine(siblingBase, "com.studio.gameplay");
+            string externalExcludedDir = Path.Combine(siblingBase, "com.studio.internal.tools");
+            string embeddedChildDir = Path.Combine(_tempDir, "Packages", "com.studio.embedded");
+            string cachedReadOnlyDir = Path.Combine(_tempDir, "Library", "PackageCache", "com.unity.ugui@2.0.0");
+
+            try
+            {
+                Directory.CreateDirectory(externalIncludedDir);
+                Directory.CreateDirectory(externalExcludedDir);
+                Directory.CreateDirectory(embeddedChildDir);
+                Directory.CreateDirectory(cachedReadOnlyDir);
+                Directory.CreateDirectory(Path.Combine(_tempDir, "ProjectSettings"));
+                Directory.CreateDirectory(Path.Combine(_tempDir, "Library", "Monocle"));
+
+                File.WriteAllText(
+                    Path.Combine(_tempDir, "ProjectSettings", "Monocle.json"),
+                    "{\n  \"excludedPackages\": [\n    \"com.moritzwundke.monocle\",\n    \"com.studio.internal.*\"\n  ]\n}\n",
+                    Encoding.UTF8);
+
+                var indexObj = new Dictionary<string, object>
+                {
+                    ["schemaVersion"] = 2L,
+                    ["packages"] = new List<object>
+                    {
+                        new Dictionary<string, object>
+                        {
+                            ["name"] = "com.studio.gameplay",
+                            ["source"] = "Local",
+                            ["isReadOnly"] = false,
+                            ["resolvedPath"] = externalIncludedDir
+                        },
+                        new Dictionary<string, object>
+                        {
+                            ["name"] = "com.studio.internal.tools",
+                            ["source"] = "Local",
+                            ["isReadOnly"] = false,
+                            ["resolvedPath"] = externalExcludedDir
+                        },
+                        new Dictionary<string, object>
+                        {
+                            ["name"] = "com.studio.embedded",
+                            ["source"] = "Embedded",
+                            ["isReadOnly"] = false,
+                            ["resolvedPath"] = embeddedChildDir
+                        },
+                        new Dictionary<string, object>
+                        {
+                            ["name"] = "com.unity.ugui",
+                            ["source"] = "Registry",
+                            ["isReadOnly"] = true,
+                            ["resolvedPath"] = cachedReadOnlyDir
+                        }
+                    }
+                };
+
+                File.WriteAllText(
+                    Path.Combine(_tempDir, "Library", "Monocle", "upm-packages.json"),
+                    MonocleWorkspaceSync.MiniJson.Serialize(indexObj, pretty: true) + "\n",
+                    Encoding.UTF8);
+
+                List<string> loaded = ZedIdeBackend.LoadExternalEditablePackagePathsFromIndex(_tempDir);
+                Assert.AreEqual(1, loaded.Count);
+                Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(externalIncludedDir), loaded[0]);
+            }
+            finally
+            {
+                if (Directory.Exists(siblingBase))
+                {
+                    try { Directory.Delete(siblingBase, recursive: true); } catch { }
+                }
+            }
         }
 
         [Test]
@@ -262,6 +373,107 @@ namespace MoritzWundke.Monocle.Editor.Tests
             var configsAfter = (List<object>)((Dictionary<string, object>)wsAfter["launch"])["configurations"];
             Assert.AreEqual(1, configsAfter.Count);
             Assert.AreEqual("{ \"keep\": true }\n", File.ReadAllText(zedMarker, Encoding.UTF8));
+        }
+
+        [Test]
+        public void ShowLibraryFolder_TogglesGranularBinaryCacheExclusionsAcrossZedAndVsCodeIncludingDotVsCodeOverride()
+        {
+            // Seed VSTUC-style .vscode/settings.json hiding "Library/" and Zed settings hiding "**/Library/**"
+            string dotVsCodeSettings = Path.Combine(_tempDir, ".vscode", "settings.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(dotVsCodeSettings)!);
+            File.WriteAllText(
+                dotVsCodeSettings,
+                "{\n  \"files.exclude\": {\n    \"**/*.meta\": true,\n    \"Library/\": true,\n    \"**/[Ll]ibrary\": true\n  }\n}\n",
+                Encoding.UTF8);
+
+            string zedSettingsPath = Path.Combine(_tempDir, ".zed", "settings.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(zedSettingsPath)!);
+            File.WriteAllText(
+                zedSettingsPath,
+                "{\n  \"file_scan_exclusions\": [\"**/Library/**\", \"**/CustomKeep/**\"]\n}\n",
+                Encoding.UTF8);
+
+            var vsBackend = new VsCodeCompatibleBackend();
+
+            // 1. Default showLibraryFolder = true -> reveals Library/ in both .code-workspace & .vscode/settings.json while excluding heavy caches
+            var vsShowCtx = new MonocleSyncContext(
+                target: MonocleIdeRouter.BuildTarget("code"),
+                projectRoot: _tempDir,
+                projectName: "LibDemo",
+                solutionPath: Path.Combine(_tempDir, "LibDemo.slnx"),
+                solutionFileName: "LibDemo.slnx",
+                isManualSync: true,
+                silent: true,
+                showLibraryFolder: true);
+
+            Assert.IsTrue(vsBackend.SyncWorkspace(vsShowCtx, out _));
+            Assert.IsFalse(vsBackend.SyncWorkspace(vsShowCtx, out _)); // Idempotent second pass
+
+            Dictionary<string, object> wsShown = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(_tempDir, "LibDemo.code-workspace"));
+            var wsFilesExcl = (Dictionary<string, object>)((Dictionary<string, object>)wsShown["settings"])["files.exclude"];
+            Assert.AreEqual(false, wsFilesExcl["Library/"]);
+            Assert.AreEqual(true, wsFilesExcl["**/Library/Artifacts"]);
+            Assert.AreEqual(true, wsFilesExcl["**/Library/Bee"]);
+
+            Dictionary<string, object> folderShown = MonocleWorkspaceSync.LoadExistingJsonObject(dotVsCodeSettings);
+            var folderFilesExcl = (Dictionary<string, object>)folderShown["files.exclude"];
+            Assert.AreEqual(false, folderFilesExcl["Library/"]);
+            Assert.AreEqual(false, folderFilesExcl["**/[Ll]ibrary"]);
+            Assert.AreEqual(true, folderFilesExcl["**/Library/Artifacts"]);
+
+            var zedShowCtx = new MonocleSyncContext(
+                target: MonocleIdeRouter.BuildTarget("/Applications/Zed.app"),
+                projectRoot: _tempDir,
+                projectName: "LibDemo",
+                solutionPath: Path.Combine(_tempDir, "LibDemo.slnx"),
+                solutionFileName: "LibDemo.slnx",
+                isManualSync: true,
+                silent: true,
+                showLibraryFolder: true);
+
+            Assert.IsTrue(ZedIdeBackend.SyncZedWorkspaceFiles(zedShowCtx, out _));
+            var zedExclShown = ((List<object>)MonocleWorkspaceSync.LoadExistingJsonObject(zedSettingsPath)["file_scan_exclusions"]).Cast<string>().ToList();
+            CollectionAssert.DoesNotContain(zedExclShown, "**/Library/**");
+            CollectionAssert.Contains(zedExclShown, "**/Library/Artifacts/**");
+            CollectionAssert.Contains(zedExclShown, "**/Library/Bee/**");
+            CollectionAssert.Contains(zedExclShown, "**/CustomKeep/**");
+
+            // 2. Toggling showLibraryFolder = false -> hides whole Library/ cleanly and removes granular binary-cache keys
+            var vsHideCtx = new MonocleSyncContext(
+                target: MonocleIdeRouter.BuildTarget("code"),
+                projectRoot: _tempDir,
+                projectName: "LibDemo",
+                solutionPath: Path.Combine(_tempDir, "LibDemo.slnx"),
+                solutionFileName: "LibDemo.slnx",
+                isManualSync: true,
+                silent: true,
+                showLibraryFolder: false);
+
+            Assert.IsTrue(vsBackend.SyncWorkspace(vsHideCtx, out _));
+            var wsFilesExclHidden = (Dictionary<string, object>)((Dictionary<string, object>)MonocleWorkspaceSync
+                .LoadExistingJsonObject(Path.Combine(_tempDir, "LibDemo.code-workspace"))["settings"])["files.exclude"];
+            Assert.AreEqual(true, wsFilesExclHidden["Library/"]);
+            Assert.IsFalse(wsFilesExclHidden.ContainsKey("**/Library/Artifacts"));
+
+            var folderFilesExclHidden = (Dictionary<string, object>)MonocleWorkspaceSync.LoadExistingJsonObject(dotVsCodeSettings)["files.exclude"];
+            Assert.AreEqual(true, folderFilesExclHidden["Library/"]);
+            Assert.IsFalse(folderFilesExclHidden.ContainsKey("**/Library/Artifacts"));
+
+            var zedHideCtx = new MonocleSyncContext(
+                target: MonocleIdeRouter.BuildTarget("/Applications/Zed.app"),
+                projectRoot: _tempDir,
+                projectName: "LibDemo",
+                solutionPath: Path.Combine(_tempDir, "LibDemo.slnx"),
+                solutionFileName: "LibDemo.slnx",
+                isManualSync: true,
+                silent: true,
+                showLibraryFolder: false);
+
+            Assert.IsTrue(ZedIdeBackend.SyncZedWorkspaceFiles(zedHideCtx, out _));
+            var zedExclHidden = ((List<object>)MonocleWorkspaceSync.LoadExistingJsonObject(zedSettingsPath)["file_scan_exclusions"]).Cast<string>().ToList();
+            CollectionAssert.Contains(zedExclHidden, "**/Library/**");
+            CollectionAssert.DoesNotContain(zedExclHidden, "**/Library/Artifacts/**");
+            CollectionAssert.Contains(zedExclHidden, "**/CustomKeep/**");
         }
 
         private sealed class StubIdeBackend : IMonocleIdeBackend

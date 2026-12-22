@@ -26,6 +26,21 @@ namespace MoritzWundke.Monocle.Editor
         internal const string SyncStateRelativePath = "Library/Monocle/sync-state.json";
         private const string FallbackAnalyzerVersion = "1.22.0";
 
+        // Heavy generated/binary Unity Library subdirectories excluded from IDE file trees, search, and watchers
+        // when showLibraryFolder is enabled (keeping Library/Monocle, Library/PackageCache, logs, and JSON metadata visible).
+        internal static readonly string[] HeavyLibraryCacheSubfolders =
+        {
+            "Artifacts",
+            "Bee",
+            "BurstCache",
+            "Il2cppBuildCache",
+            "metadata",
+            "PlayerDataCache",
+            "ScriptAssemblies",
+            "ShaderCache",
+            "StateCache"
+        };
+
         internal static volatile bool IsAnalyzerInstallInProgress;
 
         internal static List<string> DefaultStyleExcludedPaths() => new List<string>
@@ -105,6 +120,7 @@ namespace MoritzWundke.Monocle.Editor
             public bool includeReadOnlyPackages = true;
             public bool includeTransitivePackages = true;
             public bool includeUnityModules = false;
+            public bool showLibraryFolder = true;
             public bool registerGitRepositories = true;
             public bool registerGitRepositoriesWithoutRemotes = false;
             public bool enforceReadOnlyPackages = true;
@@ -858,7 +874,8 @@ namespace MoritzWundke.Monocle.Editor
                 mcpEntryRelativePath: "Library/Monocle/mcp/monocle-mcp.js",
                 upmIndexRelativePath: UpmIndexRelativePath,
                 mountedPackages: mountedPackages,
-                gitRepositories: sortedGitRepos);
+                gitRepositories: sortedGitRepos,
+                showLibraryFolder: config.showLibraryFolder);
 
             bool workspaceChanged = MonocleIdeRouter.RequestSyncBackendWithContext(syncContext, out string ideSummary);
 
@@ -1264,15 +1281,33 @@ namespace MoritzWundke.Monocle.Editor
             string fullPath = Path.Combine(projectRoot, ConfigRelativePath);
             if (File.Exists(fullPath))
             {
+                string json = null;
                 try
                 {
-                    string json = StripJsonComments(File.ReadAllText(fullPath, Encoding.UTF8));
+                    json = StripJsonComments(File.ReadAllText(fullPath, Encoding.UTF8));
                     SyncConfig loaded = JsonUtility.FromJson<SyncConfig>(json);
                     if (loaded != null) return EnsureConfigDefaults(loaded);
                 }
+                catch (System.Security.SecurityException)
+                {
+                    // Standalone headless .NET test host where Unity native JsonUtility ECall is unavailable
+                    if (!string.IsNullOrEmpty(json) && MiniJson.Deserialize(json) is Dictionary<string, object> fallbackObj)
+                    {
+                        SyncConfig fallbackCfg = new SyncConfig();
+                        PopulateSerializableObjectFromDict(fallbackCfg, fallbackObj);
+                        return EnsureConfigDefaults(fallbackCfg);
+                    }
+                }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[Monocle] Invalid JSON in {ConfigRelativePath}, using defaults: {ex.Message}");
+                    try
+                    {
+                        Debug.LogWarning($"[Monocle] Invalid JSON in {ConfigRelativePath}, using defaults: {ex.Message}");
+                    }
+                    catch
+                    {
+                        // Ignore logging ECall outside native Unity runtime
+                    }
                 }
             }
 
@@ -1282,6 +1317,36 @@ namespace MoritzWundke.Monocle.Editor
                 SaveConfig(projectRoot, defaultConfig);
             }
             return defaultConfig;
+        }
+
+        private static void PopulateSerializableObjectFromDict(object target, Dictionary<string, object> dict)
+        {
+            if (target == null || dict == null) return;
+            foreach (System.Reflection.FieldInfo field in target.GetType().GetFields(
+                         System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                if (!dict.TryGetValue(field.Name, out object rawVal) || rawVal == null) continue;
+                if (field.FieldType == typeof(bool) && rawVal is bool b)
+                {
+                    field.SetValue(target, b);
+                }
+                else if (field.FieldType == typeof(string) && rawVal is string s)
+                {
+                    field.SetValue(target, s);
+                }
+                else if (field.FieldType == typeof(List<string>) && rawVal is List<object> list)
+                {
+                    field.SetValue(target, list.OfType<string>().ToList());
+                }
+                else if (!field.FieldType.IsPrimitive &&
+                         field.FieldType != typeof(string) &&
+                         rawVal is Dictionary<string, object> nestedDict)
+                {
+                    object nestedInstance = field.GetValue(target) ?? Activator.CreateInstance(field.FieldType);
+                    PopulateSerializableObjectFromDict(nestedInstance, nestedDict);
+                    field.SetValue(target, nestedInstance);
+                }
+            }
         }
 
         internal static bool WriteTextIfChanged(string path, string content)
@@ -1698,6 +1763,7 @@ namespace MoritzWundke.Monocle.Editor
                 foreach (string relCandidate in new[]
                 {
                     Path.Combine(exeDir, "bin", $"{exeStem}.cmd"),
+                    Path.Combine(exeDir, "bin", $"{exeStem}.exe"),
                     Path.Combine(exeDir, "resources", "app", "bin", $"{exeStem}.cmd"),
                     Path.Combine(exeDir, "bin", "rscode.cmd"),
                     Path.Combine(exeDir, "rscode.exe"),

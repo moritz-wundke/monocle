@@ -40,9 +40,9 @@ Despite its Rust/GPUI native workbench, **RSCode** preserves 1:1 compatibility w
 
 Zed is a standalone Rust/GPUI editor whose WebAssembly extension API does not yet support VS Code's custom sidebar TreeViews or file-rename interceptors. Monocle's **`ZedIdeBackend`** (`MoritzWundke.Monocle.Editor.Ide.Zed`) delivers a tailored native/headless integration:
 
-1. Select **Zed (Monocle)** in **Edit > Preferences > External Tools** (auto-discovered across `Zed.app`, `Zed Preview.app`, Windows `Zed.exe`, and Linux `zed` / `zeditor` / `zed-editor`).
+1. Select **Zed (Monocle)** in **Edit > Preferences > External Tools** (auto-discovered across `Zed.app`, `Zed Preview.app`, `Zed Nightly.app`, Windows `Zed.exe`, and Linux `zed` / `zeditor` / `zed-editor`).
 2. Monocle keeps SDK-style `.csproj` and `.sln` / `.slnx` generation alive (including `Microsoft.Unity.Analyzers` and `MonocleStyleSync` `.editorconfig` rules) and non-destructively syncs three files under `.zed/` while preserving all user customizations:
-   - **`.zed/settings.json`:** Merges `file_scan_exclusions` (`**/*.meta`, `**/Library/**`, `**/Temp/**`, `**/Samples~/**`, etc.), configures `languages.CSharp` + `lsp.roslyn` (`solution` & `fullSolution` analyzer diagnostics), and registers Monocle's 14-tool **`monocle-unity` MCP server** under `context_servers`.
+   - **`.zed/settings.json`:** Merges `file_scan_exclusions` (`**/*.meta`, `**/Temp/**`, `**/Documentation~/build/**`, and—when `showLibraryFolder` is `true`—only heavy binary `Library/` caches like `Artifacts/`, `Bee/`, & `ShaderCache/` so `Library/Monocle`, `Library/PackageCache`, `Samples~/`, and `Documentation~/` remain visible), configures `languages.CSharp` + `lsp.roslyn` (`solution` & `fullSolution` analyzer diagnostics), and registers Monocle's 14-tool **`monocle-unity` MCP server** under `context_servers`.
    - **`.zed/debug.json`:** Upserts `"Attach to Unity Editor"` (`"adapter": "unity"`, `"request": "attach"`, `"projectPath": "${ZED_WORKTREE_ROOT}"`) for Zed's **Unity Debugger** DAP extension.
    - **`.zed/tasks.json`:** Provides 8 ready-to-run `[Monocle]` tasks (`task: spawn`) powered by `node Library/Monocle/mcp/monocle-mcp.js --tool <name>`:
      - `[Monocle] Refresh & Compile Unity Editor`
@@ -52,7 +52,7 @@ Zed is a standalone Rust/GPUI editor whose WebAssembly extension API does not ye
      - `[Monocle] Show Unity Console Errors & Warnings`
      - `[Monocle] Inspect .asmdef Assembly Graph`
      - `[Monocle] Verify Unity Style Guide & .meta Pairing`
-3. Double-clicking any script or Console stack trace in Unity—or clicking **Assets > Monocle > Open Workspace in IDE**—launches Zed via its single-instance CLI (`Zed.app/Contents/MacOS/cli` on macOS) with all editable UPM packages mounted side-by-side as worktrees (`zed "<ProjectRoot>" --add "<LocalPackageA>" "<file>:<line>:<column>"`).
+3. Double-clicking any script or Console stack trace in Unity—or clicking **Assets > Monocle > Open Workspace in IDE**—launches Zed via its single-instance CLI (`Zed.app/Contents/MacOS/cli` on macOS) with external editable `Local` (`file:`) UPM packages mounted side-by-side as multi-root worktrees (`zed "<ProjectRoot>" "<ExternalLocalPackageA>" "<file>:<line>:<column>"`). In-project `Embedded` packages remain accessible under `<ProjectRoot>/Packages/` without duplicate roots, and read-only `Library/PackageCache` packages stay unmounted (since Zed has no `files.readonlyInclude` lock) while remaining navigable via Roslyn Go-to-Definition and embeddable via `unity_manage_upm_packages`.
 
 ---
 

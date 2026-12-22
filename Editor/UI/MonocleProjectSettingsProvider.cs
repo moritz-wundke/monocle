@@ -859,6 +859,14 @@ namespace MoritzWundke.Monocle.Editor
                     "includeUnityModules modules engine"));
                 foldout.Add(_readOnlyChildrenGroup);
 
+                foldout.Add(CreateBoundToggle(
+                    foldout,
+                    "Show Library/ Folder in IDE File Tree",
+                    "Reveal Unity's Library/ folder (Library/Monocle, Library/PackageCache, logs) in VS Code Explorer and Zed Project Panel while still excluding heavy binary caches (Artifacts/, Bee/, ShaderCache/, Il2cppBuildCache/).",
+                    () => _config.showLibraryFolder,
+                    v => _config.showLibraryFolder = v,
+                    "showLibraryFolder library explorer project panel zed vscode"));
+
                 // Inline Unity .csproj generation target flags
                 var flagsRow = new VisualElement();
                 flagsRow.AddToClassList("monocle-row--wrap");

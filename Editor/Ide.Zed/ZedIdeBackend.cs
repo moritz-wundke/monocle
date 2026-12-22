@@ -17,26 +17,39 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
     /// Auto-discovers Zed installations, keeps SDK-style <c>.csproj</c> and <c>.sln</c>/<c>.slnx</c> files synced,
     /// non-destructively manages <c>.zed/settings.json</c> (<c>.meta</c> exclusions, Roslyn LSP, and <c>monocle-unity</c> MCP <c>context_servers</c>),
     /// <c>.zed/debug.json</c> (<c>unity</c> DAP attach), and <c>.zed/tasks.json</c> (one-command UPM, Refresh/Compile, Tests, Console, YAML &amp; Style tasks),
-    /// and mounts editable UPM packages as multi-root Zed worktrees via CLI (<c>zed &lt;project&gt; --add &lt;pkg&gt;</c>).
+    /// and mounts external editable <c>Local</c> UPM packages as multi-root Zed worktrees via CLI (<c>zed "&lt;project&gt;" "&lt;externalPkg&gt;"</c>).
     /// </summary>
     public sealed class ZedIdeBackend : IMonocleIdeBackend
     {
         internal const string ManagedTaskPrefix = "[Monocle] ";
         internal const string UnityAttachLabel = "Attach to Unity Editor";
 
-        private static readonly string[] DefaultFileScanExclusions =
+        private static readonly string[] BaseFileScanExclusions =
         {
             "**/*.meta",
             "**/.DS_Store",
-            "**/Library/**",
             "**/Temp/**",
             "**/Logs/**",
             "**/obj/**",
             "**/UserSettings/**",
-            "**/Samples~/**",
-            "**/Documentation~/**",
+            "**/Documentation~/build/**",
             "**/.docusaurus/**",
             "**/node_modules/**"
+        };
+
+        private static readonly HashSet<string> WholeLibraryZedExclusions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "**/Library/**",
+            "**/Library",
+            "Library/**",
+            "Library"
+        };
+
+        // Legacy v0.8.0 patterns that previously hid authored UPM Samples~/ and Documentation~/ source folders in Zed
+        private static readonly HashSet<string> LegacyOverbroadExclusions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "**/Samples~/**",
+            "**/Documentation~/**"
         };
 
         private static readonly HashSet<string> SupportedBinaries = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -94,6 +107,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 TryAdd("Zed", Path.Combine(userApps, "Zed.app"), isAppBundle: true);
                 TryAdd("Zed Preview", "/Applications/Zed Preview.app", isAppBundle: true);
                 TryAdd("Zed Preview", Path.Combine(userApps, "Zed Preview.app"), isAppBundle: true);
+                TryAdd("Zed Nightly", "/Applications/Zed Nightly.app", isAppBundle: true);
+                TryAdd("Zed Nightly", Path.Combine(userApps, "Zed Nightly.app"), isAppBundle: true);
                 TryAdd("Zed", "/opt/homebrew/bin/zed");
                 TryAdd("Zed", "/usr/local/bin/zed");
                 TryAdd("Zed", Path.Combine(home, ".local", "bin", "zed"));
@@ -131,8 +146,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
 
         public bool SyncWorkspace(MonocleSyncContext context, out string summaryMessage)
         {
-            bool changed = SyncZedWorkspaceFiles(context, out int editableWorktreeCount);
-            summaryMessage = $".zed/ (settings.json, debug.json, tasks.json; {editableWorktreeCount + 1} Zed worktree(s))";
+            bool changed = SyncZedWorkspaceFiles(context, out int externalWorktreeCount);
+            summaryMessage = $".zed/ (settings.json, debug.json, tasks.json; {externalWorktreeCount + 1} Zed worktree(s))";
             return changed;
         }
 
@@ -146,7 +161,10 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             if (string.IsNullOrWhiteSpace(projectRoot)) return false;
 
             string zedDir = Path.Combine(projectRoot, ".zed");
-            if (!Directory.Exists(zedDir))
+            string upmIndexPath = Path.Combine(projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath);
+            if (!File.Exists(Path.Combine(zedDir, "settings.json")) ||
+                !File.Exists(Path.Combine(zedDir, "tasks.json")) ||
+                !File.Exists(upmIndexPath))
             {
                 MonocleIdeRouter.RequestSync(isManualSync: false);
             }
@@ -157,8 +175,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 return false;
             }
 
-            List<string> editablePackagePaths = LoadEditableMountedPackagePathsFromIndex(projectRoot);
-            string args = BuildZedOpenArguments(projectRoot, editablePackagePaths, filePath, line, column);
+            List<string> externalEditablePackagePaths = LoadExternalEditablePackagePathsFromIndex(projectRoot);
+            string args = BuildZedOpenArguments(projectRoot, externalEditablePackagePaths, filePath, line, column);
             return MonocleWorkspaceSync.TryLaunchDetachedProcess(cli, args, projectRoot);
         }
 
@@ -191,6 +209,11 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 ? $"  - OK: Zed CLI launcher resolved at '{cli}'."
                 : $"  - WARNING: Could not locate Zed CLI launcher for '{target.RawInstallationPath}'.");
 
+            List<string> externalPkgs = LoadExternalEditablePackagePathsFromIndex(projectRoot);
+            string projectName = Path.GetFileName(MonocleWorkspaceSync.NormalizePath(projectRoot));
+            report.AppendLine(
+                $"  - OK: Zed worktree roots: '{projectName}' + {externalPkgs.Count} external editable Local UPM package(s) (in-project Embedded packages live under '{projectName}/Packages/'; read-only Library/PackageCache packages stay unmounted to prevent accidental cache edits and resolve via Roslyn / [Monocle] tasks).");
+
             string nodePath = FindOnSystemPath(MonocleWorkspaceSync.IsWindows ? "node.exe" : "node");
             report.AppendLine(!string.IsNullOrEmpty(nodePath)
                 ? $"  - OK: Node.js detected at '{nodePath}' (powers Zed 'monocle-unity' MCP server & [Monocle] Zed Tasks)."
@@ -200,7 +223,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
         public void DrawSettingsGui(MonocleEditorTarget target)
         {
             EditorGUILayout.HelpBox(
-                "Zed mode syncs .zed/settings.json (Roslyn LSP, .meta exclusions & monocle-unity 14-tool MCP server), .zed/debug.json (Unity DAP), and .zed/tasks.json (UPM, Refresh/Compile, NUnit Tests, Console, YAML & Style tasks), and mounts editable UPM packages as multi-root Zed worktrees. VSIX extensions do not apply to Zed.",
+                "Zed mode syncs .zed/settings.json (Roslyn LSP, .meta exclusions & monocle-unity 14-tool MCP server), .zed/debug.json (Unity DAP), and .zed/tasks.json (UPM, Refresh/Compile, NUnit Tests, Console, YAML & Style tasks), and mounts external editable Local UPM packages as sibling Zed worktrees (in-project Embedded packages live under Packages/; read-only Library/PackageCache packages stay unmounted so cached sources stay safe). VSIX extensions do not apply to Zed.",
                 MessageType.None);
 
             string settingsPath = Path.Combine(MonocleWorkspaceSync.GetProjectRoot(), ".zed", "settings.json");
@@ -213,13 +236,13 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             }
         }
 
-        internal static bool SyncZedWorkspaceFiles(MonocleSyncContext context, out int editableWorktreeCount)
+        internal static bool SyncZedWorkspaceFiles(MonocleSyncContext context, out int externalWorktreeCount)
         {
             string projectRoot = context.ProjectRoot;
             string zedDir = Path.Combine(projectRoot, ".zed");
             Directory.CreateDirectory(zedDir);
 
-            editableWorktreeCount = context.MountedPackages.Count(p => !p.IsReadOnly);
+            externalWorktreeCount = context.MountedPackages.Count(p => !p.IsReadOnly && p.IsExternalToProjectRoot);
 
             // 1. Non-destructively sync .zed/settings.json
             string settingsPath = Path.Combine(zedDir, "settings.json");
@@ -256,7 +279,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             Dictionary<string, object> settingsRoot,
             MonocleSyncContext context)
         {
-            // 1. Merge file_scan_exclusions without removing user-authored exclusion globs
+            // 1. Merge file_scan_exclusions without removing user-authored exclusion globs,
+            //    migrating legacy v0.8.0 "**/Samples~/**" / "**/Documentation~/**" patterns and applying ShowLibraryFolder policy
             if (!settingsRoot.TryGetValue("file_scan_exclusions", out object exclObj) ||
                 exclObj is not List<object> exclusions)
             {
@@ -264,15 +288,46 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 settingsRoot["file_scan_exclusions"] = exclusions;
             }
 
+            var heavyLibGlobs = new List<string>(MonocleWorkspaceSync.HeavyLibraryCacheSubfolders.Length);
+            foreach (string sub in MonocleWorkspaceSync.HeavyLibraryCacheSubfolders)
+            {
+                heavyLibGlobs.Add($"**/Library/{sub}/**");
+            }
+            var heavyLibGlobSet = new HashSet<string>(heavyLibGlobs, StringComparer.Ordinal);
+
+            exclusions.RemoveAll(item =>
+                item is string s &&
+                (LegacyOverbroadExclusions.Contains(s) ||
+                 (context.ShowLibraryFolder && WholeLibraryZedExclusions.Contains(s)) ||
+                 (!context.ShowLibraryFolder && heavyLibGlobSet.Contains(s))));
+
             var existingExclusions = new HashSet<string>(
                 exclusions.OfType<string>(),
                 StringComparer.Ordinal);
 
-            foreach (string pattern in DefaultFileScanExclusions)
+            foreach (string pattern in BaseFileScanExclusions)
             {
                 if (existingExclusions.Add(pattern))
                 {
                     exclusions.Add(pattern);
+                }
+            }
+
+            if (context.ShowLibraryFolder)
+            {
+                foreach (string heavyGlob in heavyLibGlobs)
+                {
+                    if (existingExclusions.Add(heavyGlob))
+                    {
+                        exclusions.Add(heavyGlob);
+                    }
+                }
+            }
+            else
+            {
+                if (existingExclusions.Add("**/Library/**"))
+                {
+                    exclusions.Add("**/Library/**");
                 }
             }
 
@@ -504,14 +559,18 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             var parts = new List<string> { $"\"{normRoot}\"" };
             var seen = new HashSet<string>(MonocleWorkspaceSync.PathStringComparer) { normRoot };
 
+            // Zed CLI (`cli [OPTIONS] [PATHS_WITH_POSITION]...`) uses clap trailing_var_arg = true:
+            // multiple directories open together as a multi-root project when passed as space-separated
+            // positional paths (never place `--add` after `<projectRoot>`, or Zed opens `<projectRoot>/--add` as a file).
             if (editablePackagePaths != null)
             {
                 foreach (string rawPkgPath in editablePackagePaths)
                 {
                     if (string.IsNullOrWhiteSpace(rawPkgPath)) continue;
                     string normPkg = MonocleWorkspaceSync.NormalizePath(rawPkgPath);
+                    if (MonocleWorkspaceSync.IsSubPathOf(normPkg, normRoot)) continue;
                     if (!seen.Add(normPkg)) continue;
-                    parts.Add($"--add \"{normPkg}\"");
+                    parts.Add($"\"{normPkg}\"");
                 }
             }
 
@@ -521,24 +580,38 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                     ? MonocleWorkspaceSync.NormalizePath(filePath)
                     : MonocleWorkspaceSync.NormalizePath(Path.Combine(normRoot, filePath));
 
-                if (line > 0)
+                bool isSolutionFile =
+                    fullFile.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
+                    fullFile.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase);
+                bool isRedundantDirectoryTarget =
+                    line <= 0 &&
+                    (string.Equals(fullFile, normRoot, MonocleWorkspaceSync.PathStringComparison) ||
+                     (Directory.Exists(fullFile) && MonocleWorkspaceSync.IsSubPathOf(fullFile, normRoot)));
+
+                if ((!isSolutionFile || line > 0) && !isRedundantDirectoryTarget)
                 {
-                    int safeCol = Math.Max(1, column);
-                    parts.Add($"\"{fullFile}:{line}:{safeCol}\"");
-                }
-                else
-                {
-                    parts.Add($"\"{fullFile}\"");
+                    if (line > 0)
+                    {
+                        int safeCol = Math.Max(1, column);
+                        parts.Add($"\"{fullFile}:{line}:{safeCol}\"");
+                    }
+                    else
+                    {
+                        parts.Add($"\"{fullFile}\"");
+                    }
                 }
             }
 
             return string.Join(" ", parts);
         }
 
-        private static List<string> LoadEditableMountedPackagePathsFromIndex(string projectRoot)
+        internal static List<string> LoadExternalEditablePackagePathsFromIndex(string projectRoot)
         {
             var paths = new List<string>();
-            string upmIndexPath = Path.Combine(projectRoot, "Library", "Monocle", "upm-packages.json");
+            if (string.IsNullOrWhiteSpace(projectRoot)) return paths;
+
+            string normRoot = MonocleWorkspaceSync.NormalizePath(projectRoot);
+            string upmIndexPath = Path.Combine(normRoot, MonocleWorkspaceSync.UpmIndexRelativePath);
             if (!File.Exists(upmIndexPath)) return paths;
 
             try
@@ -549,7 +622,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                     return paths;
                 }
 
-                MonocleWorkspaceSync.SyncConfig config = MonocleWorkspaceSync.LoadOrCreateConfig(projectRoot, createIfMissing: false);
+                MonocleWorkspaceSync.SyncConfig config = MonocleWorkspaceSync.LoadOrCreateConfig(normRoot, createIfMissing: false);
 
                 foreach (object item in pkgs)
                 {
@@ -563,18 +636,18 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                     if (!isLocal && !(isEmbedded && config.includeEmbeddedPackages)) continue;
 
                     string name = pkg.TryGetValue("name", out object nObj) ? nObj?.ToString() ?? string.Empty : string.Empty;
-                    if (string.Equals(name, "com.moritzwundke.monocle", StringComparison.OrdinalIgnoreCase) &&
-                        config.excludedPackages != null &&
-                        config.excludedPackages.Contains("com.moritzwundke.monocle"))
+                    if (MonocleWorkspaceSync.IsPackageExcluded(name, config.excludedPackages))
                     {
                         continue;
                     }
 
                     string resolvedPath = pkg.TryGetValue("resolvedPath", out object rpObj) ? rpObj?.ToString() ?? string.Empty : string.Empty;
-                    if (!string.IsNullOrWhiteSpace(resolvedPath) && Directory.Exists(resolvedPath))
-                    {
-                        paths.Add(resolvedPath);
-                    }
+                    if (string.IsNullOrWhiteSpace(resolvedPath) || !Directory.Exists(resolvedPath)) continue;
+
+                    string normPkg = MonocleWorkspaceSync.NormalizePath(resolvedPath);
+                    if (MonocleWorkspaceSync.IsSubPathOf(normPkg, normRoot)) continue;
+
+                    paths.Add(normPkg);
                 }
             }
             catch
@@ -610,9 +683,17 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
 
             if (MonocleWorkspaceSync.IsMacOS)
             {
+                string userApps = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "Applications");
                 foreach (string candidate in new[]
                 {
                     "/Applications/Zed.app/Contents/MacOS/cli",
+                    Path.Combine(userApps, "Zed.app", "Contents", "MacOS", "cli"),
+                    "/Applications/Zed Preview.app/Contents/MacOS/cli",
+                    Path.Combine(userApps, "Zed Preview.app", "Contents", "MacOS", "cli"),
+                    "/Applications/Zed Nightly.app/Contents/MacOS/cli",
+                    Path.Combine(userApps, "Zed Nightly.app", "Contents", "MacOS", "cli"),
                     "/opt/homebrew/bin/zed",
                     "/usr/local/bin/zed"
                 })

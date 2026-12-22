@@ -1230,6 +1230,7 @@ namespace MoritzWundke.Monocle.Editor
             sb.Append("|ro=").Append(cfg.includeReadOnlyPackages);
             sb.Append("|trans=").Append(cfg.includeTransitivePackages);
             sb.Append("|mod=").Append(cfg.includeUnityModules);
+            sb.Append("|showLib=").Append(cfg.showLibraryFolder);
             sb.Append("|git=").Append(cfg.registerGitRepositories);
             sb.Append("|gitNoRem=").Append(cfg.registerGitRepositoriesWithoutRemotes);
             sb.Append("|roGuard=").Append(cfg.enforceReadOnlyPackages);
