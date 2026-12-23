@@ -157,6 +157,8 @@ namespace MoritzWundke.Monocle.Editor
             SyncDispatcherOverride = null;
             MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = null;
             MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = null;
+            MonocleStyleSync.CompilerInfoOverrideForTesting = null;
+            MonocleStyleSync.InvalidateCsprojCache();
             _lastRawPath = null;
             DiscoverPlugins();
             RefreshActiveIde(triggerSync: false);

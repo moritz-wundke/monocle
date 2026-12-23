@@ -656,6 +656,66 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Assert.AreEqual("Zed (Monocle)", MonocleExternalCodeEditor.FormatMonocleInstallationName("Zed (Monocle)"));
         }
 
+        [Test]
+        public void ZedRoslynAnalyzerScope_MatchesUnityAnalyzersAndStyleGuideMode()
+        {
+            var settings = new Dictionary<string, object>();
+            MonocleEditorTarget zedTarget = MonocleIdeRouter.BuildTarget("/Applications/Zed.app");
+
+            MonocleSyncContext MakeCtx(bool enableAnalyzers, bool styleActive) => new MonocleSyncContext(
+                target: zedTarget,
+                projectRoot: _tempDir,
+                projectName: "SampleGame",
+                solutionPath: Path.Combine(_tempDir, "SampleGame.slnx"),
+                solutionFileName: "SampleGame.slnx",
+                isManualSync: false,
+                silent: true,
+                enableUnityRoslynAnalyzers: enableAnalyzers,
+                styleGuideActive: styleActive);
+
+            // Default (Unity analyzers enabled, Style Guide inactive) -> "openFiles" analyzer scope, "fullSolution" compiler scope
+            ZedIdeBackend.ConfigureZedSettingsObject(settings, MakeCtx(enableAnalyzers: true, styleActive: false));
+            var bg = (Dictionary<string, object>)((Dictionary<string, object>)((Dictionary<string, object>)((Dictionary<string, object>)settings["lsp"])["roslyn"])["settings"])["csharp|background_analysis"];
+            Assert.AreEqual("openFiles", bg["dotnet_analyzer_diagnostics_scope"]);
+            Assert.AreEqual("fullSolution", bg["dotnet_compiler_diagnostics_scope"]);
+
+            // Style Guide active -> upgrades analyzer scope to "fullSolution"
+            ZedIdeBackend.ConfigureZedSettingsObject(settings, MakeCtx(enableAnalyzers: true, styleActive: true));
+            Assert.AreEqual("fullSolution", bg["dotnet_analyzer_diagnostics_scope"]);
+
+            // Both disabled -> pure Unity compiler diagnostics ("none" analyzer scope)
+            ZedIdeBackend.ConfigureZedSettingsObject(settings, MakeCtx(enableAnalyzers: false, styleActive: false));
+            Assert.AreEqual("none", bg["dotnet_analyzer_diagnostics_scope"]);
+            Assert.AreEqual("fullSolution", bg["dotnet_compiler_diagnostics_scope"]);
+
+            // Multi-worktree Roslyn solution pinning writes dotnet.defaultSolution in <ProjectRoot>/.vscode/settings.json
+            // and "disable" in UPM Packages/.vscode/settings.json so --autoLoadProjects never falls back to scanning UPM packages
+            string pkgDir = Path.Combine(_tempDir, "Library", "PackageCache", "com.unity.ugui@2.0.0");
+            Directory.CreateDirectory(pkgDir);
+            var fullZedCtx = new MonocleSyncContext(
+                target: zedTarget,
+                projectRoot: _tempDir,
+                projectName: "SampleGame",
+                solutionPath: Path.Combine(_tempDir, "SampleGame.slnx"),
+                solutionFileName: "SampleGame.slnx",
+                isManualSync: true,
+                silent: true,
+                mountedPackages: new[]
+                {
+                    new MonocleMountedPackage("com.unity.ugui", "Unity UI", pkgDir, "Library/PackageCache/com.unity.ugui@2.0.0", isReadOnly: true, isDirectDependency: true, isExternalToProjectRoot: false)
+                });
+
+            ZedIdeBackend.SyncZedWorkspaceFiles(fullZedCtx, out _, out int hubCount);
+            Assert.AreEqual(1, hubCount);
+
+            var rootVsSettings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(_tempDir, ".vscode", "settings.json"));
+            Assert.AreEqual("SampleGame.slnx", rootVsSettings["dotnet.defaultSolution"]);
+
+            string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(_tempDir);
+            var hubVsSettings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(hubDir, ".vscode", "settings.json"));
+            Assert.AreEqual("disable", hubVsSettings["dotnet.defaultSolution"]);
+        }
+
         private sealed class StubIdeBackend : IMonocleIdeBackend
         {
             private readonly Func<MonocleEditorTarget, bool> _canHandle;

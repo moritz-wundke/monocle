@@ -1250,7 +1250,7 @@ namespace MoritzWundke.Monocle.Editor
             string backendId)
         {
             var sb = new StringBuilder(512);
-            sb.Append("v2|backend=").Append(backendId ?? string.Empty);
+            sb.Append("v4|backend=").Append(backendId ?? string.Empty);
             sb.Append("|emb=").Append(cfg.includeEmbeddedPackages);
             sb.Append("|ro=").Append(cfg.includeReadOnlyPackages);
             sb.Append("|trans=").Append(cfg.includeTransitivePackages);
@@ -1279,7 +1279,7 @@ namespace MoritzWundke.Monocle.Editor
             string analyzerVer = hasAnalyzer ? (MonocleWorkspaceSync.GetInstalledAnalyzerVersion(projectRoot) ?? "present") : "none";
 
             var sb = new StringBuilder(512);
-            sb.Append("v1|roslyn=").Append(cfg.enableUnityRoslynAnalyzers);
+            sb.Append("v3|roslyn=").Append(cfg.enableUnityRoslynAnalyzers);
             sb.Append("|style=").Append(styleActive);
             sb.Append("|assets=").Append(cfg.styleGuide.scope.applyToAssets);
             sb.Append("|pkgs=").Append(cfg.styleGuide.scope.applyToEditablePackages);
@@ -1789,10 +1789,28 @@ namespace MoritzWundke.Monocle.Editor
                     styleActive &&
                     config.styleGuide.roslyn.injectIntoEditableCsproj &&
                     File.Exists(Path.Combine(projectRoot, ".editorconfig"));
-                bool hasEditorConfig = content.IndexOf("<EditorConfigFiles", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool hasEditorConfig =
+                    content.IndexOf(".editorconfig\"", StringComparison.OrdinalIgnoreCase) >= 0;
                 if (expectEditorConfig && !hasEditorConfig)
                 {
                     return $"Editable '{fileName}' does not include <EditorConfigFiles> for the active Style Guide yet.";
+                }
+
+                if (content.IndexOf("<LangVersion>latest</LangVersion>", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return $"'{fileName}' still uses '<LangVersion>latest</LangVersion>' instead of Unity's C# compiler version.";
+                }
+
+                if (content.IndexOf("<DesignTimeAssemblySearchPaths>{HintPathFromItem};{RawFileName}</DesignTimeAssemblySearchPaths>", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return $"'{fileName}' uses deprecated narrow DesignTimeAssemblySearchPaths — re-sync to restore design-time references.";
+                }
+
+                if (content.IndexOf("<None Include=\"", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    content.IndexOf(".dll\"", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    content.IndexOf("<AssemblySearchPaths>", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    return $"'{fileName}' lacks Unity assembly reference search-path isolation (can cause false CS0433 conflicts).";
                 }
 
                 bool expectEnforceBuild =

@@ -338,7 +338,13 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 tasksPath,
                 MonocleWorkspaceSync.MiniJson.Serialize(mergedTasks, pretty: true) + "\n");
 
-            // 4. Sync external `UPM Packages` Zed worktree hub (symlinks on macOS/Linux, directory junctions on Windows)
+            // 4. Pin `dotnet.defaultSolution` inside `.vscode/settings.json` for `Microsoft.CodeAnalysis.LanguageServer`:
+            //    when Zed opens multiple workspace folders (`<ProjectRoot>` + `UPM Packages`), Roslyn's `--autoLoadProjects`
+            //    skips single-folder solution detection and reads `<worktree>/.vscode/settings.json` `dotnet.defaultSolution`
+            //    before falling back to scanning every `**/*.csproj` on disk.
+            bool roslynSolutionPinChanged = SyncRoslynDefaultSolutionSetting(projectRoot, context.SolutionFileName);
+
+            // 5. Sync external `UPM Packages` Zed worktree hub (symlinks on macOS/Linux, directory junctions on Windows)
             bool hubChanged = SyncZedUpmPackagesHub(
                 projectRoot,
                 context.MountedPackages,
@@ -352,7 +358,31 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 !string.IsNullOrWhiteSpace(p.ResolvedFullPath));
             extraWorktreeCount = externalEditableLocalCount + (mountedHubPackageCount > 0 ? 1 : 0);
 
-            return bundlesChanged || settingsChanged || debugChanged || tasksChanged || hubChanged;
+            return bundlesChanged || settingsChanged || debugChanged || tasksChanged || roslynSolutionPinChanged || hubChanged;
+        }
+
+        internal static bool SyncRoslynDefaultSolutionSetting(string worktreeRoot, string defaultSolutionValue)
+        {
+            if (string.IsNullOrWhiteSpace(worktreeRoot) || string.IsNullOrWhiteSpace(defaultSolutionValue))
+            {
+                return false;
+            }
+
+            try
+            {
+                string vscodeDir = Path.Combine(worktreeRoot, ".vscode");
+                Directory.CreateDirectory(vscodeDir);
+                string vscodeSettingsPath = Path.Combine(vscodeDir, "settings.json");
+                Dictionary<string, object> vsSettings = MonocleWorkspaceSync.LoadExistingJsonObject(vscodeSettingsPath);
+                vsSettings["dotnet.defaultSolution"] = defaultSolutionValue;
+                return MonocleWorkspaceSync.WriteTextIfChanged(
+                    vscodeSettingsPath,
+                    MonocleWorkspaceSync.MiniJson.Serialize(vsSettings, pretty: true) + "\n");
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         internal static void ConfigureZedSettingsObject(
@@ -566,13 +596,21 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 roslyn["settings"] = roslynSettings;
             }
 
-            if (!roslynSettings.ContainsKey("csharp|background_analysis"))
+            string desiredAnalyzerScope = context.StyleGuideActive
+                ? "fullSolution"
+                : (context.EnableUnityRoslynAnalyzers ? "openFiles" : "none");
+
+            if (!roslynSettings.TryGetValue("csharp|background_analysis", out object bgObj) ||
+                bgObj is not Dictionary<string, object> bgAnalysis)
             {
-                roslynSettings["csharp|background_analysis"] = new Dictionary<string, object>
-                {
-                    ["dotnet_analyzer_diagnostics_scope"] = "fullSolution",
-                    ["dotnet_compiler_diagnostics_scope"] = "fullSolution"
-                };
+                bgAnalysis = new Dictionary<string, object>();
+                roslynSettings["csharp|background_analysis"] = bgAnalysis;
+            }
+
+            bgAnalysis["dotnet_analyzer_diagnostics_scope"] = desiredAnalyzerScope;
+            if (!bgAnalysis.ContainsKey("dotnet_compiler_diagnostics_scope"))
+            {
+                bgAnalysis["dotnet_compiler_diagnostics_scope"] = "fullSolution";
             }
 
             if (!roslynSettings.ContainsKey("csharp|completion"))
@@ -1212,6 +1250,10 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 hubProjectMarkerPath,
                 MonocleWorkspaceSync.MiniJson.Serialize(hubMarkerObj, pretty: true) + "\n");
 
+            // Disable Roslyn `--autoLoadProjects` project scanning inside the `UPM Packages` worktree so
+            // `Microsoft.CodeAnalysis.LanguageServer` never crawls symlinked third-party UPM packages for stray `.csproj` files.
+            bool hubRoslynPinChanged = SyncRoslynDefaultSolutionSetting(hubDir, "disable");
+
             // 2. Remove stale package symlinks/junctions safely without touching target directories
             bool prunedAny = PruneStaleHubLinks(hubDir, desiredMap);
 
@@ -1236,16 +1278,17 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 manifestPath,
                 MonocleWorkspaceSync.MiniJson.Serialize(manifestObj, pretty: true) + "\n");
 
-            return hubSettingsChanged || hubMarkerChanged || prunedAny || linksChanged || manifestChanged;
+            return hubSettingsChanged || hubMarkerChanged || hubRoslynPinChanged || prunedAny || linksChanged || manifestChanged;
         }
 
         private static Dictionary<string, object> BuildZedUpmHubSettingsObject(bool enforceReadOnlyPackages)
         {
-            var exclusions = new List<object>(BaseFileScanExclusions.Length + 1);
+            var exclusions = new List<object>(BaseFileScanExclusions.Length + 2);
             foreach (string pattern in BaseFileScanExclusions)
             {
                 exclusions.Add(pattern);
             }
+            exclusions.Add("**/.vscode/**");
             exclusions.Add("...");
 
             var root = new Dictionary<string, object>
@@ -1319,7 +1362,9 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             foreach (string entryPath in entries)
             {
                 string leaf = Path.GetFileName(entryPath);
-                if (string.IsNullOrEmpty(leaf) || string.Equals(leaf, ".zed", StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(leaf) ||
+                    string.Equals(leaf, ".zed", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(leaf, ".vscode", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }

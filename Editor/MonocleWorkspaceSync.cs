@@ -369,6 +369,7 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             string projectRoot = GetProjectRoot();
+            MonocleStyleSync.PurgeStaleMsBuildDesignTimeCaches(projectRoot);
             SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: false);
             MonocleProjectStateInspector.RecordCsprojSynced(projectRoot, config);
             SyncWorkspace(silent: silent, slnPathOverride: null, slnContentOverride: null);
@@ -865,6 +866,9 @@ namespace MoritzWundke.Monocle.Editor
             bool includeUnityCliMcp = config.enableAgentIntegration &&
                                       config.autoConfigureMcp &&
                                       MonocleAgentSync.ShouldIncludeUnityCliMcp(config, packages);
+            List<MonocleStyleSync.DiscoveredStylePack> discoveredPacks =
+                MonocleStyleSync.DiscoverUpmStylePacks(packages, config.styleGuide);
+            bool styleGuideActive = MonocleStyleSync.IsStyleGuideActive(config.styleGuide, discoveredPacks);
 
             var syncContext = new MonocleSyncContext(
                 target: MonocleIdeRouter.CurrentTarget,
@@ -884,11 +888,13 @@ namespace MoritzWundke.Monocle.Editor
                 upmIndexRelativePath: UpmIndexRelativePath,
                 mountedPackages: mountedPackages,
                 gitRepositories: sortedGitRepos,
-                showLibraryFolder: config.showLibraryFolder);
+                showLibraryFolder: config.showLibraryFolder,
+                enableUnityRoslynAnalyzers: config.enableUnityRoslynAnalyzers,
+                styleGuideActive: styleGuideActive);
 
             bool workspaceChanged = MonocleIdeRouter.RequestSyncBackendWithContext(syncContext, out string ideSummary);
 
-            // 4. Sync Style Guides & Universal Agent Environment
+            // 4. Sync Style Guides, Unity-Compiler .csproj Normalization & Universal Agent Environment
             try
             {
                 MonocleStyleSync.SyncStyleGuideFromWorkspaceSync(
@@ -898,6 +904,20 @@ namespace MoritzWundke.Monocle.Editor
                     allAssemblyEntries,
                     slnFileName,
                     silent: silent);
+
+                if (!string.IsNullOrEmpty(slnText))
+                {
+                    int upgradedCsprojs = MonocleStyleSync.UpgradeExistingSolutionCsprojFiles(
+                        projectRoot,
+                        config,
+                        slnFileName,
+                        slnText);
+                    if (upgradedCsprojs > 0)
+                    {
+                        workspaceChanged = true;
+                        MonocleProjectStateInspector.RecordCsprojSynced(projectRoot, config);
+                    }
+                }
             }
             catch (Exception ex)
             {
