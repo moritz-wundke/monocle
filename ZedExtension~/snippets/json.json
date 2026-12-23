@@ -1,0 +1,76 @@
+{
+  "Unity Runtime Assembly Definition (.asmdef)": {
+    "prefix": "asmdef-runtime",
+    "body": [
+      "{",
+      "    \"name\": \"${1:Studio.Feature}\",",
+      "    \"rootNamespace\": \"${1:Studio.Feature}\",",
+      "    \"references\": [$2],",
+      "    \"includePlatforms\": [],",
+      "    \"excludePlatforms\": [],",
+      "    \"allowUnsafeCode\": false,",
+      "    \"overrideReferences\": false,",
+      "    \"precompiledReferences\": [],",
+      "    \"autoReferenced\": true,",
+      "    \"defineConstraints\": [],",
+      "    \"versionDefines\": [],",
+      "    \"noEngineReferences\": false",
+      "}"
+    ],
+    "description": "Unity Runtime .asmdef template"
+  },
+  "Unity Editor Assembly Definition (.asmdef)": {
+    "prefix": "asmdef-editor",
+    "body": [
+      "{",
+      "    \"name\": \"${1:Studio.Feature}.Editor\",",
+      "    \"rootNamespace\": \"${1:Studio.Feature}.Editor\",",
+      "    \"references\": [",
+      "        \"${1:Studio.Feature}\"$2",
+      "    ],",
+      "    \"includePlatforms\": [",
+      "        \"Editor\"",
+      "    ],",
+      "    \"excludePlatforms\": [],",
+      "    \"allowUnsafeCode\": false,",
+      "    \"overrideReferences\": false,",
+      "    \"precompiledReferences\": [],",
+      "    \"autoReferenced\": true,",
+      "    \"defineConstraints\": [],",
+      "    \"versionDefines\": [],",
+      "    \"noEngineReferences\": false",
+      "}"
+    ],
+    "description": "Unity Editor-only .asmdef template"
+  },
+  "Unity EditMode Test Assembly Definition (.asmdef)": {
+    "prefix": "asmdef-editmode-tests",
+    "body": [
+      "{",
+      "    \"name\": \"${1:Studio.Feature}.Editor.Tests\",",
+      "    \"rootNamespace\": \"${1:Studio.Feature}.Tests\",",
+      "    \"references\": [",
+      "        \"${1:Studio.Feature}\",",
+      "        \"UnityEngine.TestRunner\",",
+      "        \"UnityEditor.TestRunner\"",
+      "    ],",
+      "    \"includePlatforms\": [",
+      "        \"Editor\"",
+      "    ],",
+      "    \"excludePlatforms\": [],",
+      "    \"allowUnsafeCode\": false,",
+      "    \"overrideReferences\": true,",
+      "    \"precompiledReferences\": [",
+      "        \"nunit.framework.dll\"",
+      "    ],",
+      "    \"autoReferenced\": false,",
+      "    \"defineConstraints\": [",
+      "        \"UNITY_INCLUDE_TESTS\"",
+      "    ],",
+      "    \"versionDefines\": [],",
+      "    \"noEngineReferences\": false",
+      "}"
+    ],
+    "description": "Unity EditMode NUnit test .asmdef template"
+  }
+}

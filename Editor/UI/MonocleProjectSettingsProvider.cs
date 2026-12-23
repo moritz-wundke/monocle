@@ -2053,6 +2053,16 @@ namespace MoritzWundke.Monocle.Editor
                         ShowFeedback("Packaged and installed companion VSIX across all detected VS Code-compatible editors.", HelpBoxMessageType.Info);
                         break;
 
+                    case MonocleProjectStateInspector.ActionRevealZedExtension:
+                        MonocleWorkspaceSync.SyncZedSupportingBundles(projectRoot);
+                        MonocleIdeRouter.CurrentBackend?.InstallOrUpdateExtension(MonocleIdeRouter.CurrentTarget, projectRoot);
+                        string zedExtPath = Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir);
+                        RefreshState(forceReloadConfig: false);
+                        ShowFeedback(
+                            $"Copied '{zedExtPath}' to clipboard and revealed in Finder/Explorer. In Zed, run 'zed: install dev extension' and select that folder, then click 'Sync Workspace Now'.",
+                            HelpBoxMessageType.Info);
+                        break;
+
                     case MonocleProjectStateInspector.ActionInstallAnalyzers:
                         ShowFeedback("Downloading Microsoft.Unity.Analyzers from NuGet in background...", HelpBoxMessageType.Info);
                         MonocleWorkspaceSync.InstallUnityAnalyzersAsync((ok, verOrErr) =>

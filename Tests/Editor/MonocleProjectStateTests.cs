@@ -34,6 +34,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Directory.CreateDirectory(_fakeHome);
             Directory.CreateDirectory(_fakeExtSource);
             MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = Path.Combine(baseTemp, "ZedWorkspaces");
+            MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = Path.Combine(baseTemp, "ZedExtensions");
 
             File.WriteAllText(
                 Path.Combine(_projectRoot, "Packages", "manifest.json"),

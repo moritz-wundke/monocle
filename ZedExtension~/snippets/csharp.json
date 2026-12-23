@@ -1,0 +1,128 @@
+{
+  "Unity MonoBehaviour": {
+    "prefix": "monobehaviour",
+    "body": [
+      "using UnityEngine;",
+      "",
+      "public sealed class ${1:NewBehaviour} : MonoBehaviour",
+      "{",
+      "    private void Awake()",
+      "    {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Create a Unity MonoBehaviour component class"
+  },
+  "Unity ScriptableObject": {
+    "prefix": "scriptableobject",
+    "body": [
+      "using UnityEngine;",
+      "",
+      "[CreateAssetMenu(fileName = \"${1:NewData}\", menuName = \"${2:Game}/${1:NewData}\")]",
+      "public sealed class ${1:NewData} : ScriptableObject",
+      "{",
+      "    [SerializeField] private ${3:int} ${4:value};",
+      "    $0",
+      "}"
+    ],
+    "description": "Create a Unity ScriptableObject asset class with [CreateAssetMenu]"
+  },
+  "Unity SerializeField": {
+    "prefix": "sfield",
+    "body": [
+      "[SerializeField] private ${1:GameObject} ${2:target};$0"
+    ],
+    "description": "Private Unity [SerializeField] field"
+  },
+  "Unity FormerlySerializedAs Field": {
+    "prefix": "formerly",
+    "body": [
+      "[FormerlySerializedAs(\"${1:oldFieldName}\")]",
+      "[SerializeField] private ${2:int} ${3:newFieldName};$0"
+    ],
+    "description": "Unity serialized field with [FormerlySerializedAs] migration attribute"
+  },
+  "Unity EditMode Test Fixture": {
+    "prefix": "editmodetest",
+    "body": [
+      "using NUnit.Framework;",
+      "",
+      "[TestFixture]",
+      "public sealed class ${1:FeatureTests}",
+      "{",
+      "    [Test]",
+      "    public void ${2:Method_State_ExpectedBehavior}()",
+      "    {",
+      "        $0",
+      "        Assert.Pass();",
+      "    }",
+      "}"
+    ],
+    "description": "Create a Unity NUnit EditMode [TestFixture] class"
+  },
+  "Unity PlayMode UnityTest": {
+    "prefix": "playmodetest",
+    "body": [
+      "using System.Collections;",
+      "using NUnit.Framework;",
+      "using UnityEngine.TestTools;",
+      "",
+      "public sealed class ${1:PlayModeTests}",
+      "{",
+      "    [UnityTest]",
+      "    public IEnumerator ${2:Scenario_YieldsFrame_Passes}()",
+      "    {",
+      "        yield return null;",
+      "        $0",
+      "        Assert.Pass();",
+      "    }",
+      "}"
+    ],
+    "description": "Create a Unity PlayMode [UnityTest] coroutine test fixture"
+  },
+  "Unity EditorWindow (UI Toolkit)": {
+    "prefix": "editorwindow",
+    "body": [
+      "using UnityEditor;",
+      "using UnityEngine;",
+      "using UnityEngine.UIElements;",
+      "",
+      "public sealed class ${1:CustomToolWindow} : EditorWindow",
+      "{",
+      "    [MenuItem(\"Tools/${2:Custom Tool}\")]",
+      "    public static void ShowWindow()",
+      "    {",
+      "        var window = GetWindow<${1:CustomToolWindow}>();",
+      "        window.titleContent = new GUIContent(\"${2:Custom Tool}\");",
+      "    }",
+      "",
+      "    public void CreateGUI()",
+      "    {",
+      "        rootVisualElement.Add(new Label(\"${2:Custom Tool}\"));",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Create a Unity UI Toolkit EditorWindow"
+  },
+  "Unity CustomEditor Inspector": {
+    "prefix": "customeditor",
+    "body": [
+      "using UnityEditor;",
+      "",
+      "[CustomEditor(typeof(${1:TargetComponent}))]",
+      "public sealed class ${1:TargetComponent}Editor : Editor",
+      "{",
+      "    public override void OnInspectorGUI()",
+      "    {",
+      "        serializedObject.Update();",
+      "        DrawDefaultInspector();",
+      "        $0",
+      "        serializedObject.ApplyModifiedProperties();",
+      "    }",
+      "}"
+    ],
+    "description": "Create a Unity [CustomEditor] Inspector class"
+  }
+}

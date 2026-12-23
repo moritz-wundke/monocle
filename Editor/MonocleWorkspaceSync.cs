@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,8 +26,11 @@ namespace MoritzWundke.Monocle.Editor
         internal const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
         internal const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
         internal const string SyncStateRelativePath = "Library/Monocle/sync-state.json";
+        internal const string ZedExtensionBundleRelativeDir = "Library/Monocle/zed-extension";
+        internal const string SchemasRelativeDir = "Library/Monocle/schemas";
         internal const string ZedUpmPackagesHubFolderName = "UPM Packages";
         internal static string ZedWorkspacesBaseDirOverrideForTesting;
+        internal static string ZedExtensionsDirOverrideForTesting;
         private const string FallbackAnalyzerVersion = "1.22.0";
 
         // Heavy generated/binary Unity Library subdirectories excluded from IDE file trees, search, and watchers
@@ -2095,15 +2099,207 @@ namespace MoritzWundke.Monocle.Editor
 
         internal static string ResolveMonocleExtensionSourceDir(string projectRoot)
         {
-            UnityEditor.PackageManager.PackageInfo monoclePkg = UnityEditor.PackageManager.PackageInfo
-                .GetAllRegisteredPackages()
-                .FirstOrDefault(p => p.name == "com.moritzwundke.monocle");
+            return ResolveMonoclePackageSubdirectory(projectRoot, "VSCodeExtension~");
+        }
 
-            string extSourceDir = monoclePkg != null && !string.IsNullOrEmpty(monoclePkg.resolvedPath)
-                ? Path.Combine(monoclePkg.resolvedPath, "VSCodeExtension~")
-                : Path.Combine(projectRoot, "Packages", "com.moritzwundke.monocle", "VSCodeExtension~");
+        internal static string ResolveMonocleZedExtensionSourceDir(string projectRoot)
+        {
+            return ResolveMonoclePackageSubdirectory(projectRoot, "ZedExtension~");
+        }
 
-            return Directory.Exists(extSourceDir) ? NormalizePath(extSourceDir) : null;
+        private static string ResolveMonoclePackageSubdirectory(string projectRoot, string folderName)
+        {
+            UnityEditor.PackageManager.PackageInfo monoclePkg = null;
+            try
+            {
+                monoclePkg = GetRegisteredPackagesNoInline()
+                    .FirstOrDefault(p => p.name == "com.moritzwundke.monocle");
+            }
+            catch
+            {
+                // Headless .NET test host fallback outside native Unity C++ runtime
+            }
+
+            string candidate = monoclePkg != null && !string.IsNullOrEmpty(monoclePkg.resolvedPath)
+                ? Path.Combine(monoclePkg.resolvedPath, folderName)
+                : Path.Combine(projectRoot, "Packages", "com.moritzwundke.monocle", folderName);
+
+            return Directory.Exists(candidate) ? NormalizePath(candidate) : null;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static UnityEditor.PackageManager.PackageInfo[] GetRegisteredPackagesNoInline() =>
+            UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+
+        internal static string GetZedInstalledExtensionsDirectory(string userHomeOverride = null)
+        {
+            if (!string.IsNullOrWhiteSpace(ZedExtensionsDirOverrideForTesting))
+            {
+                return NormalizePath(ZedExtensionsDirOverrideForTesting);
+            }
+
+            string home = !string.IsNullOrWhiteSpace(userHomeOverride)
+                ? userHomeOverride
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            if (IsMacOS)
+            {
+                return Path.Combine(home, "Library", "Application Support", "Zed", "extensions", "installed");
+            }
+
+            if (IsWindows)
+            {
+                string localApp = !string.IsNullOrWhiteSpace(userHomeOverride)
+                    ? Path.Combine(home, "AppData", "Local")
+                    : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(localApp))
+                {
+                    localApp = Path.Combine(home, "AppData", "Local");
+                }
+                return Path.Combine(localApp, "Zed", "extensions", "installed");
+            }
+
+            string xdgData = string.IsNullOrWhiteSpace(userHomeOverride)
+                ? Environment.GetEnvironmentVariable("XDG_DATA_HOME")
+                : null;
+            string dataRoot = !string.IsNullOrWhiteSpace(xdgData)
+                ? xdgData
+                : Path.Combine(home, ".local", "share");
+            return Path.Combine(dataRoot, "zed", "extensions", "installed");
+        }
+
+        internal static bool IsMonocleZedExtensionInstalled(out string installedVersion, string userHomeOverride = null)
+        {
+            installedVersion = null;
+            try
+            {
+                string installedRoot = GetZedInstalledExtensionsDirectory(userHomeOverride);
+                string manifestToml = Path.Combine(installedRoot, "monocle-unity", "extension.toml");
+                if (!File.Exists(manifestToml))
+                {
+                    return false;
+                }
+
+                foreach (string rawLine in File.ReadAllLines(manifestToml, Encoding.UTF8))
+                {
+                    string line = rawLine.Trim();
+                    if (!line.StartsWith("version", StringComparison.Ordinal)) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq < 0) continue;
+                    string ver = line.Substring(eq + 1).Trim().Trim('"', '\'').Trim();
+                    if (!string.IsNullOrEmpty(ver))
+                    {
+                        installedVersion = ver;
+                        break;
+                    }
+                }
+
+                installedVersion ??= "0.8.0";
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static bool SyncZedSupportingBundles(string projectRoot)
+        {
+            if (string.IsNullOrWhiteSpace(projectRoot)) return false;
+            bool anyChanged = false;
+
+            // 1. Sync VSCodeExtension~/schemas/*.schema.json -> Library/Monocle/schemas/
+            //    and VSCodeExtension~/monocle-lsp.js + monocle-mcp.js + src/ -> Library/Monocle/mcp/
+            string vsExtSrc = ResolveMonocleExtensionSourceDir(projectRoot);
+            if (!string.IsNullOrEmpty(vsExtSrc) && Directory.Exists(vsExtSrc))
+            {
+                string srcSchemas = Path.Combine(vsExtSrc, "schemas");
+                if (Directory.Exists(srcSchemas))
+                {
+                    anyChanged |= SyncDirectoryTreeFiltered(
+                        srcSchemas,
+                        Path.Combine(projectRoot, SchemasRelativeDir));
+                }
+
+                string mcpDestDir = Path.Combine(projectRoot, "Library", "Monocle", "mcp");
+                Directory.CreateDirectory(mcpDestDir);
+                foreach (string entryScript in new[] { "monocle-mcp.js", "monocle-lsp.js" })
+                {
+                    string srcScript = Path.Combine(vsExtSrc, entryScript);
+                    if (File.Exists(srcScript))
+                    {
+                        anyChanged |= CopyBinaryFileIfChanged(srcScript, Path.Combine(mcpDestDir, entryScript));
+                    }
+                }
+
+                string srcJsModules = Path.Combine(vsExtSrc, "src");
+                if (Directory.Exists(srcJsModules))
+                {
+                    anyChanged |= SyncDirectoryTreeFiltered(srcJsModules, Path.Combine(mcpDestDir, "src"));
+                }
+            }
+
+            // 2. Sync ZedExtension~/ -> Library/Monocle/zed-extension/ (clean non-'~' folder for `zed: install dev extension`)
+            string zedExtSrc = ResolveMonocleZedExtensionSourceDir(projectRoot);
+            if (!string.IsNullOrEmpty(zedExtSrc) && Directory.Exists(zedExtSrc))
+            {
+                anyChanged |= SyncDirectoryTreeFiltered(
+                    zedExtSrc,
+                    Path.Combine(projectRoot, ZedExtensionBundleRelativeDir),
+                    skipFolderNames: new[] { "target", ".git" });
+            }
+
+            return anyChanged;
+        }
+
+        private static bool SyncDirectoryTreeFiltered(
+            string sourceDir,
+            string destDir,
+            string[] skipFolderNames = null)
+        {
+            if (!Directory.Exists(sourceDir)) return false;
+            bool changed = false;
+            Directory.CreateDirectory(destDir);
+
+            foreach (string srcFile in Directory.GetFiles(sourceDir))
+            {
+                if (srcFile.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) continue;
+                string fileName = Path.GetFileName(srcFile);
+                if (fileName == ".DS_Store") continue;
+                changed |= CopyBinaryFileIfChanged(srcFile, Path.Combine(destDir, fileName));
+            }
+
+            foreach (string srcSubDir in Directory.GetDirectories(sourceDir))
+            {
+                string dirName = Path.GetFileName(srcSubDir);
+                if (string.IsNullOrEmpty(dirName)) continue;
+                if (skipFolderNames != null &&
+                    skipFolderNames.Any(s => string.Equals(s, dirName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+                changed |= SyncDirectoryTreeFiltered(srcSubDir, Path.Combine(destDir, dirName), skipFolderNames);
+            }
+
+            return changed;
+        }
+
+        private static bool CopyBinaryFileIfChanged(string srcPath, string destPath)
+        {
+            byte[] srcBytes = File.ReadAllBytes(srcPath);
+            if (File.Exists(destPath))
+            {
+                byte[] existingBytes = File.ReadAllBytes(destPath);
+                if (srcBytes.Length == existingBytes.Length && srcBytes.SequenceEqual(existingBytes))
+                {
+                    return false;
+                }
+            }
+
+            string parent = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            File.WriteAllBytes(destPath, srcBytes);
+            return true;
         }
 
         internal static string ResolveSolutionFileNameForRoot(string projectRoot) =>

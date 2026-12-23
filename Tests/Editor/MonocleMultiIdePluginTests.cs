@@ -15,15 +15,19 @@ namespace MoritzWundke.Monocle.Editor.Tests
     {
         private string _tempDir;
         private string _zedHubBaseDir;
+        private string _zedInstalledExtsDir;
 
         [SetUp]
         public void SetUp()
         {
             _tempDir = Path.Combine(Path.GetTempPath(), "monocle_ide_tests_" + Guid.NewGuid().ToString("N"));
             _zedHubBaseDir = Path.Combine(Path.GetTempPath(), "monocle_zed_hubs_" + Guid.NewGuid().ToString("N"));
+            _zedInstalledExtsDir = Path.Combine(Path.GetTempPath(), "monocle_zed_exts_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
             Directory.CreateDirectory(_zedHubBaseDir);
+            Directory.CreateDirectory(_zedInstalledExtsDir);
             MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = _zedHubBaseDir;
+            MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = _zedInstalledExtsDir;
         }
 
         [TearDown]
@@ -31,7 +35,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
         {
             MonocleCsprojGeneratorBridge.ResetForTesting();
             MonocleIdeRouter.ResetToProductionState();
-            foreach (string dir in new[] { _tempDir, _zedHubBaseDir })
+            foreach (string dir in new[] { _tempDir, _zedHubBaseDir, _zedInstalledExtsDir })
             {
                 if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
                 {
@@ -266,9 +270,46 @@ namespace MoritzWundke.Monocle.Editor.Tests
             var initOpts = (Dictionary<string, object>)roslyn["initialization_options"];
             Assert.AreEqual("SampleGame.slnx", initOpts["solution"]);
 
+            // Verify .asmdef / .asmref JSON file_types & json-language-server schemas
+            var fileTypes = (Dictionary<string, object>)settings["file_types"];
+            var jsonTypes = ((List<object>)fileTypes["JSON"]).Cast<string>().ToList();
+            CollectionAssert.Contains(jsonTypes, "*.asmdef");
+            CollectionAssert.Contains(jsonTypes, "*.asmref");
+
+            var jsonLsp = (Dictionary<string, object>)lsp["json-language-server"];
+            var schemas = (List<object>)((Dictionary<string, object>)((Dictionary<string, object>)jsonLsp["settings"])["json"])["schemas"];
+            Assert.AreEqual(5, schemas.Count);
+
+            // Before `monocle-unity` Zed extension is installed, `monocle-unity-lsp` must NOT be added to language_servers
+            var csharpServersBefore = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)settings["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
+            CollectionAssert.DoesNotContain(csharpServersBefore, "monocle-unity-lsp");
+
+            // Simulate installing `monocle-unity` in Zed -> next sync automatically activates `monocle-unity-lsp` on CSharp & JSON
+            Directory.CreateDirectory(Path.Combine(_zedInstalledExtsDir, "monocle-unity"));
+            File.WriteAllText(
+                Path.Combine(_zedInstalledExtsDir, "monocle-unity", "extension.toml"),
+                "id = \"monocle-unity\"\nversion = \"0.8.0\"\n",
+                Encoding.UTF8);
+            Assert.IsTrue(ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out _, out _));
+
+            Dictionary<string, object> settingsWithExt = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(zedDir, "settings.json"));
+            var csharpServersAfter = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)settingsWithExt["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
+            var jsonServersAfter = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)settingsWithExt["languages"])["JSON"])["language_servers"]).Cast<string>().ToList();
+            CollectionAssert.Contains(csharpServersAfter, "roslyn");
+            CollectionAssert.Contains(csharpServersAfter, "monocle-unity-lsp");
+            CollectionAssert.Contains(jsonServersAfter, "json-language-server");
+            CollectionAssert.Contains(jsonServersAfter, "monocle-unity-lsp");
+
+            Dictionary<string, object> hubMarker = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(hubDir, ".zed", "monocle-project.json"));
+            Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(_tempDir), hubMarker["projectRoot"]);
+
             List<object> tasks = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(zedDir, "tasks.json"));
             Assert.AreEqual("Custom User Build", ((Dictionary<string, object>)tasks[0])["label"]);
-            Assert.IsTrue(tasks.Count >= 9);
+            Assert.AreEqual(14, tasks.Count); // 1 custom user task + 13 [Monocle] Unity tasks
+            var cursorTestTask = tasks.Cast<Dictionary<string, object>>().First(t => (string)t["label"] == "[Monocle] Run Unity Test Under Cursor");
+            var cursorTestTags = ((List<object>)cursorTestTask["tags"]).Cast<string>().ToList();
+            CollectionAssert.Contains(cursorTestTags, "unity-test");
+            Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Unity: Play / Stop"));
 
             List<object> debugConfigs = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(zedDir, "debug.json"));
             Assert.AreEqual(1, debugConfigs.Count);

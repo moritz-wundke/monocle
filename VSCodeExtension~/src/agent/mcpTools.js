@@ -29,7 +29,10 @@ const {
 const { YamlUsageIndex } = require('../yaml/yamlUsageIndex');
 const { parseCSharpUnityDocument } = require('../csharp/csharpAnalyzer');
 const { resolveUnityPathToFsPath } = require('../console/stackTraceParser');
-const { indexWorkspaceTestSources } = require('../testing/testSourceLocator');
+const {
+  parseCSharpTestFile,
+  indexWorkspaceTestSources
+} = require('../testing/testSourceLocator');
 const {
   OPENUPM_REGISTRY_NAME,
   OPENUPM_REGISTRY_URL,
@@ -362,6 +365,21 @@ class MonocleMcpRuntime {
               type: 'array',
               items: { type: 'string' },
               description: 'Filter execution to NUnit [Category] names.'
+            },
+            scriptPath: {
+              type: 'string',
+              description:
+                'Optional C# test script path (relative to project root or absolute, e.g. $ZED_FILE). Automatically detects EditMode vs PlayMode from the enclosing .asmdef and scopes execution to test fixtures/methods in that script.'
+            },
+            symbolName: {
+              type: 'string',
+              description:
+                'Optional C# test method or fixture class name under cursor (e.g. $ZED_SYMBOL) to run a single test or fixture.'
+            },
+            line: {
+              type: ['number', 'string'],
+              description:
+                'Optional 1-based cursor line number (e.g. $ZED_ROW) used to resolve the enclosing [Test]/[UnityTest] method or [TestFixture] class when symbolName is inside a method body.'
             },
             timeoutMs: {
               type: 'number',
@@ -1247,14 +1265,42 @@ class MonocleMcpRuntime {
   async _toolRunTests(args) {
     const root = this.requireProjectRoot();
     this.loadIndexes(root);
+
+    const targeted = resolveTargetedTestFilter({
+      root,
+      asmdefIndex: this._asmdefIndex,
+      scriptPath: args.scriptPath,
+      symbolName: args.symbolName,
+      line: args.line,
+      explicitTestMode: args.testMode
+    });
+
+    const effectiveTestMode =
+      args.testMode || (targeted && targeted.testMode) || 'EditMode';
+    const effectiveTestNames = Array.isArray(args.testNames)
+      ? args.testNames
+      : targeted && targeted.testNames
+        ? targeted.testNames
+        : undefined;
+    const effectiveGroupNames = Array.isArray(args.groupNames)
+      ? args.groupNames
+      : targeted && targeted.groupNames
+        ? targeted.groupNames
+        : undefined;
+    const effectiveAssemblyNames = Array.isArray(args.assemblyNames)
+      ? args.assemblyNames
+      : targeted && targeted.assemblyNames
+        ? targeted.assemblyNames
+        : undefined;
+
     const connected = await this.ensureBridgeConnected();
 
     if (!connected) {
       const sourceIndex = indexWorkspaceTestSources(this._asmdefIndex);
       const fixtures = [];
-      for (const fixture of sourceIndex.fixturesByFullType.values()) {
+      for (const [fullTypeName, fixture] of sourceIndex.fixturesByFullType.entries()) {
         fixtures.push({
-          fullTypeName: fixture.fullTypeName,
+          fullTypeName,
           fsPath: fixture.fsPath,
           methods: Array.from(fixture.methodsByName.keys())
         });
@@ -1262,6 +1308,13 @@ class MonocleMcpRuntime {
       return {
         connected: false,
         mode: 'OfflineStaticDiscovery',
+        resolvedTarget: targeted || null,
+        resolvedFilter: {
+          testMode: effectiveTestMode,
+          testNames: effectiveTestNames,
+          groupNames: effectiveGroupNames,
+          assemblyNames: effectiveAssemblyNames
+        },
         note: args.discoverOnly
           ? 'Unity Editor is offline; returning static C# [Test]/[UnityTest] source discovery.'
           : 'Unity Editor is offline; open Unity (or run `unity test` via Unity CLI) to execute NUnit tests.',
@@ -1276,10 +1329,10 @@ class MonocleMcpRuntime {
 
     const timeoutMs = Math.max(5000, Math.min(600000, Number(args.timeoutMs) || 120000));
     const filterParams = {
-      testMode: args.testMode || 'EditMode',
-      testNames: Array.isArray(args.testNames) ? args.testNames : undefined,
-      groupNames: Array.isArray(args.groupNames) ? args.groupNames : undefined,
-      assemblyNames: Array.isArray(args.assemblyNames) ? args.assemblyNames : undefined,
+      testMode: effectiveTestMode,
+      testNames: effectiveTestNames,
+      groupNames: effectiveGroupNames,
+      assemblyNames: effectiveAssemblyNames,
       categoryNames: Array.isArray(args.categoryNames) ? args.categoryNames : undefined
     };
 
@@ -1709,7 +1762,273 @@ class MonocleMcpRuntime {
   }
 }
 
+function escapeNUnitFilterRegex(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function inferTestModeFromEnclosingAsmdef(absScriptPath, asmdefIndex, fixtures) {
+  if (asmdefIndex) {
+    let bestAsm = null;
+    for (const asm of asmdefIndex.getAllAssemblies()) {
+      if (!asm || !asm.dirPath) continue;
+      if (isPathInside(absScriptPath, asm.dirPath)) {
+        if (!bestAsm || asm.dirPath.length > bestAsm.dirPath.length) {
+          bestAsm = asm;
+        }
+      }
+    }
+    if (bestAsm) {
+      if (bestAsm.kind === 'test-playmode') return 'PlayMode';
+      if (bestAsm.kind === 'test-editmode' || bestAsm.kind === 'editor') return 'EditMode';
+    }
+  }
+
+  // Fallback: walk up parent directories on disk for an enclosing *.asmdef
+  let currentDir = path.dirname(absScriptPath);
+  for (let depth = 0; depth < 8 && currentDir; depth++) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      break;
+    }
+    const asmFile = entries.find(
+      (e) => e.isFile() && e.name.toLowerCase().endsWith('.asmdef')
+    );
+    if (asmFile) {
+      const asmJson = readJsonSafe(path.join(currentDir, asmFile.name)) || {};
+      const platforms = Array.isArray(asmJson.includePlatforms)
+        ? asmJson.includePlatforms
+        : [];
+      const isEditorOnly =
+        platforms.length === 1 && String(platforms[0]).toLowerCase() === 'editor';
+      return isEditorOnly ? 'EditMode' : 'PlayMode';
+    }
+    const parent = path.dirname(currentDir);
+    if (!parent || parent === currentDir) break;
+    currentDir = parent;
+  }
+
+  if (
+    Array.isArray(fixtures) &&
+    fixtures.some((f) => (f.methods || []).some((m) => m.attr === 'UnityTest'))
+  ) {
+    return 'PlayMode';
+  }
+
+  return 'EditMode';
+}
+
+/**
+ * Resolve `scriptPath`, `symbolName` (e.g. `$ZED_SYMBOL`), and optional 1-based `line` (e.g. `$ZED_ROW`)
+ * into an exact Unity TestRunnerApi `testMode` + `testNames` / `groupNames` filter.
+ */
+function resolveTargetedTestFilter({
+  root,
+  asmdefIndex,
+  scriptPath,
+  symbolName,
+  line,
+  explicitTestMode
+}) {
+  const rawScript = typeof scriptPath === 'string' ? scriptPath.trim() : '';
+  const rawSymbol = typeof symbolName === 'string' ? symbolName.trim() : '';
+  const parsedLine1Based =
+    line !== undefined && line !== null && String(line).trim() !== '' && !Number.isNaN(Number(line))
+      ? Math.max(1, Math.trunc(Number(line)))
+      : null;
+
+  if (!rawScript && !rawSymbol) {
+    return null;
+  }
+
+  // Ignore unexpanded editor placeholder strings like "$ZED_SYMBOL" or "$ZED_FILE"
+  const cleanScript = rawScript.startsWith('$ZED_') ? '' : rawScript;
+  const cleanSymbol = rawSymbol.startsWith('$ZED_')
+    ? ''
+    : rawSymbol.replace(/\(.*\)$/, '').trim();
+
+  let absScript = '';
+  if (cleanScript) {
+    const candidate = path.isAbsolute(cleanScript)
+      ? cleanScript
+      : path.resolve(root, cleanScript);
+    if (fs.existsSync(candidate)) {
+      try {
+        // Resolve symlinks (e.g. files opened through Zed's `UPM Packages` hub) back to canonical UPM path
+        absScript = normalizeFsPath(fs.realpathSync(candidate));
+      } catch {
+        absScript = normalizeFsPath(candidate);
+      }
+    }
+  }
+
+  if (!absScript) {
+    if (!cleanSymbol) return null;
+    const sourceIndex = indexWorkspaceTestSources(asmdefIndex);
+    for (const group of sourceIndex.assembliesWithTests) {
+      for (const fix of group.fixtures) {
+        if (fix.className === cleanSymbol || fix.fullTypeName === cleanSymbol) {
+          return {
+            scope: 'fixture',
+            targetName: fix.fullTypeName,
+            testMode: explicitTestMode || group.testMode,
+            groupNames: [`^${escapeNUnitFilterRegex(fix.fullTypeName)}(\\.|\\+|$)`]
+          };
+        }
+        const matchedMethod = fix.methods.find(
+          (m) =>
+            m.name === cleanSymbol ||
+            m.fullName === cleanSymbol ||
+            `${fix.className}.${m.name}` === cleanSymbol
+        );
+        if (matchedMethod) {
+          const isParameterized =
+            matchedMethod.attr === 'TestCase' || matchedMethod.attr === 'TestCaseSource';
+          return {
+            scope: 'method',
+            targetName: matchedMethod.fullName,
+            testMode: explicitTestMode || group.testMode,
+            ...(isParameterized
+              ? { groupNames: [`^${escapeNUnitFilterRegex(matchedMethod.fullName)}(\\(.*\\))?$`] }
+              : { testNames: [matchedMethod.fullName] })
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  const fixtures = parseCSharpTestFile(absScript);
+  const detectedMode =
+    explicitTestMode || inferTestModeFromEnclosingAsmdef(absScript, asmdefIndex, fixtures);
+
+  if (fixtures.length === 0) {
+    return {
+      scope: 'empty-script',
+      scriptPath: absScript,
+      testMode: detectedMode
+    };
+  }
+
+  const simpleSymbol = cleanSymbol ? cleanSymbol.split('.').pop() : '';
+
+  // 1. Direct symbol match against a [Test] / [TestCase] / [UnityTest] method
+  if (cleanSymbol) {
+    for (const fix of fixtures) {
+      const m = fix.methods.find(
+        (item) =>
+          item.name === simpleSymbol ||
+          item.fullName === cleanSymbol ||
+          `${fix.className}.${item.name}` === cleanSymbol
+      );
+      if (m) {
+        const isParameterized = m.attr === 'TestCase' || m.attr === 'TestCaseSource';
+        return {
+          scope: 'method',
+          scriptPath: absScript,
+          targetName: m.fullName,
+          testMode: detectedMode,
+          ...(isParameterized
+            ? { groupNames: [`^${escapeNUnitFilterRegex(m.fullName)}(\\(.*\\))?$`] }
+            : { testNames: [m.fullName] })
+        };
+      }
+    }
+
+    // 2. Direct symbol match against a [TestFixture] class
+    for (const fix of fixtures) {
+      if (fix.className === simpleSymbol || fix.fullTypeName === cleanSymbol) {
+        return {
+          scope: 'fixture',
+          scriptPath: absScript,
+          targetName: fix.fullTypeName,
+          testMode: detectedMode,
+          groupNames: [`^${escapeNUnitFilterRegex(fix.fullTypeName)}(\\.|\\+|$)`]
+        };
+      }
+    }
+  }
+
+  // 3. Cursor line containment fallback (when cursor is inside a test method body, e.g. on an Assert statement)
+  if (parsedLine1Based !== null) {
+    const line0 = parsedLine1Based - 1;
+    let rawText = '';
+    try {
+      rawText = fs.readFileSync(absScript, 'utf8');
+    } catch {
+      rawText = '';
+    }
+    const parsedDoc = rawText ? parseCSharpUnityDocument(rawText) : null;
+
+    let bestFixture = null;
+    for (let i = 0; i < fixtures.length; i++) {
+      const fix = fixtures[i];
+      const nextFixLine = i + 1 < fixtures.length ? fixtures[i + 1].line : Number.MAX_SAFE_INTEGER;
+      const clsAst = parsedDoc
+        ? parsedDoc.classes.find((c) => c.fullName === fix.fullTypeName || c.name === fix.className)
+        : null;
+      const clsStart = clsAst && clsAst.attrStartLine >= 0 ? clsAst.attrStartLine : Math.max(0, fix.line - 2);
+      const clsEnd =
+        clsAst && clsAst.closeBraceLine >= 0 ? clsAst.closeBraceLine : nextFixLine - 1;
+      if (line0 >= clsStart && line0 <= clsEnd) {
+        bestFixture = fix;
+      }
+    }
+
+    if (bestFixture) {
+      // Find the test method in bestFixture whose declaration precedes or equals line0
+      let enclosingMethod = null;
+      for (let i = 0; i < bestFixture.methods.length; i++) {
+        const m = bestFixture.methods[i];
+        const methodStart = Math.max(0, m.line - 3);
+        const nextMethodStart =
+          i + 1 < bestFixture.methods.length
+            ? Math.max(m.line + 1, bestFixture.methods[i + 1].line - 2)
+            : Number.MAX_SAFE_INTEGER;
+        if (line0 >= methodStart && line0 < nextMethodStart && line0 >= m.line - 2) {
+          enclosingMethod = m;
+        }
+      }
+
+      if (enclosingMethod) {
+        const isParameterized =
+          enclosingMethod.attr === 'TestCase' || enclosingMethod.attr === 'TestCaseSource';
+        return {
+          scope: 'method',
+          scriptPath: absScript,
+          targetName: enclosingMethod.fullName,
+          testMode: detectedMode,
+          ...(isParameterized
+            ? { groupNames: [`^${escapeNUnitFilterRegex(enclosingMethod.fullName)}(\\(.*\\))?$`] }
+            : { testNames: [enclosingMethod.fullName] })
+        };
+      }
+
+      return {
+        scope: 'fixture',
+        scriptPath: absScript,
+        targetName: bestFixture.fullTypeName,
+        testMode: detectedMode,
+        groupNames: [`^${escapeNUnitFilterRegex(bestFixture.fullTypeName)}(\\.|\\+|$)`]
+      };
+    }
+  }
+
+  // 4. Whole-script execution: run all test fixtures declared in `absScript`
+  return {
+    scope: 'script',
+    scriptPath: absScript,
+    targetName: fixtures.map((f) => f.fullTypeName).join(', '),
+    testMode: detectedMode,
+    groupNames: fixtures.map(
+      (f) => `^${escapeNUnitFilterRegex(f.fullTypeName)}(\\.|\\+|$)`
+    )
+  };
+}
+
 module.exports = {
   resolveTargetUnityProjectRoot,
+  resolveTargetedTestFilter,
   MonocleMcpRuntime
 };

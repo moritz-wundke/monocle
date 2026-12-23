@@ -460,11 +460,24 @@ namespace MoritzWundke.Monocle.Editor
 
             CopyFileIfChanged(srcMcpEntry, Path.Combine(destRoot, "monocle-mcp.js"));
 
+            string srcLspEntry = Path.Combine(extSourceDir, "monocle-lsp.js");
+            if (File.Exists(srcLspEntry))
+            {
+                CopyFileIfChanged(srcLspEntry, Path.Combine(destRoot, "monocle-lsp.js"));
+            }
+
             string srcModulesDir = Path.Combine(extSourceDir, "src");
             string destModulesDir = Path.Combine(destRoot, "src");
             if (Directory.Exists(srcModulesDir))
             {
                 SyncDirectoryFiles(srcModulesDir, destModulesDir, skipMetaFiles: true);
+            }
+
+            string srcSchemasDir = Path.Combine(extSourceDir, "schemas");
+            string destSchemasDir = Path.Combine(projectRoot, "Library", "Monocle", "schemas");
+            if (Directory.Exists(srcSchemasDir))
+            {
+                SyncDirectoryFiles(srcSchemasDir, destSchemasDir, skipMetaFiles: true);
             }
 
             return true;

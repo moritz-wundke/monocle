@@ -217,6 +217,7 @@ namespace MoritzWundke.Monocle.Editor
         public const string ActionFixPackageCsprojFlags = "fix-package-csproj-flags";
         public const string ActionInstallVsix = "install-vsix";
         public const string ActionBroadcastVsix = "broadcast-vsix";
+        public const string ActionRevealZedExtension = "reveal-zed-extension";
         public const string ActionInstallAnalyzers = "install-analyzers";
         public const string ActionSyncStyleGuide = "sync-style-guide";
         public const string ActionConfigureAgents = "configure-agents";
@@ -404,7 +405,31 @@ namespace MoritzWundke.Monocle.Editor
             if (!isIdeEnabled || (backend.Capabilities & MonocleIdeCapabilities.VsixExtension) == 0)
             {
                 snapshot.ExtensionStatus = MonocleExtensionInstallStatus.NotApplicable;
-                if (isIdeEnabled)
+                if (isIdeEnabled && string.Equals(backend.Id, "zed", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool zedExtInstalled = MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(
+                        out string zedExtVer,
+                        opts.UserHomeDirectory);
+                    snapshot.InstalledExtensionVersion = zedExtVer;
+                    components.Add(zedExtInstalled
+                        ? new MonocleComponentStatus(
+                            "ide-extension",
+                            "Companion Zed Extension (monocle-unity)",
+                            $"Installed (v{zedExtVer} — monocle-unity-lsp & Snippets Active)",
+                            "Inline NUnit test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & Unity snippets enabled.",
+                            MonocleHealthLevel.Ready,
+                            ActionRevealZedExtension,
+                            "Reveal Source")
+                        : new MonocleComponentStatus(
+                            "ide-extension",
+                            "Companion Zed Extension (monocle-unity)",
+                            "Optional Dev Extension Ready (Library/Monocle/zed-extension)",
+                            "13 [Monocle] tasks, JSON schemas & MCP work natively; install 'monocle-unity' via Zed's 'zed: install dev extension' for inline test Code Actions, .asmdef GUID inlay hints, YAML usages & .meta rename sync.",
+                            MonocleHealthLevel.Ready,
+                            ActionRevealZedExtension,
+                            "Copy Path & Reveal"));
+                }
+                else if (isIdeEnabled)
                 {
                     components.Add(new MonocleComponentStatus(
                         "ide-extension",
@@ -1236,6 +1261,10 @@ namespace MoritzWundke.Monocle.Editor
             sb.Append("|roGuard=").Append(cfg.enforceReadOnlyPackages);
             sb.Append("|attach=").Append(cfg.injectUnityAttachLaunchConfig);
             sb.Append("|excl=").Append(string.Join(",", (cfg.excludedPackages ?? new List<string>()).Select(s => (s ?? string.Empty).Trim())));
+            if (string.Equals(backendId, "zed", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append("|zedExt=").Append(MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out _));
+            }
             sb.Append("|manifest=").Append(ComputeFileHashOrMissing(Path.Combine(projectRoot, "Packages", "manifest.json")));
             return ComputeShortSha256(sb.ToString());
         }
