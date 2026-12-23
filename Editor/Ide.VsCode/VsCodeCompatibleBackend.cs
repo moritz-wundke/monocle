@@ -39,6 +39,22 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             "grok"
         };
 
+        private static readonly string[] WholeLibraryExcludePatterns =
+        {
+            "Library/",
+            "library/",
+            "Library",
+            "library",
+            "[Ll]ibrary/",
+            "[Ll]ibrary",
+            "**/Library",
+            "**/Library/",
+            "**/library",
+            "**/library/",
+            "**/[Ll]ibrary",
+            "**/[Ll]ibrary/"
+        };
+
         public virtual string Id => "vscode-compatible";
         public virtual string DisplayName => "VS Code & Compatible Forks";
         public virtual int Priority => 50;
@@ -107,10 +123,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
 
             string projectName = Path.GetFileName(projectRoot);
             string workspacePath = Path.Combine(projectRoot, $"{projectName}.code-workspace");
-            if (!File.Exists(workspacePath))
-            {
-                MonocleIdeRouter.RequestSync(isManualSync: false);
-            }
+            MonocleIdeRouter.RequestSync(isManualSync: false);
 
             string cli = ResolveCliExecutable(target);
             if (string.IsNullOrWhiteSpace(cli))
@@ -308,7 +321,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             {
                 ConfigureReadOnlySettings(settings);
             }
-            ConfigureWorkspaceExcludeSettings(settings);
+            ConfigureWorkspaceExcludeSettings(settings, context.ShowLibraryFolder);
 
             // 3. Inject Unity Attach debugger configuration at workspace root if enabled and not already present
             if (context.InjectUnityAttachLaunchConfig)
@@ -317,7 +330,14 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             }
 
             string serializedWorkspace = MonocleWorkspaceSync.MiniJson.Serialize(rootObj, pretty: true) + "\n";
-            return MonocleWorkspaceSync.WriteTextIfChanged(workspacePath, serializedWorkspace);
+            bool workspaceChanged = MonocleWorkspaceSync.WriteTextIfChanged(workspacePath, serializedWorkspace);
+
+            // 4. Sync folder-level .vscode/settings.json when present on disk:
+            //    Unity's com.unity.ide.visualstudio / vstuc writes `"Library/": true` into .vscode/settings.json,
+            //    and in VS Code folder-level settings override .code-workspace settings.
+            bool folderSettingsChanged = SyncExistingDotVsCodeFolderLibraryVisibility(projectRoot, context.ShowLibraryFolder);
+
+            return workspaceChanged || folderSettingsChanged;
         }
 
         private static void ConfigureReadOnlySettings(Dictionary<string, object> settings)
@@ -351,7 +371,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             readonlyExclude["**/Packages/**"] = true;
         }
 
-        private static void ConfigureWorkspaceExcludeSettings(Dictionary<string, object> settings)
+        private static void ConfigureWorkspaceExcludeSettings(Dictionary<string, object> settings, bool showLibraryFolder)
         {
             if (!settings.TryGetValue("files.exclude", out object filesExcludeObj) ||
                 filesExcludeObj is not Dictionary<string, object> filesExclude)
@@ -364,6 +384,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             if (!filesExclude.ContainsKey("**/.DS_Store")) filesExclude["**/.DS_Store"] = true;
             if (!filesExclude.ContainsKey("**/node_modules")) filesExclude["**/node_modules"] = true;
             if (!filesExclude.ContainsKey("**/.docusaurus")) filesExclude["**/.docusaurus"] = true;
+            ApplyVsCodeFilesExcludeLibraryPolicy(filesExclude, showLibraryFolder);
 
             if (!settings.TryGetValue("search.exclude", out object searchExcludeObj) ||
                 searchExcludeObj is not Dictionary<string, object> searchExclude)
@@ -377,6 +398,105 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             if (!searchExclude.ContainsKey("**/.docusaurus")) searchExclude["**/.docusaurus"] = true;
             if (!searchExclude.ContainsKey("**/Documentation~/build")) searchExclude["**/Documentation~/build"] = true;
             if (!searchExclude.ContainsKey("**/package-lock.json")) searchExclude["**/package-lock.json"] = true;
+
+            if (!settings.TryGetValue("files.watcherExclude", out object watcherExcludeObj) ||
+                watcherExcludeObj is not Dictionary<string, object> watcherExclude)
+            {
+                watcherExclude = new Dictionary<string, object>();
+                settings["files.watcherExclude"] = watcherExclude;
+            }
+
+            if (showLibraryFolder)
+            {
+                searchExclude.Remove("**/Library");
+                searchExclude.Remove("Library/");
+                watcherExclude.Remove("**/Library/**");
+
+                foreach (string sub in MonocleWorkspaceSync.HeavyLibraryCacheSubfolders)
+                {
+                    searchExclude[$"**/Library/{sub}"] = true;
+                    watcherExclude[$"**/Library/{sub}/**"] = true;
+                }
+            }
+            else
+            {
+                foreach (string sub in MonocleWorkspaceSync.HeavyLibraryCacheSubfolders)
+                {
+                    searchExclude.Remove($"**/Library/{sub}");
+                    watcherExclude.Remove($"**/Library/{sub}/**");
+                }
+
+                searchExclude["**/Library"] = true;
+                watcherExclude["**/Library/**"] = true;
+            }
+        }
+
+        private static void ApplyVsCodeFilesExcludeLibraryPolicy(
+            Dictionary<string, object> filesExclude,
+            bool showLibraryFolder)
+        {
+            if (showLibraryFolder)
+            {
+                // Keep `"Library/": false` explicit so com.unity.ide.visualstudio / vstuc sees the key exists and does not re-inject true
+                filesExclude["Library/"] = false;
+                foreach (string pattern in WholeLibraryExcludePatterns)
+                {
+                    if (filesExclude.ContainsKey(pattern))
+                    {
+                        filesExclude[pattern] = false;
+                    }
+                }
+
+                foreach (string sub in MonocleWorkspaceSync.HeavyLibraryCacheSubfolders)
+                {
+                    filesExclude[$"**/Library/{sub}"] = true;
+                }
+            }
+            else
+            {
+                foreach (string sub in MonocleWorkspaceSync.HeavyLibraryCacheSubfolders)
+                {
+                    filesExclude.Remove($"**/Library/{sub}");
+                }
+
+                foreach (string pattern in WholeLibraryExcludePatterns)
+                {
+                    if (!string.Equals(pattern, "Library/", StringComparison.Ordinal) &&
+                        filesExclude.TryGetValue(pattern, out object val) &&
+                        val is bool b && !b)
+                    {
+                        filesExclude.Remove(pattern);
+                    }
+                }
+
+                filesExclude["Library/"] = true;
+            }
+        }
+
+        private static bool SyncExistingDotVsCodeFolderLibraryVisibility(string projectRoot, bool showLibraryFolder)
+        {
+            string vscodeSettingsPath = Path.Combine(projectRoot, ".vscode", "settings.json");
+            if (!File.Exists(vscodeSettingsPath))
+            {
+                return false;
+            }
+
+            Dictionary<string, object> folderSettings = MonocleWorkspaceSync.LoadExistingJsonObject(vscodeSettingsPath);
+            if (!folderSettings.TryGetValue("files.exclude", out object feObj) ||
+                feObj is not Dictionary<string, object> filesExclude)
+            {
+                if (showLibraryFolder)
+                {
+                    return false;
+                }
+
+                filesExclude = new Dictionary<string, object>();
+                folderSettings["files.exclude"] = filesExclude;
+            }
+
+            ApplyVsCodeFilesExcludeLibraryPolicy(filesExclude, showLibraryFolder);
+            string serialized = MonocleWorkspaceSync.MiniJson.Serialize(folderSettings, pretty: true) + "\n";
+            return MonocleWorkspaceSync.WriteTextIfChanged(vscodeSettingsPath, serialized);
         }
 
         internal static void EnsureUnityLaunchConfig(Dictionary<string, object> rootObj, string debugAdapterType)

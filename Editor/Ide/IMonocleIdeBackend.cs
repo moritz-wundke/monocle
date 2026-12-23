@@ -171,6 +171,9 @@ namespace MoritzWundke.Monocle.Editor
         public bool EnableAgentIntegration { get; }
         public bool AutoConfigureMcp { get; }
         public bool IncludeUnityCliMcp { get; }
+        public bool ShowLibraryFolder { get; }
+        public bool EnableUnityRoslynAnalyzers { get; }
+        public bool StyleGuideActive { get; }
         public string McpEntryRelativePath { get; }
         public string UpmIndexRelativePath { get; }
         public IReadOnlyList<MonocleMountedPackage> MountedPackages { get; }
@@ -193,7 +196,10 @@ namespace MoritzWundke.Monocle.Editor
             string mcpEntryRelativePath = "Library/Monocle/mcp/monocle-mcp.js",
             string upmIndexRelativePath = "Library/Monocle/upm-packages.json",
             IReadOnlyList<MonocleMountedPackage> mountedPackages = null,
-            IReadOnlyList<string> gitRepositories = null)
+            IReadOnlyList<string> gitRepositories = null,
+            bool showLibraryFolder = true,
+            bool enableUnityRoslynAnalyzers = true,
+            bool styleGuideActive = false)
         {
             Target = target;
             ProjectRoot = projectRoot ?? string.Empty;
@@ -212,6 +218,9 @@ namespace MoritzWundke.Monocle.Editor
             EnableAgentIntegration = enableAgentIntegration;
             AutoConfigureMcp = autoConfigureMcp;
             IncludeUnityCliMcp = includeUnityCliMcp;
+            ShowLibraryFolder = showLibraryFolder;
+            EnableUnityRoslynAnalyzers = enableUnityRoslynAnalyzers;
+            StyleGuideActive = styleGuideActive;
             McpEntryRelativePath = mcpEntryRelativePath ?? "Library/Monocle/mcp/monocle-mcp.js";
             UpmIndexRelativePath = upmIndexRelativePath ?? "Library/Monocle/upm-packages.json";
             MountedPackages = mountedPackages ?? Array.Empty<MonocleMountedPackage>();

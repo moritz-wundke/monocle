@@ -88,6 +88,7 @@ You can also click **Open Monocle.json** (or run **Assets > Monocle > Create or 
 | `includeReadOnlyPackages` | `bool` | `true` | Mount cached and built-in read-only UPM packages (`Library/PackageCache` & `BuiltInPackages`) as `[UPM] 🔒` workspace folders so they appear in Workspace Explorer and are indexed by Quick Open (`Ctrl+P`) and Find in Files (`Ctrl+Shift+F`). |
 | `includeTransitivePackages` | `bool` | `true` | When `includeReadOnlyPackages` is enabled, also mount transitive UPM dependencies alongside direct `manifest.json` dependencies. |
 | `includeUnityModules` | `bool` | `false` | Include built-in engine module marker folders (`com.unity.modules.*`) in `.code-workspace`. Disabled by default because module folders contain no C# source files. |
+| `showLibraryFolder` | `bool` | `true` | Reveal Unity's `Library/` folder (`Library/Monocle`, `Library/PackageCache`, logs) in VS Code Explorer (overriding VSTUC's `.vscode/settings.json` `"Library/": true`) and Zed's Project Panel while still excluding heavy binary cache subfolders (`Artifacts/`, `Bee/`, `ShaderCache/`, `Il2cppBuildCache/`, etc.) from indexing and file watchers. |
 | `registerGitRepositories` | `bool` | `true` | Discover enclosing Git repositories of writable UPM packages and configure `git.openRepositoryInParentFolders` + headless Source Control registration. |
 | `registerGitRepositoriesWithoutRemotes` | `bool` | `false` | Include writable package Git repositories that have **no** configured Git remote in Source Control. |
 | `enforceReadOnlyPackages` | `bool` | `true` | Inject `files.readonlyInclude` (`**/Library/PackageCache/**`, `**/Resources/PackageManager/BuiltInPackages/**`) and `files.readonlyExclude` (`**/Packages/**`) into `.code-workspace`. |
@@ -110,7 +111,7 @@ All Unity menu items live under **`Assets > Monocle`**:
 | Menu Path | Action |
 | :--- | :--- |
 | `Assets/Monocle/Sync Workspace Now` | Immediately syncs the active IDE backend (`.code-workspace` or `.zed/*`), `Library/Monocle/upm-packages.json` (v2), Style Guides, and AI Agent artifacts. Disabled in Dormant mode. |
-| `Assets/Monocle/Open Workspace in IDE` | Opens the multi-root workspace in the configured External Script Editor (`<Project>.code-workspace` for VS Code forks/RSCode, or `<ProjectRoot> --add <EditablePkg>...` for Zed). |
+| `Assets/Monocle/Open Workspace in IDE` | Opens the multi-root workspace in the configured External Script Editor (`<Project>.code-workspace` for VS Code forks/RSCode, or `"<ProjectRoot>" "<ExternalEditablePkg>"...` for Zed). |
 | `Assets/Monocle/Create or Edit Config` | Creates `ProjectSettings/Monocle.json` with default values if missing and opens it in the OS default editor. |
 | `Assets/Monocle/Diagnose Solution & IDE Integration` | Always enabled. Reports the active `IMonocleIdeBackend` (or Dormant status), inspects `com.unity.ide.visualstudio`, checks `.slnx` / `.sln` `.asmdef` coverage, and runs IDE-specific checks (C# Dev Kit, RSCode Open VSX, or Zed `.zed/` configs). |
 | `Assets/Monocle/Install or Update IDE Extension` | Enabled for VSIX-compatible backends (`VsCodeCompatibleBackend`, `RscodeBackend`). Packages `VSCodeExtension~/` into `Temp/monocle-vscode-<version>.vsix` and installs it into the active External Script Editor. |

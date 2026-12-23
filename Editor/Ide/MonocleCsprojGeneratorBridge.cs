@@ -17,7 +17,11 @@ namespace MoritzWundke.Monocle.Editor
     /// </summary>
     internal static class MonocleCsprojGeneratorBridge
     {
-        private const string VstuAssemblyName = "Microsoft.Unity.VisualStudio.Editor";
+        private static readonly string[] VstuAssemblyNames =
+        {
+            "Unity.VisualStudio.Editor",
+            "Microsoft.Unity.VisualStudio.Editor"
+        };
         private const string VstuPackageId = "com.unity.ide.visualstudio";
         private const string ProjectGenFlagPrefsKey = "unity_project_generation_flag";
 
@@ -37,6 +41,7 @@ namespace MoritzWundke.Monocle.Editor
         }
 
         private static bool _resolved;
+        private static double _nextRetryTime;
         private static object _generatorInstance;
         private static MethodInfo _syncMethod;
         private static MethodInfo _syncIfNeededMethod;
@@ -260,43 +265,147 @@ namespace MoritzWundke.Monocle.Editor
             EditorPrefs.SetInt(ProjectGenFlagPrefsKey, (int)updated);
         }
 
+        internal static void ResetForTesting()
+        {
+            _resolved = false;
+            _nextRetryTime = 0;
+            _generatorInstance = null;
+            _syncMethod = null;
+            _syncIfNeededMethod = null;
+            _hasSolutionBeenGeneratedMethod = null;
+            _assemblyNameProviderProp = null;
+            _toggleProjectGenerationMethod = null;
+            _projectGenerationFlagProp = null;
+            _flagEnumType = null;
+            _isSdkStyleGenerator = false;
+        }
+
+        internal static Assembly FindVstuAssembly(IEnumerable<Assembly> assemblies = null)
+        {
+            Assembly[] pool = (assemblies ?? AppDomain.CurrentDomain.GetAssemblies()).ToArray();
+
+            foreach (string candidateName in VstuAssemblyNames)
+            {
+                Assembly match = pool.FirstOrDefault(a =>
+                    a != null && string.Equals(a.GetName().Name, candidateName, StringComparison.Ordinal));
+                if (match != null)
+                {
+                    return match;
+                }
+            }
+
+            foreach (Assembly asm in pool)
+            {
+                if (asm == null) continue;
+                try
+                {
+                    if (asm.GetType("Microsoft.Unity.VisualStudio.Editor.ProjectGeneration", throwOnError: false) != null ||
+                        asm.GetType("Microsoft.Unity.VisualStudio.Editor.SdkStyleProjectGeneration", throwOnError: false) != null)
+                    {
+                        return asm;
+                    }
+                }
+                catch
+                {
+                    // Ignore dynamic or unloadable assemblies
+                }
+            }
+
+            return null;
+        }
+
         private static void EnsureGeneratorResolved()
         {
-            if (_resolved) return;
-            _resolved = true;
+            if (_resolved && _generatorInstance != null) return;
+
+            double now = SafeGetTimeSinceStartup();
+            if (!_resolved && now > 0 && now < _nextRetryTime)
+            {
+                return;
+            }
+
+            _nextRetryTime = now + 1.0;
 
             try
             {
-                Assembly vstuAsm = AppDomain.CurrentDomain
-                    .GetAssemblies()
-                    .FirstOrDefault(a => string.Equals(a.GetName().Name, VstuAssemblyName, StringComparison.Ordinal));
-
+                Assembly vstuAsm = FindVstuAssembly();
                 if (vstuAsm == null) return;
 
-                const BindingFlags AllFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-                // Prefer modern SdkStyleProjectGeneration (VSTU 2.0.20+ used by VS Code / Roslyn LSP),
-                // falling back to LegacyStyleProjectGeneration or ProjectGeneration on older VSTU versions.
-                Type sdkGenType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.SdkStyleProjectGeneration");
-                Type baseGenType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.ProjectGeneration");
-                Type iGenType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.IGenerator");
-                _flagEnumType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.ProjectGenerationFlag");
-
-                if (sdkGenType != null)
+                if (TryBindGeneratorFromAssembly(vstuAsm))
                 {
-                    ConstructorInfo ctor = sdkGenType.GetConstructor(AllFlags, binder: null, Type.EmptyTypes, modifiers: null);
-                    if (ctor != null)
+                    _resolved = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Monocle] Could not initialize VSTU project generator bridge: {ex.Message}");
+                _generatorInstance = null;
+            }
+        }
+
+        internal static bool TryBindGeneratorFromAssembly(Assembly vstuAsm)
+        {
+            if (vstuAsm == null) return false;
+
+            const BindingFlags InstanceFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            const BindingFlags StaticFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+
+            _generatorInstance = null;
+            _isSdkStyleGenerator = false;
+
+            // Prefer GeneratorFactory.GetInstance(GeneratorStyle.SDK) from com.unity.ide.visualstudio (Unity.VisualStudio.Editor),
+            // falling back to SdkStyleProjectGeneration / ProjectGeneration constructors across older VSTU releases.
+            Type factoryType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.GeneratorFactory");
+            Type styleEnumType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.GeneratorStyle");
+            Type sdkGenType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.SdkStyleProjectGeneration");
+            Type baseGenType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.ProjectGeneration");
+            Type iGenType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.IGenerator");
+            _flagEnumType = vstuAsm.GetType("Microsoft.Unity.VisualStudio.Editor.ProjectGenerationFlag");
+
+            if (factoryType != null && styleEnumType != null && styleEnumType.IsEnum)
+            {
+                MethodInfo getInstance = factoryType.GetMethod(
+                    "GetInstance",
+                    StaticFlags,
+                    binder: null,
+                    new[] { styleEnumType },
+                    modifiers: null);
+                if (getInstance != null)
+                {
+                    object sdkEnumVal = Enum.IsDefined(styleEnumType, "SDK")
+                        ? Enum.Parse(styleEnumType, "SDK")
+                        : Enum.ToObject(styleEnumType, 1);
+                    _generatorInstance = getInstance.Invoke(null, new[] { sdkEnumVal });
+                    if (_generatorInstance != null)
                     {
-                        _generatorInstance = ctor.Invoke(null);
-                        _isSdkStyleGenerator = true;
+                        _isSdkStyleGenerator =
+                            _generatorInstance.GetType().Name.IndexOf("SdkStyle", StringComparison.OrdinalIgnoreCase) >= 0;
                     }
                 }
+            }
 
-                if (_generatorInstance == null && baseGenType != null && !baseGenType.IsAbstract)
+            if (_generatorInstance == null && sdkGenType != null)
+            {
+                ConstructorInfo ctor = sdkGenType.GetConstructor(InstanceFlags, binder: null, Type.EmptyTypes, modifiers: null);
+                if (ctor != null)
+                {
+                    _generatorInstance = ctor.Invoke(null);
+                    _isSdkStyleGenerator = true;
+                }
+            }
+
+            if (_generatorInstance == null && baseGenType != null && !baseGenType.IsAbstract)
+            {
+                ConstructorInfo emptyCtor = baseGenType.GetConstructor(InstanceFlags, binder: null, Type.EmptyTypes, modifiers: null);
+                if (emptyCtor != null)
+                {
+                    _generatorInstance = emptyCtor.Invoke(null);
+                }
+                else
                 {
                     string projectRoot = MonocleWorkspaceSync.GetProjectRoot();
                     ConstructorInfo dirCtor = baseGenType.GetConstructor(
-                        AllFlags,
+                        InstanceFlags,
                         binder: null,
                         new[] { typeof(string) },
                         modifiers: null);
@@ -304,70 +413,71 @@ namespace MoritzWundke.Monocle.Editor
                     {
                         _generatorInstance = dirCtor.Invoke(new object[] { projectRoot });
                     }
-                    else
-                    {
-                        ConstructorInfo emptyCtor = baseGenType.GetConstructor(AllFlags, binder: null, Type.EmptyTypes, modifiers: null);
-                        if (emptyCtor != null)
-                        {
-                            _generatorInstance = emptyCtor.Invoke(null);
-                        }
-                    }
-                }
-
-                if (_generatorInstance == null) return;
-
-                Type methodSource = iGenType ?? _generatorInstance.GetType();
-                _syncMethod = methodSource.GetMethod("Sync", AllFlags, binder: null, Type.EmptyTypes, modifiers: null)
-                              ?? _generatorInstance.GetType().GetMethod("Sync", AllFlags, binder: null, Type.EmptyTypes, modifiers: null);
-
-                _syncIfNeededMethod = methodSource.GetMethod(
-                    "SyncIfNeeded",
-                    AllFlags,
-                    binder: null,
-                    new[] { typeof(IEnumerable<string>), typeof(IEnumerable<string>) },
-                    modifiers: null)
-                    ?? _generatorInstance.GetType().GetMethod(
-                        "SyncIfNeeded",
-                        AllFlags,
-                        binder: null,
-                        new[] { typeof(IEnumerable<string>), typeof(IEnumerable<string>) },
-                        modifiers: null);
-
-                _hasSolutionBeenGeneratedMethod = methodSource.GetMethod(
-                    "HasSolutionBeenGenerated",
-                    AllFlags,
-                    binder: null,
-                    Type.EmptyTypes,
-                    modifiers: null)
-                    ?? _generatorInstance.GetType().GetMethod(
-                        "HasSolutionBeenGenerated",
-                        AllFlags,
-                        binder: null,
-                        Type.EmptyTypes,
-                        modifiers: null);
-
-                _assemblyNameProviderProp = methodSource.GetProperty("AssemblyNameProvider", AllFlags)
-                                            ?? _generatorInstance.GetType().GetProperty("AssemblyNameProvider", AllFlags);
-
-                if (_assemblyNameProviderProp != null)
-                {
-                    Type providerType = _assemblyNameProviderProp.PropertyType;
-                    _projectGenerationFlagProp = providerType.GetProperty("ProjectGenerationFlag", AllFlags);
-                    if (_flagEnumType != null)
-                    {
-                        _toggleProjectGenerationMethod = providerType.GetMethod(
-                            "ToggleProjectGeneration",
-                            AllFlags,
-                            binder: null,
-                            new[] { _flagEnumType },
-                            modifiers: null);
-                    }
                 }
             }
-            catch (Exception ex)
+
+            if (_generatorInstance == null) return false;
+
+            Type methodSource = iGenType ?? _generatorInstance.GetType();
+            _syncMethod = methodSource.GetMethod("Sync", InstanceFlags, binder: null, Type.EmptyTypes, modifiers: null)
+                          ?? _generatorInstance.GetType().GetMethod("Sync", InstanceFlags, binder: null, Type.EmptyTypes, modifiers: null);
+
+            _syncIfNeededMethod = methodSource.GetMethod(
+                "SyncIfNeeded",
+                InstanceFlags,
+                binder: null,
+                new[] { typeof(IEnumerable<string>), typeof(IEnumerable<string>) },
+                modifiers: null)
+                ?? _generatorInstance.GetType().GetMethod(
+                    "SyncIfNeeded",
+                    InstanceFlags,
+                    binder: null,
+                    new[] { typeof(IEnumerable<string>), typeof(IEnumerable<string>) },
+                    modifiers: null);
+
+            _hasSolutionBeenGeneratedMethod = methodSource.GetMethod(
+                "HasSolutionBeenGenerated",
+                InstanceFlags,
+                binder: null,
+                Type.EmptyTypes,
+                modifiers: null)
+                ?? _generatorInstance.GetType().GetMethod(
+                    "HasSolutionBeenGenerated",
+                    InstanceFlags,
+                    binder: null,
+                    Type.EmptyTypes,
+                    modifiers: null);
+
+            _assemblyNameProviderProp = methodSource.GetProperty("AssemblyNameProvider", InstanceFlags)
+                                        ?? _generatorInstance.GetType().GetProperty("AssemblyNameProvider", InstanceFlags);
+
+            if (_assemblyNameProviderProp != null)
             {
-                Debug.LogWarning($"[Monocle] Could not initialize VSTU project generator bridge: {ex.Message}");
-                _generatorInstance = null;
+                Type providerType = _assemblyNameProviderProp.PropertyType;
+                _projectGenerationFlagProp = providerType.GetProperty("ProjectGenerationFlag", InstanceFlags);
+                if (_flagEnumType != null)
+                {
+                    _toggleProjectGenerationMethod = providerType.GetMethod(
+                        "ToggleProjectGeneration",
+                        InstanceFlags,
+                        binder: null,
+                        new[] { _flagEnumType },
+                        modifiers: null);
+                }
+            }
+
+            return _syncMethod != null;
+        }
+
+        private static double SafeGetTimeSinceStartup()
+        {
+            try
+            {
+                return EditorApplication.timeSinceStartup;
+            }
+            catch
+            {
+                return 0;
             }
         }
 
@@ -392,8 +502,12 @@ namespace MoritzWundke.Monocle.Editor
             if (_pendingVstuInstallRequest.Status == StatusCode.Success)
             {
                 _resolved = false;
+                _nextRetryTime = 0;
                 Debug.Log($"[Monocle] Installed '{VstuPackageId}'. Regenerating C# project files...");
                 SyncAll();
+                MonocleIdeRouter.RequestSync(isManualSync: false);
+                SettingsService.NotifySettingsProviderChanged();
+                EditorWindow.focusedWindow?.Repaint();
             }
             else
             {

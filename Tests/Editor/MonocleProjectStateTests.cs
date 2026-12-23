@@ -33,6 +33,8 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Directory.CreateDirectory(Path.Combine(_projectRoot, "ProjectSettings"));
             Directory.CreateDirectory(_fakeHome);
             Directory.CreateDirectory(_fakeExtSource);
+            MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = Path.Combine(baseTemp, "ZedWorkspaces");
+            MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = Path.Combine(baseTemp, "ZedExtensions");
 
             File.WriteAllText(
                 Path.Combine(_projectRoot, "Packages", "manifest.json"),
@@ -248,6 +250,42 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Assert.IsTrue(bridgeDriftSnap.NeedsBridgeApply);
             Assert.AreEqual(1, bridgeDriftSnap.PendingActions.Count);
             Assert.AreEqual(MonocleProjectStateInspector.ActionApplyBridge, bridgeDriftSnap.PendingActions[0].ActionId);
+
+            // 5. If upm-packages.json contains mountable UPM packages for Zed before `UPM Packages` hub is synced,
+            //    Inspect flags NeedsWorkspaceSync until SyncZedUpmPackagesHub creates the hub
+            cfg.enableLiveBridge = true;
+            string cachedPkgDir = Path.Combine(_projectRoot, "Library", "PackageCache", "com.unity.ugui@2.0.0");
+            Directory.CreateDirectory(cachedPkgDir);
+            File.WriteAllText(
+                Path.Combine(_projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath),
+                "{\n" +
+                "  \"schemaVersion\": 2,\n" +
+                "  \"packages\": [\n" +
+                "    {\n" +
+                "      \"name\": \"com.unity.ugui\",\n" +
+                "      \"displayName\": \"Unity UI\",\n" +
+                "      \"source\": \"Registry\",\n" +
+                "      \"isReadOnly\": true,\n" +
+                "      \"isDirectDependency\": true,\n" +
+                "      \"isModule\": false,\n" +
+                "      \"resolvedPath\": \"" + cachedPkgDir.Replace("\\", "\\\\") + "\"\n" +
+                "    }\n" +
+                "  ],\n" +
+                "  \"assemblies\": [],\n" +
+                "  \"gitRepositories\": []\n" +
+                "}\n",
+                Encoding.UTF8);
+            MonocleProjectStateInspector.RecordWorkspaceSynced(_projectRoot, cfg);
+
+            MonocleProjectStateSnapshot missingHubSnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.IsTrue(missingHubSnap.NeedsWorkspaceSync);
+            Assert.IsFalse(missingHubSnap.IdeWorkspaceArtifactExists);
+
+            ZedIdeBackend.ResolveZedExtraWorktreeRoots(_projectRoot);
+            MonocleProjectStateSnapshot syncedHubSnap = MonocleProjectStateInspector.Inspect(BuildOpts());
+            Assert.IsFalse(syncedHubSnap.NeedsWorkspaceSync);
+            Assert.IsTrue(syncedHubSnap.IdeWorkspaceArtifactExists);
+            StringAssert.Contains("UPM Packages (1 package)", syncedHubSnap.IdeWorkspaceArtifactSummary);
         }
 
         [Test]
@@ -414,6 +452,259 @@ namespace MoritzWundke.Monocle.Editor.Tests
 
             CollectionAssert.Contains(calledMemberNames, expectedSetter);
             CollectionAssert.DoesNotContain(calledMemberNames, forbiddenSetter);
+        }
+
+        [Test]
+        public void CsprojAnalyzerInjection_InjectsEditableCsprojWithPackageCacheHintPathsAndIgnoresStaleUnreferencedCsproj()
+        {
+            var zedBackend = new ZedIdeBackend();
+            MonocleIdeRouter.SetRegisteredBackendsForTesting(new IMonocleIdeBackend[] { zedBackend });
+            MonocleIdeRouter.EditorPathProviderOverride = () => "/Applications/Zed.app";
+            MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
+
+            var cfg = MonocleWorkspaceSync.EnsureConfigDefaults(new MonocleWorkspaceSync.SyncConfig());
+            SeedFullySyncedZedProject(cfg);
+
+            // 1. Real Unity Assembly-CSharp.csproj files contain <HintPath> references into Library/PackageCache and BuiltInPackages:
+            //    InjectGeneratedCsProject must inspect <Compile Include="..."> only and still inject Microsoft.Unity.Analyzers.dll!
+            MonocleStyleSync.InvalidateCsprojCache();
+            string realisticAssemblyCSharp =
+                "<Project>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <Compile Include=\"Assets\\Scripts\\Bootstrap.cs\" />\r\n" +
+                "    <Reference Include=\"UnityEngine.UI\">\r\n" +
+                "      <HintPath>Library\\PackageCache\\com.unity.ugui@2.0.0\\Runtime\\UnityEngine.UI.dll</HintPath>\r\n" +
+                "    </Reference>\r\n" +
+                "    <Reference Include=\"nunit.framework\">\r\n" +
+                "      <HintPath>/Applications/Unity/Hub/Editor/6000.0.74f1/Unity.app/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ext.nunit/net40/unity-custom/nunit.framework.dll</HintPath>\r\n" +
+                "    </Reference>\r\n" +
+                "  </ItemGroup>\r\n" +
+                "</Project>\r\n";
+
+            string csprojPath = Path.Combine(_projectRoot, "Assembly-CSharp.csproj");
+            string injected = MonocleStyleSync.InjectGeneratedCsProject(_projectRoot, cfg, csprojPath, realisticAssemblyCSharp);
+            StringAssert.Contains("Microsoft.Unity.Analyzers.dll", injected);
+
+            // 2. Read-only package .csproj whose <Compile Include="..."> lives in Library/PackageCache must NOT be injected
+            string readOnlyPkgCsproj =
+                "<Project>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <Compile Include=\"Library\\PackageCache\\com.unity.ugui@2.0.0\\Runtime\\UI\\Core\\Graphic.cs\" />\r\n" +
+                "  </ItemGroup>\r\n" +
+                "</Project>\r\n";
+            string untouchedReadOnly = MonocleStyleSync.InjectGeneratedCsProject(
+                _projectRoot,
+                cfg,
+                Path.Combine(_projectRoot, "UnityEngine.UI.csproj"),
+                readOnlyPkgCsproj);
+            StringAssert.DoesNotContain("Microsoft.Unity.Analyzers.dll", untouchedReadOnly);
+
+            // 3. Stale unreferenced Assembly-CSharp.csproj left on disk (absent from SampleGame.slnx) must not trigger false drift
+            Directory.CreateDirectory(Path.Combine(_projectRoot, "Assets", "Runtime"));
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "Assets", "Runtime", "SampleGame.Runtime.asmdef"),
+                "{\n  \"name\": \"SampleGame.Runtime\"\n}\n",
+                Encoding.UTF8);
+            File.WriteAllText(
+                Path.Combine(_projectRoot, "SampleGame.slnx"),
+                "<Solution>\n  <Project Path=\"SampleGame.Runtime.csproj\" />\n</Solution>\n",
+                Encoding.UTF8);
+            File.WriteAllText(csprojPath, realisticAssemblyCSharp, Encoding.UTF8); // stale uninjected Assembly-CSharp.csproj NOT in .slnx
+            File.WriteAllText(Path.Combine(_projectRoot, "SampleGame.Runtime.csproj"), injected, Encoding.UTF8);
+            MonocleProjectStateInspector.RecordWorkspaceSynced(_projectRoot, cfg);
+            MonocleProjectStateInspector.RecordCsprojSynced(_projectRoot, cfg);
+
+            var packages = new List<MonoclePackageDescriptor>
+            {
+                new MonoclePackageDescriptor { Name = "com.moritzwundke.monocle", Version = "0.8.0", Source = PackageSource.Local },
+                new MonoclePackageDescriptor { Name = "com.unity.ide.visualstudio", Version = "2.0.27", Source = PackageSource.Registry }
+            };
+
+            MonocleProjectStateSnapshot snap = MonocleProjectStateInspector.Inspect(new MonocleInspectionOptions
+            {
+                ProjectRoot = _projectRoot,
+                Config = cfg,
+                Target = MonocleIdeRouter.BuildTarget("/Applications/Zed.app"),
+                ActiveBackend = new ZedIdeBackend(),
+                Packages = packages,
+                UnityVersion = "6000.0.74f1",
+                BridgeRunning = true,
+                UserHomeDirectory = _fakeHome,
+                ShippedExtensionVersion = "0.8.0",
+                MonocleExtensionSourceDir = _fakeExtSource,
+                NodeBinaryPath = "/usr/local/bin/node",
+                OverrideNodeBinaryPath = true,
+                OverrideUnityCli = true,
+                OverrideRigorBinaryPath = true
+            });
+
+            Assert.IsFalse(snap.NeedsCsprojRegeneration);
+            Assert.AreEqual(0, snap.PendingActions.Count);
+            Assert.AreEqual(MonocleHealthLevel.Ready, snap.OverallHealth);
+        }
+
+        [Test]
+        public void CsprojUnityCompilerParity_FixesLangVersionStripsNoneDllsPreventsCs0433RestoresGeneratorsAndUpgradesInPlace()
+        {
+            var cfg = MonocleWorkspaceSync.EnsureConfigDefaults(new MonocleWorkspaceSync.SyncConfig());
+            SeedFullySyncedZedProject(cfg);
+
+            // Create realistic Firebase/Parse legacy root Unity.Tasks.dll + dotNet45/Unity.Tasks.dll + Unity Source Generator + csc.rsp
+            string legacyTasksDll = Path.Combine(_projectRoot, "Assets", "Parse", "Plugins", "Unity.Tasks.dll");
+            string modernTasksDll = Path.Combine(_projectRoot, "Assets", "Parse", "Plugins", "dotNet45", "Unity.Tasks.dll");
+            string disabledPluginDll = Path.Combine(_projectRoot, "Assets", "Plugins", "LegacyWinRT", "DisabledShim.dll");
+            string uiToolkitSourceGenDll = Path.Combine(_projectRoot, "Library", "UnityGenerators", "Unity.UIElements.SourceGenerator.dll");
+            string externalEditorSourceGenDll = Path.Combine(Path.GetDirectoryName(_projectRoot)!, "FakeUnityApp", "Tools", "Unity.SourceGenerators", "Unity.SourceGenerators.dll");
+            string rulesetFile = Path.Combine(_projectRoot, "Assets", "Default.ruleset");
+            string rspFile = Path.Combine(_projectRoot, "Assets", "csc.rsp");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(modernTasksDll)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(disabledPluginDll)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(uiToolkitSourceGenDll)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(externalEditorSourceGenDll)!);
+            File.WriteAllBytes(legacyTasksDll, new byte[] { 0x4D, 0x5A });
+            File.WriteAllBytes(modernTasksDll, new byte[] { 0x4D, 0x5A });
+            File.WriteAllBytes(disabledPluginDll, new byte[] { 0x4D, 0x5A });
+            File.WriteAllBytes(uiToolkitSourceGenDll, new byte[] { 0x4D, 0x5A });
+            File.WriteAllBytes(externalEditorSourceGenDll, new byte[] { 0x4D, 0x5A });
+            File.WriteAllText(rulesetFile, "<RuleSet Name=\"Unity\" ToolsVersion=\"16.0\" />\n", Encoding.UTF8);
+            File.WriteAllText(rspFile, "-nowarn:0649,0414\n", Encoding.UTF8);
+
+            var compilerInfo = new MonocleStyleSync.UnityAssemblyCompilerInfo
+            {
+                AssemblyName = "Assembly-CSharp",
+                LanguageVersion = "9.0",
+                RulesetPath = MonocleWorkspaceSync.NormalizePath(rulesetFile)
+            };
+            compilerInfo.AnalyzerDllPaths.Add(MonocleWorkspaceSync.NormalizePath(uiToolkitSourceGenDll));
+            compilerInfo.AnalyzerDllPaths.Add(MonocleWorkspaceSync.NormalizePath(externalEditorSourceGenDll));
+            compilerInfo.ValidReferenceFullPaths.Add(MonocleWorkspaceSync.NormalizePath(modernTasksDll));
+            MonocleStyleSync.ParseResponseFileIntoCompilerInfo(
+                rspFile,
+                raw => MonocleWorkspaceSync.NormalizePath(Path.Combine(_projectRoot, raw)),
+                compilerInfo);
+
+            MonocleStyleSync.CompilerInfoOverrideForTesting =
+                new Dictionary<string, MonocleStyleSync.UnityAssemblyCompilerInfo>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Assembly-CSharp"] = compilerInfo
+                };
+
+            string vstuSdkCsproj =
+                "<Project>\r\n" +
+                "  <Import Project=\"Sdk.props\" Sdk=\"Microsoft.NET.Sdk\" />\r\n" +
+                "  <PropertyGroup>\r\n" +
+                "    <LangVersion>latest</LangVersion>\r\n" +
+                "    <TargetFramework>netstandard2.1</TargetFramework>\r\n" +
+                "    <NoWarn>0169;USG0001</NoWarn>\r\n" +
+                "  </PropertyGroup>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <Compile Include=\"Assets\\VoodooSauce\\Internal\\VoodooSauce.cs\" />\r\n" +
+                "  </ItemGroup>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <None Include=\"Assets\\Parse\\Plugins\\Unity.Tasks.dll\" />\r\n" +
+                "    <None Include=\"Assets\\Parse\\Plugins\\dotNet45\\Unity.Tasks.dll\" />\r\n" +
+                "    <None Include=\"Assets\\VoodooSauce\\Shaders\\Outline.shader\" />\r\n" +
+                "  </ItemGroup>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <Reference Include=\"Unity.Tasks\">\r\n" +
+                "      <HintPath>Assets\\Parse\\Plugins\\Unity.Tasks.dll</HintPath>\r\n" +
+                "      <Private>False</Private>\r\n" +
+                "    </Reference>\r\n" +
+                "    <Reference Include=\"Unity.Tasks\">\r\n" +
+                "      <HintPath>Assets\\Parse\\Plugins\\dotNet45\\Unity.Tasks.dll</HintPath>\r\n" +
+                "      <Private>False</Private>\r\n" +
+                "    </Reference>\r\n" +
+                "    <Reference Include=\"DisabledShim\">\r\n" +
+                "      <HintPath>Assets\\Plugins\\LegacyWinRT\\DisabledShim.dll</HintPath>\r\n" +
+                "      <Private>False</Private>\r\n" +
+                "    </Reference>\r\n" +
+                "  </ItemGroup>\r\n" +
+                "  <Import Project=\"Sdk.targets\" Sdk=\"Microsoft.NET.Sdk\" />\r\n" +
+                "</Project>\r\n";
+
+            string csprojPath = Path.Combine(_projectRoot, "Assembly-CSharp.csproj");
+            string normalized = MonocleStyleSync.InjectGeneratedCsProject(_projectRoot, cfg, csprojPath, vstuSdkCsproj);
+
+            // 1. Pins Unity's exact <LangVersion>9.0</LangVersion> and merges csc.rsp <NoWarn>
+            StringAssert.Contains("<LangVersion>9.0</LangVersion>", normalized);
+            StringAssert.DoesNotContain("<LangVersion>latest</LangVersion>", normalized);
+            StringAssert.Contains("<NoWarn>0169;USG0001;0649;0414</NoWarn>", normalized);
+
+            // 2. Strips <None Include="*.dll" /> while preserving legitimate non-DLL <None> assets (e.g. .shader)
+            StringAssert.DoesNotContain("<None Include=\"Assets\\Parse\\Plugins\\Unity.Tasks.dll\"", normalized);
+            StringAssert.DoesNotContain("<None Include=\"Assets\\Parse\\Plugins\\dotNet45\\Unity.Tasks.dll\"", normalized);
+            StringAssert.Contains("<None Include=\"Assets\\VoodooSauce\\Shaders\\Outline.shader\" />", normalized);
+
+            // 3. Deduplicates duplicate simple-name <Reference> entries (prefers dotNet45/Unity.Tasks.dll) while keeping unique references intact
+            StringAssert.Contains("<HintPath>Assets\\Parse\\Plugins\\dotNet45\\Unity.Tasks.dll</HintPath>", normalized);
+            StringAssert.DoesNotContain("<HintPath>Assets\\Parse\\Plugins\\Unity.Tasks.dll</HintPath>", normalized);
+            StringAssert.Contains("DisabledShim", normalized);
+
+            // 4. Injects design-time-safe MSBuild reference search-path, SkipResolvePackageAssets & define isolation BEFORE <Import Project="Sdk.targets" ... />
+            int searchPathsIdx = normalized.IndexOf("<AssemblySearchPaths>$(ReferencePath);{HintPathFromItem};{RawFileName};$(OutDir)</AssemblySearchPaths>", StringComparison.Ordinal);
+            int sdkTargetsIdx = normalized.IndexOf("<Import Project=\"Sdk.targets\"", StringComparison.Ordinal);
+            Assert.Greater(searchPathsIdx, 0);
+            Assert.Less(searchPathsIdx, sdkTargetsIdx);
+            StringAssert.DoesNotContain("<DesignTimeAssemblySearchPaths>", normalized);
+            StringAssert.Contains("<SkipResolvePackageAssets>true</SkipResolvePackageAssets>", normalized);
+            StringAssert.Contains("<GenerateDependencyFile>false</GenerateDependencyFile>", normalized);
+            StringAssert.Contains("<DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>", normalized);
+            StringAssert.Contains("<DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>", normalized);
+            StringAssert.Contains("<GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>", normalized);
+
+            // 5. Restores Unity Source Generators (relative inside projectRoot, normalized absolute outside projectRoot),
+            //    CodeAnalysisRuleSet, Microsoft.Unity.Analyzers & UnityCompilerBaseline.globalconfig
+            StringAssert.Contains("<Analyzer Include=\"Library/UnityGenerators/Unity.UIElements.SourceGenerator.dll\" />", normalized);
+            StringAssert.Contains($"<Analyzer Include=\"{MonocleWorkspaceSync.NormalizePath(externalEditorSourceGenDll)}\" />", normalized);
+            StringAssert.DoesNotContain("../FakeUnityApp/", normalized);
+            StringAssert.Contains("<CodeAnalysisRuleSet>Assets/Default.ruleset</CodeAnalysisRuleSet>", normalized);
+            StringAssert.Contains("Microsoft.Unity.Analyzers.dll", normalized);
+            StringAssert.Contains("Library/Monocle/Style/UnityCompilerBaseline.globalconfig", normalized);
+            Assert.IsTrue(File.Exists(Path.Combine(_projectRoot, MonocleStyleSync.UnityBaselineGlobalConfigRelPath)));
+
+            // 6. Byte-for-byte idempotency on repeated runs, and automatic migration away from deprecated DesignTimeAssemblySearchPaths
+            string secondPass = MonocleStyleSync.InjectGeneratedCsProject(_projectRoot, cfg, csprojPath, normalized);
+            Assert.AreEqual(normalized, secondPass);
+
+            string legacyNarrowCsproj = vstuSdkCsproj.Insert(
+                vstuSdkCsproj.IndexOf("<Import Project=\"Sdk.targets\"", StringComparison.Ordinal),
+                "  <PropertyGroup>\r\n" +
+                "    <AssemblySearchPaths>{HintPathFromItem};{RawFileName}</AssemblySearchPaths>\r\n" +
+                "    <DesignTimeAssemblySearchPaths>{HintPathFromItem};{RawFileName}</DesignTimeAssemblySearchPaths>\r\n" +
+                "  </PropertyGroup>\r\n");
+            string migrated = MonocleStyleSync.InjectGeneratedCsProject(_projectRoot, cfg, csprojPath, legacyNarrowCsproj);
+            StringAssert.DoesNotContain("<DesignTimeAssemblySearchPaths>", migrated);
+            StringAssert.Contains("<AssemblySearchPaths>$(ReferencePath);{HintPathFromItem};{RawFileName};$(OutDir)</AssemblySearchPaths>", migrated);
+
+            // 7. UpgradeExistingSolutionCsprojFiles upgrades active .csproj files, prunes stale Unity-generated root .csproj files
+            //    (both *.Player.csproj and stale Legacy v4.7.1 package .csproj files), preserves custom non-Unity .csproj files,
+            //    and clears stale Temp/obj/*.cache files
+            File.WriteAllText(csprojPath, vstuSdkCsproj, Encoding.UTF8);
+            string orphanPlayer = Path.Combine(_projectRoot, "Adn.Runtime.Player.csproj");
+            File.WriteAllText(orphanPlayer, "<Project />\n", Encoding.UTF8);
+            string staleLegacyUnityCsproj = Path.Combine(_projectRoot, "StaleRegistryPkg.csproj");
+            File.WriteAllText(
+                staleLegacyUnityCsproj,
+                "<Project ToolsVersion=\"4.0\">\n  <!-- Generated file, do not modify, your changes will be overwritten (use AssetPostprocessor.OnGeneratedCSProject) -->\n  <PropertyGroup><TargetFrameworkVersion>v4.7.1</TargetFrameworkVersion></PropertyGroup>\n</Project>\n",
+                Encoding.UTF8);
+            string customHandwrittenCsproj = Path.Combine(_projectRoot, "CustomTool.csproj");
+            File.WriteAllText(customHandwrittenCsproj, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>\n", Encoding.UTF8);
+
+            string staleRarCache = Path.Combine(_projectRoot, "Temp", "obj", "Assembly-CSharp", "Assembly-CSharp.csproj.AssemblyReference.cache");
+            Directory.CreateDirectory(Path.GetDirectoryName(staleRarCache)!);
+            File.WriteAllText(staleRarCache, "stale", Encoding.UTF8);
+
+            string slnxContent = File.ReadAllText(Path.Combine(_projectRoot, "SampleGame.slnx"), Encoding.UTF8);
+
+            int updated = MonocleStyleSync.UpgradeExistingSolutionCsprojFiles(_projectRoot, cfg, "SampleGame.slnx", slnxContent);
+            Assert.AreEqual(3, updated);
+            Assert.IsFalse(File.Exists(orphanPlayer));
+            Assert.IsFalse(File.Exists(staleLegacyUnityCsproj));
+            Assert.IsTrue(File.Exists(customHandwrittenCsproj));
+            Assert.IsFalse(File.Exists(staleRarCache));
+            StringAssert.Contains("<LangVersion>9.0</LangVersion>", File.ReadAllText(csprojPath, Encoding.UTF8));
+            Assert.AreEqual(0, MonocleStyleSync.UpgradeExistingSolutionCsprojFiles(_projectRoot, cfg, "SampleGame.slnx", slnxContent));
         }
 
         private void SeedFullySyncedZedProject(MonocleWorkspaceSync.SyncConfig cfg)

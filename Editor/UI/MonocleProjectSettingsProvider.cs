@@ -859,6 +859,14 @@ namespace MoritzWundke.Monocle.Editor
                     "includeUnityModules modules engine"));
                 foldout.Add(_readOnlyChildrenGroup);
 
+                foldout.Add(CreateBoundToggle(
+                    foldout,
+                    "Show Library/ Folder in IDE File Tree",
+                    "Reveal Unity's Library/ folder (Library/Monocle, Library/PackageCache, logs) in VS Code Explorer and Zed Project Panel while still excluding heavy binary caches (Artifacts/, Bee/, ShaderCache/, Il2cppBuildCache/).",
+                    () => _config.showLibraryFolder,
+                    v => _config.showLibraryFolder = v,
+                    "showLibraryFolder library explorer project panel zed vscode"));
+
                 // Inline Unity .csproj generation target flags
                 var flagsRow = new VisualElement();
                 flagsRow.AddToClassList("monocle-row--wrap");
@@ -2043,6 +2051,16 @@ namespace MoritzWundke.Monocle.Editor
                         MonocleWorkspaceSync.InstallVsixPackage(MonocleIdeRouter.CurrentTarget, projectRoot, alsoBroadcastAllEditors: true);
                         RefreshState(forceReloadConfig: false);
                         ShowFeedback("Packaged and installed companion VSIX across all detected VS Code-compatible editors.", HelpBoxMessageType.Info);
+                        break;
+
+                    case MonocleProjectStateInspector.ActionRevealZedExtension:
+                        MonocleWorkspaceSync.SyncZedSupportingBundles(projectRoot);
+                        MonocleIdeRouter.CurrentBackend?.InstallOrUpdateExtension(MonocleIdeRouter.CurrentTarget, projectRoot);
+                        string zedExtPath = Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir);
+                        RefreshState(forceReloadConfig: false);
+                        ShowFeedback(
+                            $"Copied '{zedExtPath}' to clipboard and revealed in Finder/Explorer. In Zed, run 'zed: install dev extension' and select that folder, then click 'Sync Workspace Now'.",
+                            HelpBoxMessageType.Info);
                         break;
 
                     case MonocleProjectStateInspector.ActionInstallAnalyzers:

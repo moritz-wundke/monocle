@@ -16,9 +16,11 @@ namespace MoritzWundke.Monocle.Editor
     public static class MonocleStyleSync
     {
         internal const string GlobalAnalyzerConfigRelPath = "Library/Monocle/Style/Monocle.globalconfig";
+        internal const string UnityBaselineGlobalConfigRelPath = "Library/Monocle/Style/UnityCompilerBaseline.globalconfig";
         internal const string BundledUnityAnalyzerRelPath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
         internal const string ProjectOverrideEditorConfigRelPath = "ProjectSettings/MonocleStyle.editorconfig";
         internal const string ProjectOverrideMarkdownRelPath = "ProjectSettings/MonocleStyle.override.md";
+        internal const string DefaultUnityLangVersion = "9.0";
 
         internal const string HtmlStyleBeginPrefix = "<!-- BEGIN MONOCLE:STYLE";
         private const string HtmlStyleBeginLine =
@@ -56,6 +58,50 @@ namespace MoritzWundke.Monocle.Editor
         private static HashSet<string> _cachedEditableAssemblyNames;
         private static List<string> _cachedActiveAnalyzerPaths;
         private static bool _cachedStyleActive;
+        private static Dictionary<string, UnityAssemblyCompilerInfo> _cachedCompilerInfos;
+        internal static Dictionary<string, UnityAssemblyCompilerInfo> CompilerInfoOverrideForTesting;
+
+        private static readonly Regex UnpinnedLangVersionRegex = new Regex(
+            @"(<LangVersion>\s*)(?:latest|default)(\s*</LangVersion>)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex NoneDllItemRegex = new Regex(
+            @"^[ \t]*<None\s+Include=""[^""]*\.dll""\s*(?:/>|>[\s\S]*?</None>)[ \t]*\r?\n?",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex EmptyItemGroupRegex = new Regex(
+            @"^[ \t]*<ItemGroup>[ \t\r\n]*</ItemGroup>[ \t]*\r?\n?",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex ReferenceBlockRegex = new Regex(
+            @"^[ \t]*<Reference\s+Include=""(?<name>[^""]+)""\s*>\s*(?:(?!</Reference>)[\s\S])*?<HintPath>(?<hint>[^<]+)</HintPath>(?:(?!</Reference>)[\s\S])*?</Reference>[ \t]*\r?\n?",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex LegacyNarrowSearchPathsRegex = new Regex(
+            @"^[ \t]*<(?:DesignTimeAssemblySearchPaths|AssemblySearchPaths)>\{HintPathFromItem\};\{RawFileName\}</(?:DesignTimeAssemblySearchPaths|AssemblySearchPaths)>[ \t]*\r?\n?",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex EmptyPropertyGroupRegex = new Regex(
+            @"^[ \t]*<PropertyGroup>[ \t\r\n]*</PropertyGroup>[ \t]*\r?\n?",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex SlnCsprojTokenRegex = new Regex(
+            @"""(?<path>[^""\r\n]+\.csproj)""",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        internal sealed class UnityAssemblyCompilerInfo
+        {
+            public string AssemblyName;
+            public string LanguageVersion;
+            public bool HasExplicitRspLangVersion;
+            public string RulesetPath;
+            public string AnalyzerConfigPath;
+            public List<string> AnalyzerDllPaths = new List<string>();
+            public List<string> AdditionalFilePaths = new List<string>();
+            public List<string> NoWarnCodes = new List<string>();
+            public HashSet<string> ValidReferenceFullPaths =
+                new HashSet<string>(MonocleWorkspaceSync.PathStringComparer);
+        }
 
         internal sealed class DiscoveredStylePack
         {
@@ -246,6 +292,7 @@ namespace MoritzWundke.Monocle.Editor
 
             if (!isActive)
             {
+                EnsureUnityCompilerBaselineGlobalConfig(projectRoot);
                 MonocleProjectStateInspector.RecordStyleGuideSynced(projectRoot, config, isActive: false);
                 return new Dictionary<string, object>
                 {
@@ -256,6 +303,8 @@ namespace MoritzWundke.Monocle.Editor
                     ["writtenFiles"] = writtenFiles
                 };
             }
+
+            EnsureUnityCompilerBaselineGlobalConfig(projectRoot);
 
             // 1. Compile 4-layer .editorconfig sections
             string editorConfigSections = BuildResolvedEditorConfigSections(projectRoot, sg, effectivePreset, packs);
@@ -412,6 +461,173 @@ namespace MoritzWundke.Monocle.Editor
             };
         }
 
+        internal static void InvalidateCsprojCache()
+        {
+            lock (CacheLock)
+            {
+                _cachedEditableAssemblyNames = null;
+                _cachedActiveAnalyzerPaths = null;
+                _cachedCompilerInfos = null;
+            }
+        }
+
+        internal static string EnsureUnityCompilerBaselineGlobalConfig(string projectRoot)
+        {
+            if (string.IsNullOrEmpty(projectRoot) || !Directory.Exists(projectRoot))
+            {
+                return null;
+            }
+
+            string fullPath = Path.Combine(projectRoot, UnityBaselineGlobalConfigRelPath);
+            const string baselineText =
+                "# Auto-generated by Monocle — aligns standalone Roslyn LSP (Zed, VS Code, RSCode, Neovim)\n" +
+                "# with Unity's internal C# compiler by silencing generic .NET SDK IDE* code-style banners\n" +
+                "# unless explicitly enabled in .editorconfig or Monocle's Unity Style Guide.\n" +
+                "is_global = true\n" +
+                "global_level = -100\n\n" +
+                "dotnet_analyzer_diagnostic.category-Style.severity = silent\n";
+
+            try
+            {
+                WriteTextIfChanged(fullPath, baselineText);
+                return fullPath;
+            }
+            catch
+            {
+                return File.Exists(fullPath) ? fullPath : null;
+            }
+        }
+
+        internal static int UpgradeExistingSolutionCsprojFiles(
+            string projectRoot,
+            MonocleWorkspaceSync.SyncConfig config,
+            string slnFileName,
+            string slnText)
+        {
+            if (string.IsNullOrEmpty(projectRoot) || !Directory.Exists(projectRoot) || config == null)
+            {
+                return 0;
+            }
+
+            EnsureUnityCompilerBaselineGlobalConfig(projectRoot);
+            if (string.IsNullOrEmpty(slnText))
+            {
+                return 0;
+            }
+
+            var activeCsprojNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int updatedCount = 0;
+
+            foreach (Match match in SlnCsprojTokenRegex.Matches(slnText))
+            {
+                string rawRel = match.Groups["path"].Value.Trim().Replace('\\', '/');
+                if (string.IsNullOrEmpty(rawRel)) continue;
+                activeCsprojNames.Add(Path.GetFileName(rawRel));
+
+                string fullCsproj = Path.IsPathRooted(rawRel)
+                    ? MonocleWorkspaceSync.NormalizePath(rawRel)
+                    : MonocleWorkspaceSync.NormalizePath(Path.Combine(projectRoot, rawRel));
+
+                if (!MonocleWorkspaceSync.IsSubPathOf(fullCsproj, projectRoot) || !File.Exists(fullCsproj))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    string existing = File.ReadAllText(fullCsproj, Encoding.UTF8);
+                    string normalized = InjectGeneratedCsProject(projectRoot, config, fullCsproj, existing);
+                    if (!string.Equals(existing, normalized, StringComparison.Ordinal))
+                    {
+                        File.WriteAllText(fullCsproj, normalized, Encoding.UTF8);
+                        updatedCount++;
+                    }
+                }
+                catch
+                {
+                    // Ignore locked or transient .csproj file
+                }
+            }
+
+            // Remove any Unity-generated root *.csproj files that are NOT part of the active .slnx/.sln
+            // (e.g. orphaned *.Player.csproj or stale Legacy v4.7.1 package .csproj files left behind after
+            // unchecking Registry/Built-in flags, which fail MSBuild with MSB3644/CS0518 if scanned by Roslyn).
+            if (activeCsprojNames.Count > 0)
+            {
+                try
+                {
+                    foreach (string rootCsproj in Directory.GetFiles(projectRoot, "*.csproj", SearchOption.TopDirectoryOnly))
+                    {
+                        string fileName = Path.GetFileName(rootCsproj);
+                        if (activeCsprojNames.Contains(fileName))
+                        {
+                            continue;
+                        }
+
+                        if (IsUnityGeneratedCsprojFile(rootCsproj, fileName))
+                        {
+                            File.Delete(rootCsproj);
+                            updatedCount++;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Best-effort cleanup
+                }
+            }
+
+            if (updatedCount > 0)
+            {
+                PurgeStaleMsBuildDesignTimeCaches(projectRoot);
+            }
+
+            return updatedCount;
+        }
+
+        private static bool IsUnityGeneratedCsprojFile(string csprojFullPath, string fileName)
+        {
+            if (fileName.EndsWith(".Player.csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            try
+            {
+                string text = File.ReadAllText(csprojFullPath, Encoding.UTF8);
+                return text.IndexOf("<UnityProjectGenerator>", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                       text.IndexOf("use AssetPostprocessor.OnGeneratedCSProject", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                       text.IndexOf("{E097FAD1-6243-4DAD-9C02-E9B9EFC3FFC1}", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static void PurgeStaleMsBuildDesignTimeCaches(string projectRoot)
+        {
+            if (string.IsNullOrEmpty(projectRoot)) return;
+            string tempDir = Path.Combine(projectRoot, "Temp");
+            if (!Directory.Exists(tempDir)) return;
+
+            try
+            {
+                string tempObjDir = Path.Combine(tempDir, "obj");
+                if (Directory.Exists(tempObjDir))
+                {
+                    foreach (string cacheFile in Directory.GetFiles(tempObjDir, "*.cache", SearchOption.AllDirectories))
+                    {
+                        try { File.Delete(cacheFile); } catch { }
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort cache cleanup
+            }
+        }
+
         internal static string InjectGeneratedCsProject(
             string projectRoot,
             MonocleWorkspaceSync.SyncConfig config,
@@ -419,14 +635,77 @@ namespace MoritzWundke.Monocle.Editor
             string content)
         {
             if (string.IsNullOrEmpty(content) || config == null) return content;
+            if (content.LastIndexOf("</Project>", StringComparison.OrdinalIgnoreCase) < 0) return content;
+
+            string csprojDir = !string.IsNullOrEmpty(csprojPath)
+                ? (Path.GetDirectoryName(Path.GetFullPath(csprojPath)) ?? projectRoot)
+                : projectRoot;
+            string eol = content.Contains("\r\n") ? "\r\n" : "\n";
+
+            string baselineGlobalConfigPath = EnsureUnityCompilerBaselineGlobalConfig(projectRoot);
+            UnityAssemblyCompilerInfo compilerInfo = TryGetUnityAssemblyCompilerInfo(projectRoot, csprojPath);
+
+            // 1. Align <LangVersion> with Unity's CompilationPipeline (replaces VSTU's <LangVersion>latest</LangVersion>
+            //    fallback when MonocleExternalCodeEditor is active so Roslyn never suggests C# 12/13 syntax Unity rejects).
+            string targetLangVersion = !string.IsNullOrWhiteSpace(compilerInfo?.LanguageVersion)
+                ? compilerInfo.LanguageVersion.Trim()
+                : DefaultUnityLangVersion;
+            bool explicitUnpinnedRsp = compilerInfo != null &&
+                                       compilerInfo.HasExplicitRspLangVersion &&
+                                       (string.Equals(targetLangVersion, "latest", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(targetLangVersion, "default", StringComparison.OrdinalIgnoreCase));
+            if (!explicitUnpinnedRsp)
+            {
+                content = UnpinnedLangVersionRegex.Replace(content, $"${{1}}{EscapeXml(targetLangVersion)}${{2}}");
+            }
+
+            // 2. Strip <None Include="...dll" /> entries, migrate narrow search-path overrides, & deduplicate <Reference> items.
+            //    VSTU's GenerateAllAssetProjectParts emits every .dll in Assets/ (including disabled legacy .NET 3.5
+            //    backports like Assets/Parse/Plugins/Unity.Tasks.dll) into @(None), which MSBuild's {CandidateAssemblyFiles}
+            //    searches BEFORE {HintPathFromItem}, hijacking <Reference Include="Unity.Tasks"> and causing false CS0433.
+            bool removedItems = false;
+            bool removedProps = false;
+
+            string withoutLegacySearchProps = LegacyNarrowSearchPathsRegex.Replace(content, string.Empty);
+            if (!ReferenceEquals(withoutLegacySearchProps, content) &&
+                !string.Equals(withoutLegacySearchProps, content, StringComparison.Ordinal))
+            {
+                content = withoutLegacySearchProps;
+                removedProps = true;
+            }
+
+            string withoutNoneDlls = NoneDllItemRegex.Replace(content, string.Empty);
+            if (!ReferenceEquals(withoutNoneDlls, content) && !string.Equals(withoutNoneDlls, content, StringComparison.Ordinal))
+            {
+                content = withoutNoneDlls;
+                removedItems = true;
+            }
+
+            string reconciledRefs = ReconcileCsprojReferences(csprojDir, content, compilerInfo, out bool removedRefs);
+            if (removedRefs)
+            {
+                content = reconciledRefs;
+                removedItems = true;
+            }
+
+            if (removedItems)
+            {
+                content = EmptyItemGroupRegex.Replace(content, string.Empty);
+            }
+
+            if (removedProps)
+            {
+                content = EmptyPropertyGroupRegex.Replace(content, string.Empty);
+            }
+
+            // 3. Merge any csc.rsp -nowarn: diagnostic suppressions into <NoWarn>
+            if (compilerInfo != null && compilerInfo.NoWarnCodes.Count > 0)
+            {
+                content = MergeCsprojNoWarnCodes(content, compilerInfo.NoWarnCodes);
+            }
 
             MonocleWorkspaceSync.StyleGuideConfig sg = config.styleGuide;
             bool isEditableCsproj = IsEditableCsProject(projectRoot, sg, csprojPath, content);
-            if (!isEditableCsproj)
-            {
-                // Skip read-only Library/PackageCache & built-in package .csproj files so third-party warnings never flood agents
-                return content;
-            }
 
             EnsureCsprojCacheWarm(projectRoot, config);
 
@@ -440,56 +719,152 @@ namespace MoritzWundke.Monocle.Editor
                 styleActive = _cachedStyleActive;
             }
 
-            if (!config.enableUnityRoslynAnalyzers && !styleActive)
+            // 4. Unity compiler parity PropertyGroup (evaluated BEFORE Sdk.targets / Microsoft.CSharp.targets)
+            var propLines = new List<string>();
+
+            void AddPropertyIfMissing(string propName, string rawXmlValue)
+            {
+                if (content.IndexOf($"<{propName}>", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    content.IndexOf($"<{propName} ", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    propLines.Add($"    <{propName}>{rawXmlValue}</{propName}>");
+                }
+            }
+
+            // Exclude {CandidateAssemblyFiles} (@(None)) so disabled Assets/**/*.dll files never hijack <HintPath>,
+            // while keeping $(ReferencePath) and $(OutDir) intact for MSBuild design-time project reference resolution.
+            AddPropertyIfMissing("AssemblySearchPaths", "$(ReferencePath);{HintPathFromItem};{RawFileName};$(OutDir)");
+            AddPropertyIfMissing("DisableTransitiveProjectReferences", "true");
+            AddPropertyIfMissing("DisableImplicitFrameworkDefines", "true");
+            AddPropertyIfMissing("GenerateTargetFrameworkAttribute", "false");
+            AddPropertyIfMissing("AddAdditionalExplicitAssemblyReferences", "false");
+            AddPropertyIfMissing("ImplicitlyExpandNETStandardFacades", "false");
+            AddPropertyIfMissing("ImplicitlyExpandDesignTimeFacades", "false");
+
+            // Unity .csproj files supply explicit <Reference><HintPath> DLLs rather than NuGet <PackageReference>s;
+            // skipping ResolvePackageAssets prevents NETSDK1004 / stale Temp/obj/*/project.assets.json design-time failures
+            // (which otherwise leave a project with 0 MetadataReferences and cascade CS0518 / CS0122 errors into tests).
+            if (content.IndexOf("<PackageReference", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                AddPropertyIfMissing("SkipResolvePackageAssets", "true");
+                AddPropertyIfMissing("GenerateDependencyFile", "false");
+            }
+
+            if (!string.IsNullOrEmpty(compilerInfo?.RulesetPath) && File.Exists(compilerInfo.RulesetPath))
+            {
+                string formattedRuleset = FormatCsprojIncludePath(csprojDir, projectRoot, compilerInfo.RulesetPath);
+                AddPropertyIfMissing("CodeAnalysisRuleSet", EscapeXml(formattedRuleset));
+            }
+
+            if (isEditableCsproj &&
+                styleActive &&
+                sg.roslyn.injectIntoEditableCsproj &&
+                sg.roslyn.enforceCodeStyleInBuild)
+            {
+                AddPropertyIfMissing("EnforceCodeStyleInBuild", "true");
+            }
+
+            // 5. ItemGroup: Unity CompilationPipeline analyzers/source-generators, Unity baseline .globalconfig,
+            //    and (for editable assemblies only) Microsoft.Unity.Analyzers.dll + Monocle Style Guide configs.
+            var itemLines = new List<string>();
+            var addedItemRelPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void TryAddAnalyzerDll(string dllFullPath)
+            {
+                if (string.IsNullOrEmpty(dllFullPath) || !File.Exists(dllFullPath)) return;
+                string dllName = Path.GetFileName(dllFullPath);
+                if (content.IndexOf(dllName, StringComparison.OrdinalIgnoreCase) >= 0) return;
+
+                string includeDll = FormatCsprojIncludePath(csprojDir, projectRoot, dllFullPath);
+                if (addedItemRelPaths.Add("analyzer:" + dllName))
+                {
+                    itemLines.Add($"    <Analyzer Include=\"{EscapeXml(includeDll)}\" />");
+                }
+            }
+
+            void TryAddEditorConfigFile(string cfgFullPath)
+            {
+                if (string.IsNullOrEmpty(cfgFullPath) || !File.Exists(cfgFullPath)) return;
+                string includeCfg = FormatCsprojIncludePath(csprojDir, projectRoot, cfgFullPath);
+                if (ContainsItemIncludePath(content, "EditorConfigFiles", includeCfg)) return;
+
+                if (addedItemRelPaths.Add("editorconfig:" + includeCfg))
+                {
+                    itemLines.Add($"    <EditorConfigFiles Include=\"{EscapeXml(includeCfg)}\" />");
+                }
+            }
+
+            void TryAddAdditionalFile(string addFullPath)
+            {
+                if (string.IsNullOrEmpty(addFullPath) || !File.Exists(addFullPath)) return;
+                string includeAdd = FormatCsprojIncludePath(csprojDir, projectRoot, addFullPath);
+                if (ContainsItemIncludePath(content, "AdditionalFiles", includeAdd)) return;
+
+                if (addedItemRelPaths.Add("additional:" + includeAdd))
+                {
+                    itemLines.Add($"    <AdditionalFiles Include=\"{EscapeXml(includeAdd)}\" />");
+                }
+            }
+
+            // Restore Unity's own Roslyn analyzers & Source Generators (UI Toolkit, Netcode, Entities, [RoslynAnalyzer] DLLs)
+            // that com.unity.ide.visualstudio omits when CodeEditor.CurrentEditor is MonocleExternalCodeEditor.
+            if (compilerInfo != null)
+            {
+                foreach (string unityAnalyzerDll in compilerInfo.AnalyzerDllPaths)
+                {
+                    TryAddAnalyzerDll(unityAnalyzerDll);
+                }
+
+                if (!string.IsNullOrEmpty(compilerInfo.AnalyzerConfigPath))
+                {
+                    TryAddEditorConfigFile(compilerInfo.AnalyzerConfigPath);
+                }
+
+                foreach (string addFile in compilerInfo.AdditionalFilePaths)
+                {
+                    TryAddAdditionalFile(addFile);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(baselineGlobalConfigPath))
+            {
+                TryAddEditorConfigFile(baselineGlobalConfigPath);
+            }
+
+            if (isEditableCsproj)
+            {
+                if (config.enableUnityRoslynAnalyzers || (styleActive && sg.roslyn.injectIntoEditableCsproj))
+                {
+                    foreach (string dllFullPath in analyzerPaths)
+                    {
+                        TryAddAnalyzerDll(dllFullPath);
+                    }
+                }
+
+                if (styleActive && sg.roslyn.injectIntoEditableCsproj)
+                {
+                    TryAddEditorConfigFile(Path.Combine(projectRoot, ".editorconfig"));
+                    if (sg.roslyn.syncUnityEditorCompilerConfig)
+                    {
+                        TryAddEditorConfigFile(Path.Combine(projectRoot, GlobalAnalyzerConfigRelPath));
+                    }
+                }
+            }
+
+            if (propLines.Count == 0 && itemLines.Count == 0)
             {
                 return content;
             }
 
-            int closeIdx = content.LastIndexOf("</Project>", StringComparison.OrdinalIgnoreCase);
-            if (closeIdx < 0) return content;
-
-            string csprojDir = !string.IsNullOrEmpty(csprojPath)
-                ? (Path.GetDirectoryName(Path.GetFullPath(csprojPath)) ?? projectRoot)
-                : projectRoot;
-            string eol = content.Contains("\r\n") ? "\r\n" : "\n";
             var injection = new StringBuilder();
-
-            // 1. PropertyGroup: <EnforceCodeStyleInBuild>
-            if (styleActive &&
-                sg.roslyn.injectIntoEditableCsproj &&
-                sg.roslyn.enforceCodeStyleInBuild &&
-                content.IndexOf("<EnforceCodeStyleInBuild>", StringComparison.OrdinalIgnoreCase) < 0)
+            if (propLines.Count > 0)
             {
                 injection.Append($"  <PropertyGroup>{eol}");
-                injection.Append($"    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>{eol}");
+                foreach (string line in propLines)
+                {
+                    injection.Append(line).Append(eol);
+                }
                 injection.Append($"  </PropertyGroup>{eol}");
-            }
-
-            // 2. ItemGroup: <Analyzer Include="..." /> & <EditorConfigFiles Include="..." />
-            var itemLines = new List<string>();
-
-            if (config.enableUnityRoslynAnalyzers || (styleActive && sg.roslyn.injectIntoEditableCsproj))
-            {
-                foreach (string dllFullPath in analyzerPaths)
-                {
-                    if (!File.Exists(dllFullPath)) continue;
-                    string dllName = Path.GetFileName(dllFullPath);
-                    if (content.IndexOf(dllName, StringComparison.OrdinalIgnoreCase) >= 0) continue;
-
-                    string relDll = Path.GetRelativePath(csprojDir, dllFullPath).Replace('\\', '/');
-                    itemLines.Add($"    <Analyzer Include=\"{EscapeXml(relDll)}\" />");
-                }
-            }
-
-            if (styleActive && sg.roslyn.injectIntoEditableCsproj)
-            {
-                string rootEditorConfig = Path.Combine(projectRoot, ".editorconfig");
-                if (File.Exists(rootEditorConfig) &&
-                    content.IndexOf("<EditorConfigFiles", StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    string relEc = Path.GetRelativePath(csprojDir, rootEditorConfig).Replace('\\', '/');
-                    itemLines.Add($"    <EditorConfigFiles Include=\"{EscapeXml(relEc)}\" />");
-                }
             }
 
             if (itemLines.Count > 0)
@@ -502,8 +877,521 @@ namespace MoritzWundke.Monocle.Editor
                 injection.Append($"  </ItemGroup>{eol}");
             }
 
-            if (injection.Length == 0) return content;
-            return content.Insert(closeIdx, injection.ToString());
+            int insertIdx = FindCsprojInjectionIndex(content);
+            return insertIdx >= 0 ? content.Insert(insertIdx, injection.ToString()) : content;
+        }
+
+        private static string FormatCsprojIncludePath(string csprojDir, string projectRoot, string targetFullPath)
+        {
+            string normTarget = MonocleWorkspaceSync.NormalizePath(targetFullPath);
+            if (!string.IsNullOrEmpty(projectRoot) && MonocleWorkspaceSync.IsSubPathOf(normTarget, projectRoot))
+            {
+                return Path.GetRelativePath(csprojDir, normTarget).Replace('\\', '/');
+            }
+            return normTarget;
+        }
+
+        private static int FindCsprojInjectionIndex(string content)
+        {
+            foreach (string marker in new[]
+            {
+                "<Import Project=\"Sdk.targets\"",
+                "<Import Project=\"$(MSBuildToolsPath)",
+                "<Import Project=\"$(MSBuildBinPath)"
+            })
+            {
+                int idx = content.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    int lineStart = idx;
+                    while (lineStart > 0 && (content[lineStart - 1] == ' ' || content[lineStart - 1] == '\t'))
+                    {
+                        lineStart--;
+                    }
+                    return lineStart;
+                }
+            }
+
+            return content.LastIndexOf("</Project>", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool ContainsItemIncludePath(string csprojContent, string itemTagName, string forwardSlashRelPath)
+        {
+            if (string.IsNullOrEmpty(csprojContent) || string.IsNullOrEmpty(forwardSlashRelPath)) return false;
+            string escapedUnix = EscapeXml(forwardSlashRelPath);
+            string escapedWin = EscapeXml(forwardSlashRelPath.Replace('/', '\\'));
+
+            return csprojContent.IndexOf($"<{itemTagName} Include=\"{escapedUnix}\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   csprojContent.IndexOf($"<{itemTagName} Include=\"{escapedWin}\"", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static string MergeCsprojNoWarnCodes(string content, List<string> extraCodes)
+        {
+            const string openTag = "<NoWarn>";
+            const string closeTag = "</NoWarn>";
+            int start = content.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
+            if (start < 0) return content;
+            int valStart = start + openTag.Length;
+            int end = content.IndexOf(closeTag, valStart, StringComparison.OrdinalIgnoreCase);
+            if (end < 0) return content;
+
+            string existingRaw = content.Substring(valStart, end - valStart);
+            var parts = existingRaw
+                .Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .ToList();
+            var seen = new HashSet<string>(parts, StringComparer.OrdinalIgnoreCase);
+            bool added = false;
+
+            foreach (string code in extraCodes)
+            {
+                string trimmed = code?.Trim();
+                if (!string.IsNullOrEmpty(trimmed) && seen.Add(trimmed))
+                {
+                    parts.Add(trimmed);
+                    added = true;
+                }
+            }
+
+            if (!added) return content;
+            return content.Substring(0, valStart) + string.Join(";", parts) + content.Substring(end);
+        }
+
+        private static string ReconcileCsprojReferences(
+            string csprojDir,
+            string content,
+            UnityAssemblyCompilerInfo compilerInfo,
+            out bool modified)
+        {
+            modified = false;
+            if (content.IndexOf("<Reference ", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                return content;
+            }
+
+            MatchCollection matches = ReferenceBlockRegex.Matches(content);
+            if (matches.Count <= 1)
+            {
+                return content;
+            }
+
+            bool hasLiveRefSet = compilerInfo != null && compilerInfo.ValidReferenceFullPaths.Count > 0;
+            var bySimpleName = new Dictionary<string, List<(Match Match, string FullHintPath)>>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < matches.Count; i++)
+            {
+                Match m = matches[i];
+                string simpleName = UnescapeXmlAndMsBuildPath(m.Groups["name"].Value).Trim();
+                string rawHint = UnescapeXmlAndMsBuildPath(m.Groups["hint"].Value).Trim();
+                if (string.IsNullOrEmpty(rawHint)) continue;
+
+                string normalizedHint = rawHint.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+                string fullHint = MonocleWorkspaceSync.NormalizePath(
+                    Path.IsPathRooted(normalizedHint)
+                        ? normalizedHint
+                        : Path.Combine(csprojDir, normalizedHint));
+
+                if (!bySimpleName.TryGetValue(simpleName, out var bucket))
+                {
+                    bucket = new List<(Match, string)>();
+                    bySimpleName[simpleName] = bucket;
+                }
+                bucket.Add((m, fullHint));
+            }
+
+            var toRemove = new HashSet<int>();
+
+            // If duplicate <Reference Include="SameName"> entries exist (e.g. legacy root Unity.Tasks.dll alongside
+            // dotNet45/Unity.Tasks.dll), keep only the best match (valid CompilationPipeline reference or modern .NET 4.x/netstandard copy).
+            foreach (var kvp in bySimpleName)
+            {
+                if (kvp.Value.Count <= 1) continue;
+
+                int keepIdxInBucket = 0;
+                int bestScore = int.MinValue;
+                for (int j = 0; j < kvp.Value.Count; j++)
+                {
+                    string candidatePath = kvp.Value[j].FullHintPath.Replace('\\', '/');
+                    int score = 0;
+                    if (hasLiveRefSet && compilerInfo.ValidReferenceFullPaths.Contains(kvp.Value[j].FullHintPath)) score += 100;
+                    if (candidatePath.IndexOf("/dotnet45/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        candidatePath.IndexOf("/dotnet4/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        candidatePath.IndexOf("/net4", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        candidatePath.IndexOf("/netstandard", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        score += 20;
+                    }
+                    if (File.Exists(kvp.Value[j].FullHintPath)) score += 5;
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        keepIdxInBucket = j;
+                    }
+                }
+
+                for (int j = 0; j < kvp.Value.Count; j++)
+                {
+                    if (j == keepIdxInBucket) continue;
+                    Match dupMatch = kvp.Value[j].Match;
+                    for (int i = 0; i < matches.Count; i++)
+                    {
+                        if (matches[i].Index == dupMatch.Index)
+                        {
+                            toRemove.Add(i);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (toRemove.Count == 0)
+            {
+                return content;
+            }
+
+            modified = true;
+            var sb = new StringBuilder(content.Length);
+            int cursor = 0;
+            for (int i = 0; i < matches.Count; i++)
+            {
+                if (!toRemove.Contains(i)) continue;
+                Match m = matches[i];
+                if (m.Index > cursor)
+                {
+                    sb.Append(content, cursor, m.Index - cursor);
+                }
+                cursor = m.Index + m.Length;
+            }
+            if (cursor < content.Length)
+            {
+                sb.Append(content, cursor, content.Length - cursor);
+            }
+
+            return sb.ToString();
+        }
+
+        private static string UnescapeXmlAndMsBuildPath(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            return value
+                .Replace("&amp;", "&")
+                .Replace("&apos;", "'")
+                .Replace("&quot;", "\"")
+                .Replace("&lt;", "<")
+                .Replace("&gt;", ">")
+                .Replace("%3b", ";")
+                .Replace("%3B", ";")
+                .Replace("%25", "%");
+        }
+
+        private static UnityAssemblyCompilerInfo TryGetUnityAssemblyCompilerInfo(string projectRoot, string csprojPath)
+        {
+            string stem = !string.IsNullOrEmpty(csprojPath)
+                ? Path.GetFileNameWithoutExtension(csprojPath)
+                : string.Empty;
+            if (string.IsNullOrEmpty(stem)) return null;
+
+            Dictionary<string, UnityAssemblyCompilerInfo> testOverride = CompilerInfoOverrideForTesting;
+            if (testOverride != null)
+            {
+                return testOverride.TryGetValue(stem, out UnityAssemblyCompilerInfo ov) ? ov : null;
+            }
+
+            Dictionary<string, UnityAssemblyCompilerInfo> map;
+            lock (CacheLock)
+            {
+                map = _cachedCompilerInfos;
+            }
+
+            if (map == null)
+            {
+                try
+                {
+                    map = QueryUnityCompilationPipelineNoInline(projectRoot);
+                }
+                catch
+                {
+                    map = new Dictionary<string, UnityAssemblyCompilerInfo>(StringComparer.OrdinalIgnoreCase);
+                }
+
+                lock (CacheLock)
+                {
+                    _cachedCompilerInfos ??= map;
+                    map = _cachedCompilerInfos;
+                }
+            }
+
+            return map.TryGetValue(stem, out UnityAssemblyCompilerInfo info) ? info : null;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static Dictionary<string, UnityAssemblyCompilerInfo> QueryUnityCompilationPipelineNoInline(string projectRoot)
+        {
+            var result = new Dictionary<string, UnityAssemblyCompilerInfo>(StringComparer.OrdinalIgnoreCase);
+            PopulateAssembliesFromPipeline(
+                result,
+                projectRoot,
+                UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor),
+                nameSuffix: string.Empty);
+
+            PopulateAssembliesFromPipeline(
+                result,
+                projectRoot,
+                UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Player),
+                nameSuffix: ".Player");
+
+            return result;
+        }
+
+        private static void PopulateAssembliesFromPipeline(
+            Dictionary<string, UnityAssemblyCompilerInfo> target,
+            string projectRoot,
+            UnityEditor.Compilation.Assembly[] assemblies,
+            string nameSuffix)
+        {
+            if (assemblies == null) return;
+
+            foreach (UnityEditor.Compilation.Assembly asm in assemblies)
+            {
+                if (asm == null || string.IsNullOrEmpty(asm.name)) continue;
+                string key = asm.name + (nameSuffix ?? string.Empty);
+                if (target.ContainsKey(key)) continue;
+
+                var info = new UnityAssemblyCompilerInfo
+                {
+                    AssemblyName = key,
+                    LanguageVersion = DefaultUnityLangVersion
+                };
+
+                string ResolveProjectPath(string raw)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+                    string cleaned = raw.Trim().Trim('"')
+                        .Replace('\\', Path.DirectorySeparatorChar)
+                        .Replace('/', Path.DirectorySeparatorChar);
+                    return MonocleWorkspaceSync.NormalizePath(
+                        Path.IsPathRooted(cleaned) || string.IsNullOrEmpty(projectRoot)
+                            ? cleaned
+                            : Path.Combine(projectRoot, cleaned));
+                }
+
+                if (asm.compiledAssemblyReferences != null)
+                {
+                    foreach (string compRef in asm.compiledAssemblyReferences)
+                    {
+                        string full = ResolveProjectPath(compRef);
+                        if (!string.IsNullOrEmpty(full)) info.ValidReferenceFullPaths.Add(full);
+                    }
+                }
+
+                if (asm.assemblyReferences != null)
+                {
+                    foreach (UnityEditor.Compilation.Assembly asmRef in asm.assemblyReferences)
+                    {
+                        if (asmRef == null || string.IsNullOrEmpty(asmRef.outputPath)) continue;
+                        string full = ResolveProjectPath(asmRef.outputPath);
+                        if (!string.IsNullOrEmpty(full)) info.ValidReferenceFullPaths.Add(full);
+                    }
+                }
+
+                UnityEditor.Compilation.ScriptCompilerOptions opts = asm.compilerOptions;
+                if (opts != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(opts.LanguageVersion))
+                    {
+                        info.LanguageVersion = opts.LanguageVersion.Trim();
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(opts.RoslynAnalyzerRulesetPath))
+                    {
+                        info.RulesetPath = ResolveProjectPath(opts.RoslynAnalyzerRulesetPath);
+                    }
+
+                    if (opts.RoslynAnalyzerDllPaths != null)
+                    {
+                        foreach (string an in opts.RoslynAnalyzerDllPaths)
+                        {
+                            string full = ResolveProjectPath(an);
+                            if (!string.IsNullOrEmpty(full) && !info.AnalyzerDllPaths.Contains(full))
+                            {
+                                info.AnalyzerDllPaths.Add(full);
+                            }
+                        }
+                    }
+
+                    // AnalyzerConfigPath and RoslynAdditionalFilePaths were added in Unity 2021.3.x patch releases / 2022.2+:
+                    // reflect safely so Monocle compiles across all Unity 2021.3+ releases.
+                    Type optsType = opts.GetType();
+                    var acpProp = optsType.GetProperty("AnalyzerConfigPath");
+                    if (acpProp?.GetValue(opts) is string acp && !string.IsNullOrWhiteSpace(acp))
+                    {
+                        info.AnalyzerConfigPath = ResolveProjectPath(acp);
+                    }
+
+                    var afpProp = optsType.GetProperty("RoslynAdditionalFilePaths");
+                    if (afpProp?.GetValue(opts) is string[] afps)
+                    {
+                        foreach (string af in afps)
+                        {
+                            string full = ResolveProjectPath(af);
+                            if (!string.IsNullOrEmpty(full) && !info.AdditionalFilePaths.Contains(full))
+                            {
+                                info.AdditionalFilePaths.Add(full);
+                            }
+                        }
+                    }
+
+                    if (opts.ResponseFiles != null)
+                    {
+                        foreach (string rspRel in opts.ResponseFiles)
+                        {
+                            string rspFull = ResolveProjectPath(rspRel);
+                            ParseResponseFileIntoCompilerInfo(rspFull, ResolveProjectPath, info, depth: 0);
+                        }
+                    }
+                }
+
+                target[key] = info;
+            }
+        }
+
+        internal static void ParseResponseFileIntoCompilerInfo(
+            string rspFullPath,
+            Func<string, string> resolvePath,
+            UnityAssemblyCompilerInfo info,
+            int depth = 0)
+        {
+            if (depth > 4 || string.IsNullOrEmpty(rspFullPath) || !File.Exists(rspFullPath)) return;
+
+            string[] lines;
+            try
+            {
+                lines = File.ReadAllLines(rspFullPath, Encoding.UTF8);
+            }
+            catch
+            {
+                return;
+            }
+
+            foreach (string rawLine in lines)
+            {
+                string trimmed = rawLine?.Trim();
+                if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith("#", StringComparison.Ordinal)) continue;
+
+                foreach (string token in TokenizeRspLine(trimmed))
+                {
+                    if (string.IsNullOrEmpty(token)) continue;
+                    if (token.StartsWith("@", StringComparison.Ordinal) && token.Length > 1)
+                    {
+                        string nested = resolvePath(token.Substring(1));
+                        ParseResponseFileIntoCompilerInfo(nested, resolvePath, info, depth + 1);
+                        continue;
+                    }
+
+                    if (token[0] != '-' && token[0] != '/') continue;
+                    int colon = token.IndexOf(':');
+                    if (colon <= 1 || colon >= token.Length - 1) continue;
+
+                    string key = token.Substring(1, colon - 1).Trim().ToLowerInvariant();
+                    string val = token.Substring(colon + 1).Trim().Trim('"');
+                    if (string.IsNullOrEmpty(val)) continue;
+
+                    switch (key)
+                    {
+                        case "langversion":
+                            info.LanguageVersion = val;
+                            info.HasExplicitRspLangVersion = true;
+                            break;
+                        case "analyzer":
+                        case "a":
+                            foreach (string part in val.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                string full = resolvePath(part);
+                                if (!string.IsNullOrEmpty(full) && !info.AnalyzerDllPaths.Contains(full))
+                                {
+                                    info.AnalyzerDllPaths.Add(full);
+                                }
+                            }
+                            break;
+                        case "analyzerconfig":
+                            info.AnalyzerConfigPath = resolvePath(val);
+                            break;
+                        case "additionalfile":
+                            foreach (string part in val.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                string full = resolvePath(part);
+                                if (!string.IsNullOrEmpty(full) && !info.AdditionalFilePaths.Contains(full))
+                                {
+                                    info.AdditionalFilePaths.Add(full);
+                                }
+                            }
+                            break;
+                        case "r":
+                        case "reference":
+                            foreach (string part in val.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                int aliasEq = part.IndexOf('=');
+                                string refPath = aliasEq >= 0 ? part.Substring(aliasEq + 1) : part;
+                                string full = resolvePath(refPath);
+                                if (!string.IsNullOrEmpty(full))
+                                {
+                                    info.ValidReferenceFullPaths.Add(full);
+                                }
+                            }
+                            break;
+                        case "nowarn":
+                            foreach (string code in val.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                if (!info.NoWarnCodes.Contains(code))
+                                {
+                                    info.NoWarnCodes.Add(code);
+                                }
+                            }
+                            break;
+                    }
+                }
+            }
+        }
+
+        private static List<string> TokenizeRspLine(string line)
+        {
+            var tokens = new List<string>();
+            var cur = new StringBuilder();
+            bool inQuotes = false;
+
+            for (int i = 0; i < line.Length; i++)
+            {
+                char ch = line[i];
+                if (ch == '"' && (i == 0 || line[i - 1] != '\\'))
+                {
+                    inQuotes = !inQuotes;
+                    continue;
+                }
+
+                if (!inQuotes && char.IsWhiteSpace(ch))
+                {
+                    if (cur.Length > 0)
+                    {
+                        tokens.Add(cur.ToString());
+                        cur.Clear();
+                    }
+                    continue;
+                }
+
+                if (!inQuotes && ch == '#' && cur.Length == 0)
+                {
+                    break;
+                }
+
+                cur.Append(ch);
+            }
+
+            if (cur.Length > 0)
+            {
+                tokens.Add(cur.ToString());
+            }
+
+            return tokens;
         }
 
         private static bool IsEditableCsProject(
@@ -518,21 +1406,14 @@ namespace MoritzWundke.Monocle.Editor
 
             if (!excludeReadOnly) return true;
 
-            // Fast check 1: Inspect <Compile Include="..." /> paths inside the generated .csproj
-            bool hasPackageCacheCompile =
-                content.IndexOf("Library\\PackageCache\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Library/PackageCache/", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Resources\\PackageManager\\BuiltInPackages\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0;
+            // Fast check 1: Inspect ONLY <Compile Include="..." /> items (never <Reference><HintPath> or <Analyzer>,
+            // which legitimately point into Library/PackageCache and BuiltInPackages inside Assembly-CSharp.csproj!)
+            InspectCompileIncludes(content, out bool hasReadOnlyPackageCompile, out bool hasAssetsCompile);
 
-            if (hasPackageCacheCompile)
+            if (hasReadOnlyPackageCompile && !hasAssetsCompile)
             {
                 return false;
             }
-
-            bool hasAssetsCompile =
-                content.IndexOf("Include=\"Assets\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                content.IndexOf("Include=\"Assets/", StringComparison.OrdinalIgnoreCase) >= 0;
 
             if (hasAssetsCompile)
             {
@@ -560,6 +1441,49 @@ namespace MoritzWundke.Monocle.Editor
             return applyPackages;
         }
 
+        private static void InspectCompileIncludes(
+            string csprojContent,
+            out bool hasReadOnlyPackageCompile,
+            out bool hasAssetsCompile)
+        {
+            hasReadOnlyPackageCompile = false;
+            hasAssetsCompile = false;
+            if (string.IsNullOrEmpty(csprojContent)) return;
+
+            const string marker = "<Compile Include=\"";
+            int searchFrom = 0;
+            while (searchFrom < csprojContent.Length)
+            {
+                int idx = csprojContent.IndexOf(marker, searchFrom, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) break;
+
+                int pathStart = idx + marker.Length;
+                int pathEnd = csprojContent.IndexOf('"', pathStart);
+                if (pathEnd < 0) break;
+
+                string includePath = csprojContent.Substring(pathStart, pathEnd - pathStart);
+                if (includePath.IndexOf("Library\\PackageCache\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    includePath.IndexOf("Library/PackageCache/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    includePath.IndexOf("Resources\\PackageManager\\BuiltInPackages\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    includePath.IndexOf("Resources/PackageManager/BuiltInPackages/", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    hasReadOnlyPackageCompile = true;
+                }
+                else if (includePath.StartsWith("Assets\\", StringComparison.OrdinalIgnoreCase) ||
+                         includePath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasAssetsCompile = true;
+                }
+
+                if (hasReadOnlyPackageCompile && hasAssetsCompile)
+                {
+                    break;
+                }
+
+                searchFrom = pathEnd + 1;
+            }
+        }
+
         private static void EnsureCsprojCacheWarm(string projectRoot, MonocleWorkspaceSync.SyncConfig config)
         {
             lock (CacheLock)
@@ -569,7 +1493,7 @@ namespace MoritzWundke.Monocle.Editor
 
             try
             {
-                UnityEditor.PackageManager.PackageInfo[] packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+                UnityEditor.PackageManager.PackageInfo[] packages = GetRegisteredPackagesNoInline();
                 List<DiscoveredStylePack> packs = DiscoverUpmStylePacks(packages, config.styleGuide);
                 bool active = IsStyleGuideActive(config.styleGuide, packs);
                 List<string> analyzers = ResolveActiveAnalyzerPaths(projectRoot, config, packs);
@@ -578,16 +1502,20 @@ namespace MoritzWundke.Monocle.Editor
             }
             catch
             {
-                // Fallback to bundled analyzer only
+                // Fallback to bundled analyzer + UPM index assemblies (also safe in standalone headless .NET tests)
                 string fallbackDll = Path.Combine(projectRoot, BundledUnityAnalyzerRelPath);
-                lock (CacheLock)
-                {
-                    _cachedActiveAnalyzerPaths = File.Exists(fallbackDll)
-                        ? new List<string> { fallbackDll }
-                        : new List<string>();
-                }
+                List<string> fallbackAnalyzers = File.Exists(fallbackDll)
+                    ? new List<string> { fallbackDll }
+                    : new List<string>();
+                List<object> assemblies = LoadAssembliesFromUpmIndex(projectRoot);
+                bool active = config.styleGuide != null && config.styleGuide.enabled;
+                UpdateCsprojCache(config, assemblies, active, fallbackAnalyzers);
             }
         }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static UnityEditor.PackageManager.PackageInfo[] GetRegisteredPackagesNoInline() =>
+            UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
 
         private static void UpdateCsprojCache(
             MonocleWorkspaceSync.SyncConfig config,

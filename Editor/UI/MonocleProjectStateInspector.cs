@@ -217,6 +217,7 @@ namespace MoritzWundke.Monocle.Editor
         public const string ActionFixPackageCsprojFlags = "fix-package-csproj-flags";
         public const string ActionInstallVsix = "install-vsix";
         public const string ActionBroadcastVsix = "broadcast-vsix";
+        public const string ActionRevealZedExtension = "reveal-zed-extension";
         public const string ActionInstallAnalyzers = "install-analyzers";
         public const string ActionSyncStyleGuide = "sync-style-guide";
         public const string ActionConfigureAgents = "configure-agents";
@@ -404,7 +405,31 @@ namespace MoritzWundke.Monocle.Editor
             if (!isIdeEnabled || (backend.Capabilities & MonocleIdeCapabilities.VsixExtension) == 0)
             {
                 snapshot.ExtensionStatus = MonocleExtensionInstallStatus.NotApplicable;
-                if (isIdeEnabled)
+                if (isIdeEnabled && string.Equals(backend.Id, "zed", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool zedExtInstalled = MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(
+                        out string zedExtVer,
+                        opts.UserHomeDirectory);
+                    snapshot.InstalledExtensionVersion = zedExtVer;
+                    components.Add(zedExtInstalled
+                        ? new MonocleComponentStatus(
+                            "ide-extension",
+                            "Companion Zed Extension (monocle-unity)",
+                            $"Installed (v{zedExtVer} — monocle-unity-lsp & Snippets Active)",
+                            "Inline NUnit test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & Unity snippets enabled.",
+                            MonocleHealthLevel.Ready,
+                            ActionRevealZedExtension,
+                            "Reveal Source")
+                        : new MonocleComponentStatus(
+                            "ide-extension",
+                            "Companion Zed Extension (monocle-unity)",
+                            "Optional Dev Extension Ready (Library/Monocle/zed-extension)",
+                            "13 [Monocle] tasks, JSON schemas & MCP work natively; install 'monocle-unity' via Zed's 'zed: install dev extension' for inline test Code Actions, .asmdef GUID inlay hints, YAML usages & .meta rename sync.",
+                            MonocleHealthLevel.Ready,
+                            ActionRevealZedExtension,
+                            "Copy Path & Reveal"));
+                }
+                else if (isIdeEnabled)
                 {
                     components.Add(new MonocleComponentStatus(
                         "ide-extension",
@@ -1225,16 +1250,21 @@ namespace MoritzWundke.Monocle.Editor
             string backendId)
         {
             var sb = new StringBuilder(512);
-            sb.Append("v1|backend=").Append(backendId ?? string.Empty);
+            sb.Append("v5|backend=").Append(backendId ?? string.Empty);
             sb.Append("|emb=").Append(cfg.includeEmbeddedPackages);
             sb.Append("|ro=").Append(cfg.includeReadOnlyPackages);
             sb.Append("|trans=").Append(cfg.includeTransitivePackages);
             sb.Append("|mod=").Append(cfg.includeUnityModules);
+            sb.Append("|showLib=").Append(cfg.showLibraryFolder);
             sb.Append("|git=").Append(cfg.registerGitRepositories);
             sb.Append("|gitNoRem=").Append(cfg.registerGitRepositoriesWithoutRemotes);
             sb.Append("|roGuard=").Append(cfg.enforceReadOnlyPackages);
             sb.Append("|attach=").Append(cfg.injectUnityAttachLaunchConfig);
             sb.Append("|excl=").Append(string.Join(",", (cfg.excludedPackages ?? new List<string>()).Select(s => (s ?? string.Empty).Trim())));
+            if (string.Equals(backendId, "zed", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append("|zedExt=").Append(MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out _));
+            }
             sb.Append("|manifest=").Append(ComputeFileHashOrMissing(Path.Combine(projectRoot, "Packages", "manifest.json")));
             return ComputeShortSha256(sb.ToString());
         }
@@ -1249,7 +1279,7 @@ namespace MoritzWundke.Monocle.Editor
             string analyzerVer = hasAnalyzer ? (MonocleWorkspaceSync.GetInstalledAnalyzerVersion(projectRoot) ?? "present") : "none";
 
             var sb = new StringBuilder(512);
-            sb.Append("v1|roslyn=").Append(cfg.enableUnityRoslynAnalyzers);
+            sb.Append("v3|roslyn=").Append(cfg.enableUnityRoslynAnalyzers);
             sb.Append("|style=").Append(styleActive);
             sb.Append("|assets=").Append(cfg.styleGuide.scope.applyToAssets);
             sb.Append("|pkgs=").Append(cfg.styleGuide.scope.applyToEditablePackages);
@@ -1578,6 +1608,25 @@ namespace MoritzWundke.Monocle.Editor
                     return;
                 }
 
+                int mountableUpmCount = CountMountablePackagesInUpmIndex(projectRoot, config);
+                if (mountableUpmCount > 0)
+                {
+                    string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(projectRoot);
+                    string hubManifest = Path.Combine(MonocleWorkspaceSync.GetZedWorkspaceSlotDirectory(projectRoot), "hub-manifest.json");
+                    if (!Directory.Exists(hubDir) || !File.Exists(hubManifest))
+                    {
+                        exists = false;
+                        summary = ".zed/ + UPM Packages";
+                        missingReason = $"Zed 'UPM Packages' worktree hub ({mountableUpmCount} package(s)) has not been synced yet.";
+                        return;
+                    }
+
+                    exists = true;
+                    summary = $".zed/ + UPM Packages ({mountableUpmCount} package{(mountableUpmCount == 1 ? "" : "s")})";
+                    missingReason = null;
+                    return;
+                }
+
                 exists = true;
                 summary = ".zed/ (settings, tasks" + (File.Exists(debugPath) ? ", debug)" : ")");
                 missingReason = null;
@@ -1596,6 +1645,62 @@ namespace MoritzWundke.Monocle.Editor
             exists = File.Exists(Path.Combine(projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath));
             summary = backend?.DisplayName ?? "Workspace";
             missingReason = exists ? null : $"'{MonocleWorkspaceSync.UpmIndexRelativePath}' has not been generated yet.";
+        }
+
+        private static int CountMountablePackagesInUpmIndex(string projectRoot, MonocleWorkspaceSync.SyncConfig config)
+        {
+            string upmIndexPath = Path.Combine(projectRoot, MonocleWorkspaceSync.UpmIndexRelativePath);
+            if (!File.Exists(upmIndexPath)) return 0;
+
+            try
+            {
+                Dictionary<string, object> root = MonocleWorkspaceSync.LoadExistingJsonObject(upmIndexPath, backupOnParseError: false);
+                if (!root.TryGetValue("packages", out object pkgsObj) || pkgsObj is not List<object> pkgs)
+                {
+                    return 0;
+                }
+
+                int count = 0;
+                foreach (object item in pkgs)
+                {
+                    if (item is not Dictionary<string, object> pkg) continue;
+                    string name = pkg.TryGetValue("name", out object nObj) ? nObj?.ToString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrEmpty(name) || MonocleWorkspaceSync.IsPackageExcluded(name, config.excludedPackages))
+                    {
+                        continue;
+                    }
+
+                    string resolvedPath = pkg.TryGetValue("resolvedPath", out object rpObj) ? rpObj?.ToString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrWhiteSpace(resolvedPath) || !Directory.Exists(resolvedPath)) continue;
+
+                    bool isReadOnly = pkg.TryGetValue("isReadOnly", out object roObj) && roObj is bool rob && rob;
+                    string source = pkg.TryGetValue("source", out object srcObj) ? srcObj?.ToString() ?? string.Empty : string.Empty;
+                    bool isDirect = !pkg.TryGetValue("isDirectDependency", out object ddObj) || (ddObj is bool ddb && ddb);
+                    bool isModule = (pkg.TryGetValue("isModule", out object modObj) && modObj is bool mb && mb) ||
+                                    name.StartsWith("com.unity.modules.", StringComparison.OrdinalIgnoreCase);
+
+                    bool shouldMountEditable =
+                        !isReadOnly &&
+                        (string.Equals(source, "Local", StringComparison.OrdinalIgnoreCase) ||
+                         (config.includeEmbeddedPackages && string.Equals(source, "Embedded", StringComparison.OrdinalIgnoreCase)));
+
+                    bool shouldMountReadOnly =
+                        isReadOnly &&
+                        config.includeReadOnlyPackages &&
+                        (isDirect || config.includeTransitivePackages) &&
+                        (!isModule || config.includeUnityModules);
+
+                    if (shouldMountEditable || shouldMountReadOnly)
+                    {
+                        count++;
+                    }
+                }
+                return count;
+            }
+            catch
+            {
+                return 0;
+            }
         }
 
         private static string DetectWorkspaceSyncDrift(
@@ -1684,10 +1789,28 @@ namespace MoritzWundke.Monocle.Editor
                     styleActive &&
                     config.styleGuide.roslyn.injectIntoEditableCsproj &&
                     File.Exists(Path.Combine(projectRoot, ".editorconfig"));
-                bool hasEditorConfig = content.IndexOf("<EditorConfigFiles", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool hasEditorConfig =
+                    content.IndexOf(".editorconfig\"", StringComparison.OrdinalIgnoreCase) >= 0;
                 if (expectEditorConfig && !hasEditorConfig)
                 {
                     return $"Editable '{fileName}' does not include <EditorConfigFiles> for the active Style Guide yet.";
+                }
+
+                if (content.IndexOf("<LangVersion>latest</LangVersion>", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return $"'{fileName}' still uses '<LangVersion>latest</LangVersion>' instead of Unity's C# compiler version.";
+                }
+
+                if (content.IndexOf("<DesignTimeAssemblySearchPaths>{HintPathFromItem};{RawFileName}</DesignTimeAssemblySearchPaths>", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return $"'{fileName}' uses deprecated narrow DesignTimeAssemblySearchPaths — re-sync to restore design-time references.";
+                }
+
+                if (content.IndexOf("<None Include=\"", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    content.IndexOf(".dll\"", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    content.IndexOf("<AssemblySearchPaths>", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    return $"'{fileName}' lacks Unity assembly reference search-path isolation (can cause false CS0433 conflicts).";
                 }
 
                 bool expectEnforceBuild =
@@ -1718,12 +1841,23 @@ namespace MoritzWundke.Monocle.Editor
 
         private static string FindSampleEditableCsprojPath(string projectRoot, MonocleWorkspaceSync.SyncConfig config)
         {
+            string slnPath = MonocleWorkspaceSync.ResolveSolutionFilePath(projectRoot);
+            string slnText = File.Exists(slnPath) ? File.ReadAllText(slnPath, Encoding.UTF8) : null;
+
+            bool IsActiveInSolution(string csprojFullPath)
+            {
+                if (!File.Exists(csprojFullPath)) return false;
+                if (string.IsNullOrEmpty(slnText)) return true;
+                string fileName = Path.GetFileName(csprojFullPath);
+                return slnText.IndexOf(fileName, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+
             if (config.styleGuide.scope.applyToAssets)
             {
                 foreach (string defaultAsm in new[] { "Assembly-CSharp.csproj", "Assembly-CSharp-Editor.csproj" })
                 {
                     string candidate = Path.Combine(projectRoot, defaultAsm);
-                    if (File.Exists(candidate)) return candidate;
+                    if (IsActiveInSolution(candidate)) return candidate;
                 }
 
                 string assetsDir = Path.Combine(projectRoot, "Assets");
@@ -1732,8 +1866,9 @@ namespace MoritzWundke.Monocle.Editor
                     foreach (string asmdef in MonocleWorkspaceSync.EnumerateActiveAsmdefFiles(assetsDir))
                     {
                         string asmName = ReadAsmdefNameSafe(asmdef);
+                        if (string.IsNullOrEmpty(asmName)) continue;
                         string candidate = Path.Combine(projectRoot, $"{asmName}.csproj");
-                        if (File.Exists(candidate)) return candidate;
+                        if (IsActiveInSolution(candidate)) return candidate;
                     }
                 }
             }

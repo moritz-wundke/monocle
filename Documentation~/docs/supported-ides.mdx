@@ -23,13 +23,13 @@ Monocle adapts automatically to whichever **External Script Editor** you select 
 
 | Feature | VSIX Editors ¹ | Zed | Neovim (Sample) |
 | :--- | :--- | :--- | :--- |
-| **Multi-Root UPM Workspace** | ✅ `.code-workspace` | ✅ CLI Worktrees | ✅ `.nvim.lua` paths |
+| **Multi-Root UPM Workspace** | ✅ `.code-workspace` | ✅ `UPM Packages` Hub | ✅ `.nvim.lua` paths |
 | **UPM Explorer, Search & Lifecycle** | ✅ Sidebar & QuickPick | ⚡ Task + MCP | ⚡ `:UnityPackages` |
-| **`.meta` Hiding & Safe Moves** | ✅ Live Rename Hooks | ⚡ Excludes + MCP | ⚡ Excludes + MCP |
+| **`.meta` Hiding & Safe Moves** | ✅ Live Rename Hooks | ⚙️ Excludes + `monocle-unity` LSP | ⚡ Excludes + MCP |
 | **Multi-Repo Git** | ✅ Headless SCM | ✅ Per-Worktree | ⚙️ Git Plugins |
-| **Scaffolding & `.asmdef` Hints** | ✅ Menus & Inlay Hints | ⚡ Task + MCP | ⚡ MCP / CLI |
-| **Live Refresh, Play, Console & Tests** | ✅ Toolbar, Panel & Gutter | ⚡ Tasks + MCP | ⚡ `:Unity*` & RPC |
-| **YAML Asset Usages & C# Helpers** | ✅ CodeLens & Fixes | ⚡ Task + MCP | ⚡ MCP / CLI |
+| **Scaffolding & `.asmdef` Hints** | ✅ Menus & Inlay Hints | ⚙️ Schemas + `monocle-unity` LSP | ⚡ MCP / CLI |
+| **Live Refresh, Play, Console & Tests** | ✅ Toolbar, Panel & Gutter | ✅ 13 Tasks + `monocle-unity` LSP | ⚡ `:Unity*` & RPC |
+| **YAML Asset Usages & C# Helpers** | ✅ CodeLens & Fixes | ⚙️ `monocle-unity` LSP + Tasks | ⚡ MCP / CLI |
 | **Roslyn C#, `UNT*` & Style Rules** | ✅ Full Roslyn | ✅ `roslyn` LSP | ✅ `roslyn.nvim` |
 | **Unity Debugging (`F5`) & MCP** | ✅ Auto Attach & MCP | ✅ DAP & MCP | ⚙️ `nvim-dap` & MCP |
 
@@ -175,14 +175,15 @@ Select your editor below to view its recommended extensions, debugger config, MC
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Activation** | Select **Zed** in Unity External Tools (auto-discovered; no `.vsix` needed) |
-| **C# Extension** | Zed official **C#** (`roslyn`) extension |
+| **Monocle Activation** | Select **Zed (Monocle)** in External Tools + optional **`monocle-unity`** Zed extension |
+| **C# & Unity LSP** | Zed **C#** (`roslyn`) + Monocle **`monocle-unity-lsp`** & `.asmdef` JSON schemas |
 | **Unity Debugger** | Zed **Unity Debugger** DAP extension (`.zed/debug.json` auto-synced) |
-| **MCP & Tasks** | `.zed/settings.json` (`context_servers`), 8 `[Monocle]` `.zed/tasks.json` & `AGENTS.md` |
+| **MCP & Tasks** | `.zed/settings.json` (`context_servers`), 13 `[Monocle]` `.zed/tasks.json` & `AGENTS.md` |
 
-1. **Select Zed in Unity:** Choose **Zed** (or **Zed Preview**) under **Edit > Preferences > External Tools**. Double-clicking scripts or running **Assets > Monocle > Open Workspace in IDE** launches Zed with all editable UPM packages mounted as multi-root worktrees (`zed "<ProjectRoot>" --add "<LocalPkg>"`).
-2. **Install Zed Extensions:** In Zed (`Cmd+Shift+X` / `Ctrl+Shift+X`), install **C#** (`roslyn`) and optionally **Unity Debugger**, and ensure **Node.js `18+`** is on `PATH`.
-3. **Use `[Monocle]` Zed Tasks & Agent Panel:** Run **`task: spawn`** in Zed to trigger `[Monocle] Refresh & Compile`, `List UPM Packages`, `Find Scene & Prefab YAML Usages` (`$ZED_FILE`), `Run Unity EditMode / PlayMode Tests`, `Show Unity Console`, `Inspect .asmdef`, or `Verify Unity Style Guide`—and use all 14 `monocle-unity` MCP tools directly in Zed's Agent Panel.
+1. **Select Zed in Unity:** Choose **Zed (Monocle)** (or **Zed Preview** / **Zed Nightly**) under **Edit > Preferences > External Tools**. Double-clicking scripts or running **Assets > Monocle > Open Workspace in IDE** launches Zed with your Unity project, any external editable `Local` (`file:`) packages, `.asmdef`/`.asmref`/`Monocle.json` JSON schemas, and a synced **`UPM Packages`** multi-root worktree hub mounting `[UPM] <Package>` (editable) and `[UPM] 🔒 <Package>` (cached read-only, locked via Zed's native `read_only_files`).
+2. **Install Zed Extensions:** In Zed (`Cmd+Shift+X` / `Ctrl+Shift+X`), install **C#** (`roslyn`) and optionally **Unity Debugger**, and ensure **Node.js `18+`** is on `PATH`. Monocle automatically configures `languages.CSharp.language_servers` to run `roslyn` exclusively (`"!omnisharp"`, `"!csharp-ls"` so Zed never spawns legacy OmniSharp alongside Roslyn on `.slnx` projects), disables `.NET 10` single-file `FileBasedPrograms` fallback on Unity scripts, and aligns generated `.csproj` files with Unity's `CompilationPipeline` (`<LangVersion>`, exact `<HintPath>` reference resolution preventing legacy `Unity.Tasks`/`mscorlib` `CS0433` collisions, Unity Source Generators, and `UnityCompilerBaseline.globalconfig` silencing generic non-Unity `.NET` `IDE*` style hints unless enabled by `.editorconfig` or Monocle Style Guide).
+3. **Run Unity Tests, Play Mode & MCP Out of the Box:** Run **`task: spawn`** (`Option+Shift+T`) in Zed to execute **`[Monocle] Run Unity Test Under Cursor`** (`$ZED_SYMBOL` / `$ZED_ROW`, auto-detecting `EditMode` vs `PlayMode`), **`Run Unity Tests in Current Script`**, **`Run Unity EditMode / PlayMode Tests`**, **`Unity: Play / Stop`**, **`Pause / Unpause`**, **`Step Single Frame`**, **`Refresh & Compile`**, **`Find Scene & Prefab YAML Usages`**, **`Show Unity Console`**, **`Inspect .asmdef`**, or **`Verify Unity Style Guide`**—and use all 14 `monocle-unity` MCP tools in Zed's Agent Panel.
+4. *(Optional)* **Install Companion `monocle-unity` Zed Extension (`monocle-unity-lsp` + Snippets):** In **Edit > Project Settings > Monocle**, click **Copy Path & Reveal** on the **Companion Zed Extension** card (`Library/Monocle/zed-extension`), then in Zed run **`zed: install dev extension`** (requires `rustup` `wasm32-wasip2`) and select that folder. Click **Sync Workspace Now** in Unity to activate inline NUnit test `Cmd+.` Code Actions & CodeLenses, `.asmdef` GUID Inlay Hints & diagnostics, Scene/Prefab YAML usage hints, safe `[FormerlySerializedAs]` refactors, lifecycle event generation, Magic-String completions, `.meta` rename sync, and Unity snippets.
 
 </TabItem>
 <TabItem value="neovim" label="Neovim (Sample)">

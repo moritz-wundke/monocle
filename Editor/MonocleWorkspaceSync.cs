@@ -6,7 +6,9 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Unity.CodeEditor;
@@ -24,7 +26,27 @@ namespace MoritzWundke.Monocle.Editor
         internal const string UpmIndexRelativePath = "Library/Monocle/upm-packages.json";
         internal const string AnalyzerDllRelativePath = "Library/Monocle/Analyzers/Microsoft.Unity.Analyzers.dll";
         internal const string SyncStateRelativePath = "Library/Monocle/sync-state.json";
+        internal const string ZedExtensionBundleRelativeDir = "Library/Monocle/zed-extension";
+        internal const string SchemasRelativeDir = "Library/Monocle/schemas";
+        internal const string ZedUpmPackagesHubFolderName = "UPM Packages";
+        internal static string ZedWorkspacesBaseDirOverrideForTesting;
+        internal static string ZedExtensionsDirOverrideForTesting;
         private const string FallbackAnalyzerVersion = "1.22.0";
+
+        // Heavy generated/binary Unity Library subdirectories excluded from IDE file trees, search, and watchers
+        // when showLibraryFolder is enabled (keeping Library/Monocle, Library/PackageCache, logs, and JSON metadata visible).
+        internal static readonly string[] HeavyLibraryCacheSubfolders =
+        {
+            "Artifacts",
+            "Bee",
+            "BurstCache",
+            "Il2cppBuildCache",
+            "metadata",
+            "PlayerDataCache",
+            "ScriptAssemblies",
+            "ShaderCache",
+            "StateCache"
+        };
 
         internal static volatile bool IsAnalyzerInstallInProgress;
 
@@ -105,6 +127,7 @@ namespace MoritzWundke.Monocle.Editor
             public bool includeReadOnlyPackages = true;
             public bool includeTransitivePackages = true;
             public bool includeUnityModules = false;
+            public bool showLibraryFolder = true;
             public bool registerGitRepositories = true;
             public bool registerGitRepositoriesWithoutRemotes = false;
             public bool enforceReadOnlyPackages = true;
@@ -261,15 +284,8 @@ namespace MoritzWundke.Monocle.Editor
             string projectRoot = GetProjectRoot();
             if (TryDownloadUnityAnalyzers(projectRoot, out string version, out string error))
             {
-                try
-                {
-                    CodeEditor.CurrentEditor?.SyncAll();
-                }
-                catch
-                {
-                    // Ignore if no external editor active
-                }
-                SyncWorkspace(silent: true, slnPathOverride: null, slnContentOverride: null);
+                MonocleStyleSync.InvalidateCsprojCache();
+                RegenerateProjectFilesAndSync(silent: true);
                 Debug.Log($"[Monocle] Installed Microsoft.Unity.Analyzers v{version} into '{AnalyzerDllRelativePath}' and updated .csproj files.");
             }
             else
@@ -322,9 +338,18 @@ namespace MoritzWundke.Monocle.Editor
 
         internal static void RegenerateProjectFilesAndSync(bool silent = false)
         {
+            // Flush cached analyzer paths & assembly list BEFORE SyncAll triggers OnGeneratedCSProject
+            MonocleStyleSync.InvalidateCsprojCache();
+
+            bool syncedViaCurrentEditor = false;
             try
             {
-                CodeEditor.CurrentEditor?.SyncAll();
+                IExternalCodeEditor current = CodeEditor.CurrentEditor;
+                if (current != null)
+                {
+                    current.SyncAll();
+                    syncedViaCurrentEditor = ReferenceEquals(current, MonocleExternalCodeEditor.Instance);
+                }
             }
             catch
             {
@@ -333,7 +358,7 @@ namespace MoritzWundke.Monocle.Editor
 
             try
             {
-                if (MonocleCsprojGeneratorBridge.IsGeneratorAvailable)
+                if (!syncedViaCurrentEditor && MonocleCsprojGeneratorBridge.IsGeneratorAvailable)
                 {
                     MonocleCsprojGeneratorBridge.SyncAll();
                 }
@@ -344,6 +369,7 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             string projectRoot = GetProjectRoot();
+            MonocleStyleSync.PurgeStaleMsBuildDesignTimeCaches(projectRoot);
             SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: false);
             MonocleProjectStateInspector.RecordCsprojSynced(projectRoot, config);
             SyncWorkspace(silent: silent, slnPathOverride: null, slnContentOverride: null);
@@ -840,6 +866,9 @@ namespace MoritzWundke.Monocle.Editor
             bool includeUnityCliMcp = config.enableAgentIntegration &&
                                       config.autoConfigureMcp &&
                                       MonocleAgentSync.ShouldIncludeUnityCliMcp(config, packages);
+            List<MonocleStyleSync.DiscoveredStylePack> discoveredPacks =
+                MonocleStyleSync.DiscoverUpmStylePacks(packages, config.styleGuide);
+            bool styleGuideActive = MonocleStyleSync.IsStyleGuideActive(config.styleGuide, discoveredPacks);
 
             var syncContext = new MonocleSyncContext(
                 target: MonocleIdeRouter.CurrentTarget,
@@ -858,11 +887,14 @@ namespace MoritzWundke.Monocle.Editor
                 mcpEntryRelativePath: "Library/Monocle/mcp/monocle-mcp.js",
                 upmIndexRelativePath: UpmIndexRelativePath,
                 mountedPackages: mountedPackages,
-                gitRepositories: sortedGitRepos);
+                gitRepositories: sortedGitRepos,
+                showLibraryFolder: config.showLibraryFolder,
+                enableUnityRoslynAnalyzers: config.enableUnityRoslynAnalyzers,
+                styleGuideActive: styleGuideActive);
 
             bool workspaceChanged = MonocleIdeRouter.RequestSyncBackendWithContext(syncContext, out string ideSummary);
 
-            // 4. Sync Style Guides & Universal Agent Environment
+            // 4. Sync Style Guides, Unity-Compiler .csproj Normalization & Universal Agent Environment
             try
             {
                 MonocleStyleSync.SyncStyleGuideFromWorkspaceSync(
@@ -872,6 +904,20 @@ namespace MoritzWundke.Monocle.Editor
                     allAssemblyEntries,
                     slnFileName,
                     silent: silent);
+
+                if (!string.IsNullOrEmpty(slnText))
+                {
+                    int upgradedCsprojs = MonocleStyleSync.UpgradeExistingSolutionCsprojFiles(
+                        projectRoot,
+                        config,
+                        slnFileName,
+                        slnText);
+                    if (upgradedCsprojs > 0)
+                    {
+                        workspaceChanged = true;
+                        MonocleProjectStateInspector.RecordCsprojSynced(projectRoot, config);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1264,15 +1310,33 @@ namespace MoritzWundke.Monocle.Editor
             string fullPath = Path.Combine(projectRoot, ConfigRelativePath);
             if (File.Exists(fullPath))
             {
+                string json = null;
                 try
                 {
-                    string json = StripJsonComments(File.ReadAllText(fullPath, Encoding.UTF8));
+                    json = StripJsonComments(File.ReadAllText(fullPath, Encoding.UTF8));
                     SyncConfig loaded = JsonUtility.FromJson<SyncConfig>(json);
                     if (loaded != null) return EnsureConfigDefaults(loaded);
                 }
+                catch (System.Security.SecurityException)
+                {
+                    // Standalone headless .NET test host where Unity native JsonUtility ECall is unavailable
+                    if (!string.IsNullOrEmpty(json) && MiniJson.Deserialize(json) is Dictionary<string, object> fallbackObj)
+                    {
+                        SyncConfig fallbackCfg = new SyncConfig();
+                        PopulateSerializableObjectFromDict(fallbackCfg, fallbackObj);
+                        return EnsureConfigDefaults(fallbackCfg);
+                    }
+                }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[Monocle] Invalid JSON in {ConfigRelativePath}, using defaults: {ex.Message}");
+                    try
+                    {
+                        Debug.LogWarning($"[Monocle] Invalid JSON in {ConfigRelativePath}, using defaults: {ex.Message}");
+                    }
+                    catch
+                    {
+                        // Ignore logging ECall outside native Unity runtime
+                    }
                 }
             }
 
@@ -1282,6 +1346,36 @@ namespace MoritzWundke.Monocle.Editor
                 SaveConfig(projectRoot, defaultConfig);
             }
             return defaultConfig;
+        }
+
+        private static void PopulateSerializableObjectFromDict(object target, Dictionary<string, object> dict)
+        {
+            if (target == null || dict == null) return;
+            foreach (System.Reflection.FieldInfo field in target.GetType().GetFields(
+                         System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                if (!dict.TryGetValue(field.Name, out object rawVal) || rawVal == null) continue;
+                if (field.FieldType == typeof(bool) && rawVal is bool b)
+                {
+                    field.SetValue(target, b);
+                }
+                else if (field.FieldType == typeof(string) && rawVal is string s)
+                {
+                    field.SetValue(target, s);
+                }
+                else if (field.FieldType == typeof(List<string>) && rawVal is List<object> list)
+                {
+                    field.SetValue(target, list.OfType<string>().ToList());
+                }
+                else if (!field.FieldType.IsPrimitive &&
+                         field.FieldType != typeof(string) &&
+                         rawVal is Dictionary<string, object> nestedDict)
+                {
+                    object nestedInstance = field.GetValue(target) ?? Activator.CreateInstance(field.FieldType);
+                    PopulateSerializableObjectFromDict(nestedInstance, nestedDict);
+                    field.SetValue(target, nestedInstance);
+                }
+            }
         }
 
         internal static bool WriteTextIfChanged(string path, string content)
@@ -1698,6 +1792,7 @@ namespace MoritzWundke.Monocle.Editor
                 foreach (string relCandidate in new[]
                 {
                     Path.Combine(exeDir, "bin", $"{exeStem}.cmd"),
+                    Path.Combine(exeDir, "bin", $"{exeStem}.exe"),
                     Path.Combine(exeDir, "resources", "app", "bin", $"{exeStem}.cmd"),
                     Path.Combine(exeDir, "bin", "rscode.cmd"),
                     Path.Combine(exeDir, "rscode.exe"),
@@ -2024,19 +2119,306 @@ namespace MoritzWundke.Monocle.Editor
 
         internal static string ResolveMonocleExtensionSourceDir(string projectRoot)
         {
-            UnityEditor.PackageManager.PackageInfo monoclePkg = UnityEditor.PackageManager.PackageInfo
-                .GetAllRegisteredPackages()
-                .FirstOrDefault(p => p.name == "com.moritzwundke.monocle");
+            return ResolveMonoclePackageSubdirectory(projectRoot, "VSCodeExtension~");
+        }
 
-            string extSourceDir = monoclePkg != null && !string.IsNullOrEmpty(monoclePkg.resolvedPath)
-                ? Path.Combine(monoclePkg.resolvedPath, "VSCodeExtension~")
-                : Path.Combine(projectRoot, "Packages", "com.moritzwundke.monocle", "VSCodeExtension~");
+        internal static string ResolveMonocleZedExtensionSourceDir(string projectRoot)
+        {
+            return ResolveMonoclePackageSubdirectory(projectRoot, "ZedExtension~");
+        }
 
-            return Directory.Exists(extSourceDir) ? NormalizePath(extSourceDir) : null;
+        private static string ResolveMonoclePackageSubdirectory(string projectRoot, string folderName)
+        {
+            UnityEditor.PackageManager.PackageInfo monoclePkg = null;
+            try
+            {
+                monoclePkg = GetRegisteredPackagesNoInline()
+                    .FirstOrDefault(p => p.name == "com.moritzwundke.monocle");
+            }
+            catch
+            {
+                // Headless .NET test host fallback outside native Unity C++ runtime
+            }
+
+            string candidate = monoclePkg != null && !string.IsNullOrEmpty(monoclePkg.resolvedPath)
+                ? Path.Combine(monoclePkg.resolvedPath, folderName)
+                : Path.Combine(projectRoot, "Packages", "com.moritzwundke.monocle", folderName);
+
+            return Directory.Exists(candidate) ? NormalizePath(candidate) : null;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static UnityEditor.PackageManager.PackageInfo[] GetRegisteredPackagesNoInline() =>
+            UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+
+        internal static string GetZedInstalledExtensionsDirectory(string userHomeOverride = null)
+        {
+            if (!string.IsNullOrWhiteSpace(ZedExtensionsDirOverrideForTesting))
+            {
+                return NormalizePath(ZedExtensionsDirOverrideForTesting);
+            }
+
+            string home = !string.IsNullOrWhiteSpace(userHomeOverride)
+                ? userHomeOverride
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            if (IsMacOS)
+            {
+                return Path.Combine(home, "Library", "Application Support", "Zed", "extensions", "installed");
+            }
+
+            if (IsWindows)
+            {
+                string localApp = !string.IsNullOrWhiteSpace(userHomeOverride)
+                    ? Path.Combine(home, "AppData", "Local")
+                    : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(localApp))
+                {
+                    localApp = Path.Combine(home, "AppData", "Local");
+                }
+                return Path.Combine(localApp, "Zed", "extensions", "installed");
+            }
+
+            string xdgData = string.IsNullOrWhiteSpace(userHomeOverride)
+                ? Environment.GetEnvironmentVariable("XDG_DATA_HOME")
+                : null;
+            string dataRoot = !string.IsNullOrWhiteSpace(xdgData)
+                ? xdgData
+                : Path.Combine(home, ".local", "share");
+            return Path.Combine(dataRoot, "zed", "extensions", "installed");
+        }
+
+        internal static bool IsMonocleZedExtensionInstalled(out string installedVersion, string userHomeOverride = null)
+        {
+            installedVersion = null;
+            try
+            {
+                string installedRoot = GetZedInstalledExtensionsDirectory(userHomeOverride);
+                string manifestToml = Path.Combine(installedRoot, "monocle-unity", "extension.toml");
+                if (!File.Exists(manifestToml))
+                {
+                    return false;
+                }
+
+                foreach (string rawLine in File.ReadAllLines(manifestToml, Encoding.UTF8))
+                {
+                    string line = rawLine.Trim();
+                    if (!line.StartsWith("version", StringComparison.Ordinal)) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq < 0) continue;
+                    string ver = line.Substring(eq + 1).Trim().Trim('"', '\'').Trim();
+                    if (!string.IsNullOrEmpty(ver))
+                    {
+                        installedVersion = ver;
+                        break;
+                    }
+                }
+
+                installedVersion ??= "0.8.0";
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static bool SyncZedSupportingBundles(string projectRoot)
+        {
+            if (string.IsNullOrWhiteSpace(projectRoot)) return false;
+            bool anyChanged = false;
+
+            // 1. Sync VSCodeExtension~/schemas/*.schema.json -> Library/Monocle/schemas/
+            //    and VSCodeExtension~/monocle-lsp.js + monocle-mcp.js + src/ -> Library/Monocle/mcp/
+            string vsExtSrc = ResolveMonocleExtensionSourceDir(projectRoot);
+            if (!string.IsNullOrEmpty(vsExtSrc) && Directory.Exists(vsExtSrc))
+            {
+                string srcSchemas = Path.Combine(vsExtSrc, "schemas");
+                if (Directory.Exists(srcSchemas))
+                {
+                    anyChanged |= SyncDirectoryTreeFiltered(
+                        srcSchemas,
+                        Path.Combine(projectRoot, SchemasRelativeDir));
+                }
+
+                string mcpDestDir = Path.Combine(projectRoot, "Library", "Monocle", "mcp");
+                Directory.CreateDirectory(mcpDestDir);
+                foreach (string entryScript in new[] { "monocle-mcp.js", "monocle-lsp.js" })
+                {
+                    string srcScript = Path.Combine(vsExtSrc, entryScript);
+                    if (File.Exists(srcScript))
+                    {
+                        anyChanged |= CopyBinaryFileIfChanged(srcScript, Path.Combine(mcpDestDir, entryScript));
+                    }
+                }
+
+                string srcJsModules = Path.Combine(vsExtSrc, "src");
+                if (Directory.Exists(srcJsModules))
+                {
+                    anyChanged |= SyncDirectoryTreeFiltered(srcJsModules, Path.Combine(mcpDestDir, "src"));
+                }
+            }
+
+            // 2. Sync ZedExtension~/ -> Library/Monocle/zed-extension/ (clean non-'~' folder for `zed: install dev extension`)
+            string zedExtSrc = ResolveMonocleZedExtensionSourceDir(projectRoot);
+            if (!string.IsNullOrEmpty(zedExtSrc) && Directory.Exists(zedExtSrc))
+            {
+                anyChanged |= SyncDirectoryTreeFiltered(
+                    zedExtSrc,
+                    Path.Combine(projectRoot, ZedExtensionBundleRelativeDir),
+                    skipFolderNames: new[] { "target", ".git" });
+            }
+
+            return anyChanged;
+        }
+
+        private static bool SyncDirectoryTreeFiltered(
+            string sourceDir,
+            string destDir,
+            string[] skipFolderNames = null)
+        {
+            if (!Directory.Exists(sourceDir)) return false;
+            bool changed = false;
+            Directory.CreateDirectory(destDir);
+
+            foreach (string srcFile in Directory.GetFiles(sourceDir))
+            {
+                if (srcFile.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) continue;
+                string fileName = Path.GetFileName(srcFile);
+                if (fileName == ".DS_Store") continue;
+                changed |= CopyBinaryFileIfChanged(srcFile, Path.Combine(destDir, fileName));
+            }
+
+            foreach (string srcSubDir in Directory.GetDirectories(sourceDir))
+            {
+                string dirName = Path.GetFileName(srcSubDir);
+                if (string.IsNullOrEmpty(dirName)) continue;
+                if (skipFolderNames != null &&
+                    skipFolderNames.Any(s => string.Equals(s, dirName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+                changed |= SyncDirectoryTreeFiltered(srcSubDir, Path.Combine(destDir, dirName), skipFolderNames);
+            }
+
+            return changed;
+        }
+
+        private static bool CopyBinaryFileIfChanged(string srcPath, string destPath)
+        {
+            byte[] srcBytes = File.ReadAllBytes(srcPath);
+            if (File.Exists(destPath))
+            {
+                byte[] existingBytes = File.ReadAllBytes(destPath);
+                if (srcBytes.Length == existingBytes.Length && srcBytes.SequenceEqual(existingBytes))
+                {
+                    return false;
+                }
+            }
+
+            string parent = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            File.WriteAllBytes(destPath, srcBytes);
+            return true;
         }
 
         internal static string ResolveSolutionFileNameForRoot(string projectRoot) =>
             Path.GetFileName(ResolveSolutionFilePath(projectRoot));
+
+        internal static string GetZedWorkspaceSlotDirectory(string projectRoot)
+        {
+            string normRoot = NormalizePath(projectRoot);
+            string rawName = Path.GetFileName(normRoot);
+            string slug = SanitizeSinglePathSegment(string.IsNullOrWhiteSpace(rawName) ? "UnityProject" : rawName, maxLength: 40);
+
+            string hashInput = IsWindows ? normRoot.ToLowerInvariant() : normRoot;
+            string hash8;
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(hashInput));
+                var sb = new StringBuilder(8);
+                for (int i = 0; i < 4; i++)
+                {
+                    sb.Append(bytes[i].ToString("x2", CultureInfo.InvariantCulture));
+                }
+                hash8 = sb.ToString();
+            }
+
+            string baseDir;
+            if (!string.IsNullOrWhiteSpace(ZedWorkspacesBaseDirOverrideForTesting))
+            {
+                baseDir = NormalizePath(ZedWorkspacesBaseDirOverrideForTesting);
+            }
+            else if (IsMacOS)
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                baseDir = Path.Combine(home, "Library", "Application Support", "Monocle", "ZedWorkspaces");
+            }
+            else if (IsWindows)
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(localApp))
+                {
+                    localApp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local");
+                }
+                baseDir = Path.Combine(localApp, "Monocle", "ZedWorkspaces");
+            }
+            else
+            {
+                string xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+                string dataRoot = !string.IsNullOrWhiteSpace(xdgData)
+                    ? xdgData
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
+                baseDir = Path.Combine(dataRoot, "monocle", "zed-workspaces");
+            }
+
+            return Path.Combine(baseDir, $"{slug}-{hash8}");
+        }
+
+        internal static string GetZedUpmPackagesHubDirectory(string projectRoot) =>
+            Path.Combine(GetZedWorkspaceSlotDirectory(projectRoot), ZedUpmPackagesHubFolderName);
+
+        internal static string SanitizeSinglePathSegment(string raw, int maxLength = 80)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "package";
+
+            var sb = new StringBuilder(raw.Length);
+            bool prevSpace = false;
+            foreach (char c in raw.Trim())
+            {
+                if (c < 32 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+                {
+                    sb.Append('-');
+                    prevSpace = false;
+                }
+                else if (char.IsWhiteSpace(c))
+                {
+                    if (!prevSpace)
+                    {
+                        sb.Append(' ');
+                        prevSpace = true;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                    prevSpace = false;
+                }
+            }
+
+            string cleaned = sb.ToString().Trim().TrimEnd('.');
+            if (maxLength > 0 && cleaned.Length > maxLength)
+            {
+                int cut = maxLength;
+                if (char.IsHighSurrogate(cleaned[cut - 1]))
+                {
+                    cut--;
+                }
+                cleaned = cleaned.Substring(0, Math.Max(1, cut)).Trim().TrimEnd('.');
+            }
+
+            return string.IsNullOrEmpty(cleaned) ? "package" : cleaned;
+        }
 
         internal static string ToWorkspaceRelativePath(string projectRoot, string targetFullPath)
         {

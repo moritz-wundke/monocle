@@ -30,6 +30,11 @@
       "default": false,
       "description": "Include com.unity.modules.* engine modules in .code-workspace folders."
     },
+    "showLibraryFolder": {
+      "type": "boolean",
+      "default": true,
+      "description": "Show Unity's Library/ folder in VS Code Explorer and Zed Project Panel while keeping heavy binary cache subfolders (Artifacts/, Bee/, ShaderCache/, Il2cppBuildCache/, etc.) excluded from indexing and file watchers."
+    },
     "registerGitRepositories": {
       "type": "boolean",
       "default": true,
