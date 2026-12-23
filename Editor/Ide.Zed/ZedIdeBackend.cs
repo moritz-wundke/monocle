@@ -641,86 +641,90 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 }
             }
 
+            // IMPORTANT: Zed executes task `command` + `args` through the user's interactive shell (e.g. `/bin/zsh -i -c`),
+            // which strips unescaped double-quotes from inline JSON strings and glob-expands `[UPM]` / `(...)` in `$ZED_FILE`.
+            // Always pass pure shell-safe CLI flags (`--test-mode`, `--from-zed-cursor`, `--from-zed-file`, `--action`, etc.)
+            // so `monocle-mcp.js` reads `ZED_FILE`, `ZED_SYMBOL`, and `ZED_ROW` directly from `process.env` without shell corruption!
             var managedTasks = new List<object>
             {
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity Test Under Cursor",
                     mcpRel,
                     "unity_run_tests",
-                    argsJson: "{\"scriptPath\":\"$ZED_FILE\",\"symbolName\":\"$ZED_SYMBOL\",\"line\":\"$ZED_ROW\"}",
+                    extraFlags: new[] { "--from-zed-cursor", "--format", "human" },
                     reveal: "always",
                     tags: new[] { "unity-test", "csharp-unity-test" }),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity Tests in Current Script",
                     mcpRel,
                     "unity_run_tests",
-                    argsJson: "{\"scriptPath\":\"$ZED_FILE\"}",
+                    extraFlags: new[] { "--from-zed-file", "--format", "human" },
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity EditMode Tests",
                     mcpRel,
                     "unity_run_tests",
-                    argsJson: "{\"testMode\":\"EditMode\"}",
+                    extraFlags: new[] { "--test-mode", "EditMode", "--format", "human" },
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity PlayMode Tests",
                     mcpRel,
                     "unity_run_tests",
-                    argsJson: "{\"testMode\":\"PlayMode\"}",
+                    extraFlags: new[] { "--test-mode", "PlayMode", "--format", "human" },
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Unity: Play / Stop",
                     mcpRel,
                     "unity_set_play_mode",
-                    argsJson: "{\"action\":\"togglePlay\"}",
+                    extraFlags: new[] { "--action", "togglePlay", "--format", "human" },
                     reveal: "never"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Unity: Pause / Unpause",
                     mcpRel,
                     "unity_set_play_mode",
-                    argsJson: "{\"action\":\"togglePause\"}",
+                    extraFlags: new[] { "--action", "togglePause", "--format", "human" },
                     reveal: "never"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Unity: Step Single Frame",
                     mcpRel,
                     "unity_set_play_mode",
-                    argsJson: "{\"action\":\"step\"}",
+                    extraFlags: new[] { "--action", "step", "--format", "human" },
                     reveal: "never"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Refresh & Compile Unity Editor",
                     mcpRel,
                     "unity_refresh_and_compile",
-                    argsJson: null,
+                    extraFlags: new[] { "--format", "human" },
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Show Unity Console Errors & Warnings",
                     mcpRel,
                     "unity_get_console_logs",
-                    argsJson: "{\"level\":\"warning\",\"limit\":80}",
+                    extraFlags: new[] { "--level", "warning", "--limit", "80", "--format", "human" },
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Find Scene & Prefab YAML Usages (Current Script)",
                     mcpRel,
                     "unity_find_yaml_usages",
-                    argsJson: "{\"scriptPath\":\"$ZED_FILE\"}",
+                    extraFlags: new[] { "--from-zed-file", "--format", "human" },
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}List UPM Packages & Dependency Tree",
                     mcpRel,
                     "unity_list_upm_packages",
-                    argsJson: "{\"filter\":\"all\"}",
+                    extraFlags: new[] { "--filter", "all" },
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Inspect .asmdef Assembly Graph",
                     mcpRel,
                     "unity_inspect_assemblies",
-                    argsJson: null,
+                    extraFlags: null,
                     reveal: "always"),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Verify Unity Style Guide & .meta Pairing",
                     mcpRel,
                     "unity_verify_style",
-                    argsJson: null,
+                    extraFlags: null,
                     reveal: "always")
             };
 
@@ -734,7 +738,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             string label,
             string mcpRelPath,
             string toolName,
-            string argsJson,
+            string[] extraFlags,
             string reveal,
             string[] tags = null)
         {
@@ -745,10 +749,15 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 toolName
             };
 
-            if (!string.IsNullOrEmpty(argsJson))
+            if (extraFlags != null)
             {
-                args.Add("--args");
-                args.Add(argsJson);
+                foreach (string flag in extraFlags)
+                {
+                    if (!string.IsNullOrEmpty(flag))
+                    {
+                        args.Add(flag);
+                    }
+                }
             }
 
             var task = new Dictionary<string, object>

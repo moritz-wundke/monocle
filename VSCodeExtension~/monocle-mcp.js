@@ -32,33 +32,221 @@ function parseCliArgv(argv) {
     projectPath: null,
     listTools: false,
     toolName: null,
-    toolArgsJson: '{}'
+    toolArgsJson: null,
+    cliOverrides: {},
+    fromZedCursor: false,
+    fromZedFile: false,
+    outputFormat: 'json'
+  };
+
+  const readVal = (idx, flag) => {
+    const arg = argv[idx];
+    if (arg === flag && idx + 1 < argv.length) {
+      return { matched: true, value: argv[idx + 1], advance: 1 };
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return { matched: true, value: arg.slice(flag.length + 1), advance: 0 };
+    }
+    return { matched: false, value: null, advance: 0 };
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--project-path' && i + 1 < argv.length) {
-      opts.projectPath = argv[++i];
-    } else if (arg.startsWith('--project-path=')) {
-      opts.projectPath = arg.slice('--project-path='.length);
+    let hit;
+
+    if ((hit = readVal(i, '--project-path')).matched) {
+      opts.projectPath = hit.value;
+      i += hit.advance;
     } else if (arg === '--list-tools') {
       opts.listTools = true;
-    } else if (arg === '--tool' && i + 1 < argv.length) {
-      opts.toolName = argv[++i];
-    } else if (arg.startsWith('--tool=')) {
-      opts.toolName = arg.slice('--tool='.length);
-    } else if (arg === '--args' && i + 1 < argv.length) {
-      opts.toolArgsJson = argv[++i];
-    } else if (arg.startsWith('--args=')) {
-      opts.toolArgsJson = arg.slice('--args='.length);
+    } else if ((hit = readVal(i, '--tool')).matched) {
+      opts.toolName = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--args')).matched) {
+      opts.toolArgsJson = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--format')).matched) {
+      opts.outputFormat = String(hit.value || 'json').toLowerCase();
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--test-mode')).matched) {
+      opts.cliOverrides.testMode = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--script-path')).matched) {
+      opts.cliOverrides.scriptPath = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--symbol')).matched) {
+      opts.cliOverrides.symbolName = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--line')).matched) {
+      opts.cliOverrides.line = hit.value;
+      i += hit.advance;
+    } else if (arg === '--from-zed-cursor') {
+      opts.fromZedCursor = true;
+    } else if (arg === '--from-zed-file') {
+      opts.fromZedFile = true;
+    } else if ((hit = readVal(i, '--action')).matched) {
+      opts.cliOverrides.action = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--level')).matched) {
+      opts.cliOverrides.level = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--limit')).matched) {
+      const n = Number(hit.value);
+      if (!Number.isNaN(n)) opts.cliOverrides.limit = n;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--filter')).matched) {
+      opts.cliOverrides.filter = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--scope')).matched) {
+      opts.cliOverrides.scope = hit.value;
+      i += hit.advance;
     }
   }
   return opts;
 }
 
-async function runOneShotCli(opts) {
+/**
+ * Parse JSON `--args` while gracefully recovering if an interactive shell (e.g. `zsh -i -c` in Zed tasks)
+ * stripped unescaped double-quotes from a flat JSON object such as `{testMode:EditMode}` or `{level:warning,limit:80}`.
+ */
+function parseToolArgsFlexible(rawJson, env = process.env) {
+  if (!rawJson || !String(rawJson).trim()) return {};
+  const trimmed = String(rawJson).trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch (primaryErr) {
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      const inner = trimmed.slice(1, -1).trim();
+      if (!inner) return {};
+      const recovered = {};
+      let ok = true;
+      for (const part of inner.split(',')) {
+        const colonIdx = part.indexOf(':');
+        if (colonIdx <= 0) {
+          ok = false;
+          break;
+        }
+        const key = part.slice(0, colonIdx).trim().replace(/^['"]|['"]$/g, '');
+        let rawVal = part.slice(colonIdx + 1).trim().replace(/^['"]|['"]$/g, '');
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+          ok = false;
+          break;
+        }
+        if (rawVal.startsWith('$') && env && Object.prototype.hasOwnProperty.call(env, rawVal.slice(1))) {
+          rawVal = env[rawVal.slice(1)] || '';
+        }
+        if (rawVal === 'true') recovered[key] = true;
+        else if (rawVal === 'false') recovered[key] = false;
+        else if (rawVal === 'null') recovered[key] = null;
+        else if (rawVal !== '' && !Number.isNaN(Number(rawVal))) recovered[key] = Number(rawVal);
+        else recovered[key] = rawVal;
+      }
+      if (ok) return recovered;
+    }
+    throw primaryErr;
+  }
+}
+
+function buildEffectiveToolArgs(opts, env = process.env) {
+  const base = opts.toolArgsJson ? parseToolArgsFlexible(opts.toolArgsJson, env) : {};
+  const merged = { ...base, ...(opts.cliOverrides || {}) };
+
+  if (opts.fromZedFile || opts.fromZedCursor) {
+    if (!merged.scriptPath && env && typeof env.ZED_FILE === 'string' && env.ZED_FILE.trim()) {
+      merged.scriptPath = env.ZED_FILE.trim();
+    }
+  }
+  if (opts.fromZedCursor) {
+    if (!merged.symbolName && env && typeof env.ZED_SYMBOL === 'string' && env.ZED_SYMBOL.trim()) {
+      merged.symbolName = env.ZED_SYMBOL.trim();
+    }
+    if (merged.line === undefined && env && typeof env.ZED_ROW === 'string' && env.ZED_ROW.trim()) {
+      merged.line = env.ZED_ROW.trim();
+    }
+  }
+
+  return merged;
+}
+
+function formatUnityStackTraceClickable(stackTrace) {
+  if (!stackTrace) return '';
+  // Convert ` in /path/to/File.cs:42` or ` (at Assets/Foo.cs:42)` into clean clickable lines
+  return String(stackTrace)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `    ${line}`)
+    .join('\n');
+}
+
+function printHumanResult(toolName, result) {
+  if (toolName === 'unity_run_tests' && result && typeof result === 'object') {
+    if (!result.connected) {
+      process.stdout.write(
+        `[Monocle] ${result.note || 'Unity Editor is offline.'} (${result.fixtureCount || 0} test fixture(s) discovered statically)\n`
+      );
+      return;
+    }
+    const passed = Number(result.passed || 0);
+    const failed = Number(result.failed || 0);
+    const skipped = Number(result.skipped || 0);
+    const dur =
+      typeof result.durationSeconds === 'number'
+        ? ` in ${(result.durationSeconds >= 10 ? result.durationSeconds.toFixed(1) + 's' : Math.round(result.durationSeconds * 1000) + 'ms')}`
+        : '';
+    const icon = failed > 0 ? '✗' : '✓';
+    process.stdout.write(
+      `\n${icon} [Monocle] Unity ${result.testMode || 'EditMode'} Tests ${failed > 0 ? 'FAILED' : 'PASSED'}: ${passed} passed, ${failed} failed${skipped > 0 ? `, ${skipped} skipped` : ''}${dur}\n`
+    );
+    if (Array.isArray(result.failures) && result.failures.length > 0) {
+      process.stdout.write('\nFailures:\n');
+      for (const fail of result.failures) {
+        process.stdout.write(`  ✗ ${fail.fullName}\n`);
+        if (fail.message) {
+          for (const msgLine of String(fail.message).trim().split(/\r?\n/)) {
+            process.stdout.write(`    ${msgLine}\n`);
+          }
+        }
+        if (fail.stackTrace) {
+          process.stdout.write(`${formatUnityStackTraceClickable(fail.stackTrace)}\n`);
+        }
+      }
+    }
+    return;
+  }
+
+  if (toolName === 'unity_set_play_mode' && result && result.state) {
+    const st = result.state;
+    const modeLabel = st.isPlaying
+      ? st.isPaused
+        ? 'Playing (Paused)'
+        : 'Playing'
+      : 'Stopped (Edit Mode)';
+    process.stdout.write(`[Monocle] Unity Play Mode -> ${modeLabel}\n`);
+    return;
+  }
+
+  if (toolName === 'unity_get_console_logs' && result && Array.isArray(result.entries)) {
+    process.stdout.write(
+      `[Monocle] Unity Console (${result.returnedCount} of ${result.totalBuffered} buffered entries):\n`
+    );
+    for (const entry of result.entries) {
+      const loc =
+        entry.resolvedFsPath && entry.line
+          ? ` (${entry.resolvedFsPath}:${entry.line})`
+          : '';
+      process.stdout.write(`  [${String(entry.level || 'info').toUpperCase()}] ${entry.message}${loc}\n`);
+    }
+    return;
+  }
+
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
+async function runOneShotCli(opts, env = process.env) {
   const projectRoot = resolveTargetUnityProjectRoot(opts.projectPath, __dirname);
   const runtime = new MonocleMcpRuntime({ projectRoot });
+  const isHuman = opts.outputFormat === 'human';
 
   try {
     if (opts.listTools) {
@@ -68,18 +256,50 @@ async function runOneShotCli(opts) {
       return 0;
     }
 
-    let parsedArgs = {};
-    if (opts.toolArgsJson) {
-      parsedArgs = JSON.parse(opts.toolArgsJson);
+    const parsedArgs = buildEffectiveToolArgs(opts, env);
+
+    if (isHuman && opts.toolName === 'unity_run_tests') {
+      const targetHint = parsedArgs.symbolName
+        ? ` (${parsedArgs.symbolName})`
+        : parsedArgs.scriptPath
+          ? ` (${parsedArgs.scriptPath})`
+          : parsedArgs.testMode
+            ? ` (${parsedArgs.testMode})`
+            : '';
+      process.stdout.write(`▶ [Monocle] Running Unity tests${targetHint}...\n`);
+      runtime._bridge.on('testFinished', (ev) => {
+        if (!ev || !ev.fullName) return;
+        const status = String(ev.status || '');
+        const sym = status === 'Failed' ? '✗' : status === 'Skipped' ? '○' : '✓';
+        const ms = typeof ev.durationMs === 'number' ? ` (${ev.durationMs}ms)` : '';
+        process.stdout.write(`  ${sym} ${ev.fullName}${ms}\n`);
+      });
     }
 
     const result = await runtime.callTool(opts.toolName, parsedArgs);
-    process.stdout.write(`${JSON.stringify({ success: true, tool: opts.toolName, data: result }, null, 2)}\n`);
+    if (isHuman) {
+      printHumanResult(opts.toolName, result);
+    } else {
+      process.stdout.write(`${JSON.stringify({ success: true, tool: opts.toolName, data: result }, null, 2)}\n`);
+    }
+    if (
+      isHuman &&
+      opts.toolName === 'unity_run_tests' &&
+      result &&
+      Number(result.failed || 0) > 0
+    ) {
+      return 1;
+    }
     return 0;
   } catch (err) {
-    process.stdout.write(
-      `${JSON.stringify({ success: false, tool: opts.toolName, error: err && err.message ? err.message : String(err) }, null, 2)}\n`
-    );
+    const msg = err && err.message ? err.message : String(err);
+    if (isHuman) {
+      process.stderr.write(`✗ [Monocle] ${opts.toolName} failed: ${msg}\n`);
+    } else {
+      process.stdout.write(
+        `${JSON.stringify({ success: false, tool: opts.toolName, error: msg }, null, 2)}\n`
+      );
+    }
     return 1;
   } finally {
     runtime.dispose();
@@ -376,6 +596,8 @@ module.exports = {
   SERVER_NAME,
   SERVER_VERSION,
   parseCliArgv,
+  parseToolArgsFlexible,
+  buildEffectiveToolArgs,
   runOneShotCli,
   startMcpStdioServer
 };

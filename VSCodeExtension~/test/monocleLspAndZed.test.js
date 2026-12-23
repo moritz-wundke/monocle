@@ -516,3 +516,83 @@ test('ZedExtension~ ships valid extension.toml, Rust WASM crate, and Unity C#/.a
   assert.ok(jsonSnippets['Unity Runtime Assembly Definition (.asmdef)']);
   assert.equal(fs.existsSync(path.join(zedExtRoot, 'src', 'lib.rs')), true);
 });
+
+test('monocle-mcp.js CLI handles shell-safe Zed task flags, ZED_FILE/ZED_SYMBOL env vars with spaces/brackets, and zsh quote-stripped --args fallback', () => {
+  const { spawnSync } = require('node:child_process');
+  const {
+    parseCliArgv,
+    parseToolArgsFlexible,
+    buildEffectiveToolArgs
+  } = require('../monocle-mcp');
+
+  // 1. Direct unit check of `--from-zed-cursor` with spaces, emoji, brackets & parentheses in ZED_FILE
+  const complexZedPath =
+    '/Users/dev/Library/Application Support/Monocle/ZedWorkspaces/game-a1b2/UPM Packages/[UPM] 🔒 Unity UI (com.unity.ugui)/Tests/ButtonTests.cs';
+  const cursorOpts = parseCliArgv([
+    '--tool',
+    'unity_run_tests',
+    '--from-zed-cursor',
+    '--format',
+    'human'
+  ]);
+  const builtCursorArgs = buildEffectiveToolArgs(cursorOpts, {
+    ZED_FILE: complexZedPath,
+    ZED_SYMBOL: 'OnClick_InvokesHandler',
+    ZED_ROW: '58'
+  });
+  assert.equal(cursorOpts.outputFormat, 'human');
+  assert.equal(builtCursorArgs.scriptPath, complexZedPath);
+  assert.equal(builtCursorArgs.symbolName, 'OnClick_InvokesHandler');
+  assert.equal(builtCursorArgs.line, '58');
+
+  // 2. Fallback parser recovers zsh quote-stripped `{testMode:EditMode}` and `{level:warning,limit:80}`
+  assert.deepEqual(parseToolArgsFlexible('{testMode:EditMode}'), {
+    testMode: 'EditMode'
+  });
+  assert.deepEqual(parseToolArgsFlexible('{level:warning,limit:80}'), {
+    level: 'warning',
+    limit: 80
+  });
+
+  // 3. End-to-end `/bin/zsh -c` execution matching Zed's task runner (both new `--test-mode` flags and legacy unquoted JSON)
+  const { base, projectRoot } = makeTempProject();
+  try {
+    const mcpScript = path.resolve(__dirname, '..', 'monocle-mcp.js');
+
+    const flagRun = spawnSync(
+      process.execPath,
+      [
+        mcpScript,
+        '--project-path',
+        projectRoot,
+        '--tool',
+        'unity_run_tests',
+        '--test-mode',
+        'EditMode',
+        '--format',
+        'human'
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(flagRun.status, 0, flagRun.stderr || flagRun.stdout);
+    assert.match(flagRun.stdout, /Running Unity tests \(EditMode\)/);
+
+    if (process.platform !== 'win32' && fs.existsSync('/bin/zsh')) {
+      const zshLegacy = spawnSync(
+        '/bin/zsh',
+        [
+          '-c',
+          `"${process.execPath}" "${mcpScript}" --project-path "${projectRoot}" --tool unity_run_tests --args {"testMode":"EditMode"}`
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.equal(zshLegacy.status, 0, zshLegacy.stderr || zshLegacy.stdout);
+      const parsedOut = JSON.parse(zshLegacy.stdout);
+      assert.equal(parsedOut.success, true);
+      assert.equal(parsedOut.data.resolvedFilter.testMode, 'EditMode');
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+

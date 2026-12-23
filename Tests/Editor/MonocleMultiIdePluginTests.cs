@@ -309,6 +309,17 @@ namespace MoritzWundke.Monocle.Editor.Tests
             var cursorTestTask = tasks.Cast<Dictionary<string, object>>().First(t => (string)t["label"] == "[Monocle] Run Unity Test Under Cursor");
             var cursorTestTags = ((List<object>)cursorTestTask["tags"]).Cast<string>().ToList();
             CollectionAssert.Contains(cursorTestTags, "unity-test");
+            var cursorTestArgs = ((List<object>)cursorTestTask["args"]).Cast<string>().ToList();
+            CollectionAssert.Contains(cursorTestArgs, "--from-zed-cursor");
+            CollectionAssert.DoesNotContain(cursorTestArgs, "--args");
+
+            // Ensure no Monocle-managed Zed task passes raw JSON braces or unquoted $ZED_FILE args that zsh strips/globs
+            foreach (Dictionary<string, object> managedTask in tasks.Skip(1).Cast<Dictionary<string, object>>())
+            {
+                var taskArgs = ((List<object>)managedTask["args"]).Cast<string>().ToList();
+                Assert.IsFalse(taskArgs.Any(a => a.Contains("{") || a.Contains("}") || a.Contains("$ZED_")),
+                    $"Managed Zed task '{managedTask["label"]}' must use shell-safe CLI flags instead of inline JSON or $ZED_* shell tokens.");
+            }
             Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Unity: Play / Stop"));
 
             List<object> debugConfigs = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(zedDir, "debug.json"));
