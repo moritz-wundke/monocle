@@ -237,6 +237,10 @@ namespace MoritzWundke.Monocle.Editor.Tests
             CollectionAssert.Contains(hubExclusions, "**/*.meta");
             var hubReadOnly = ((List<object>)hubSettings["read_only_files"]).Cast<string>().ToList();
             CollectionAssert.Contains(hubReadOnly, "**/[UPM] 🔒 */**");
+            var hubCsharpServers = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)hubSettings["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
+            CollectionAssert.Contains(hubCsharpServers, "roslyn");
+            CollectionAssert.Contains(hubCsharpServers, "!omnisharp");
+            CollectionAssert.Contains(hubCsharpServers, "!csharp-ls");
 
             Dictionary<string, object> settings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(zedDir, "settings.json"));
             Assert.AreEqual("One Dark", settings["theme"]);
@@ -280,9 +284,11 @@ namespace MoritzWundke.Monocle.Editor.Tests
             var schemas = (List<object>)((Dictionary<string, object>)((Dictionary<string, object>)jsonLsp["settings"])["json"])["schemas"];
             Assert.AreEqual(5, schemas.Count);
 
-            // Before `monocle-unity` Zed extension is installed, `monocle-unity-lsp` must NOT be added to language_servers
+            // Before `monocle-unity` Zed extension is installed, `monocle-unity-lsp` must NOT be added to language_servers,
+            // while `!omnisharp` and `!csharp-ls` MUST be negated so Zed's `"..."` expansion never spawns OmniSharp in parallel with Roslyn!
             var csharpServersBefore = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)settings["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
             CollectionAssert.DoesNotContain(csharpServersBefore, "monocle-unity-lsp");
+            CollectionAssert.AreEqual(new[] { "roslyn", "!omnisharp", "!csharp-ls", "..." }, csharpServersBefore);
 
             // Simulate installing `monocle-unity` in Zed -> next sync automatically activates `monocle-unity-lsp` on CSharp & JSON
             Directory.CreateDirectory(Path.Combine(_zedInstalledExtsDir, "monocle-unity"));
@@ -295,8 +301,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Dictionary<string, object> settingsWithExt = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(zedDir, "settings.json"));
             var csharpServersAfter = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)settingsWithExt["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
             var jsonServersAfter = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)settingsWithExt["languages"])["JSON"])["language_servers"]).Cast<string>().ToList();
-            CollectionAssert.Contains(csharpServersAfter, "roslyn");
-            CollectionAssert.Contains(csharpServersAfter, "monocle-unity-lsp");
+            CollectionAssert.AreEqual(new[] { "roslyn", "monocle-unity-lsp", "!omnisharp", "!csharp-ls", "..." }, csharpServersAfter);
             CollectionAssert.Contains(jsonServersAfter, "json-language-server");
             CollectionAssert.Contains(jsonServersAfter, "monocle-unity-lsp");
 
@@ -673,11 +678,31 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 enableUnityRoslynAnalyzers: enableAnalyzers,
                 styleGuideActive: styleActive);
 
-            // Default (Unity analyzers enabled, Style Guide inactive) -> "openFiles" analyzer scope, "fullSolution" compiler scope
+            // Default (Unity analyzers enabled, Style Guide inactive) -> "openFiles" analyzer scope, "fullSolution" compiler scope,
+            // and .NET 10+ FileBasedProgramsProjectSystem disabled so unclaimed / startup Unity scripts never emit false MonoBehaviour errors
             ZedIdeBackend.ConfigureZedSettingsObject(settings, MakeCtx(enableAnalyzers: true, styleActive: false));
-            var bg = (Dictionary<string, object>)((Dictionary<string, object>)((Dictionary<string, object>)((Dictionary<string, object>)settings["lsp"])["roslyn"])["settings"])["csharp|background_analysis"];
+            var roslynSettings = (Dictionary<string, object>)((Dictionary<string, object>)((Dictionary<string, object>)settings["lsp"])["roslyn"])["settings"];
+            var bg = (Dictionary<string, object>)roslynSettings["csharp|background_analysis"];
             Assert.AreEqual("openFiles", bg["dotnet_analyzer_diagnostics_scope"]);
             Assert.AreEqual("fullSolution", bg["dotnet_compiler_diagnostics_scope"]);
+            var csharpProj = (Dictionary<string, object>)roslynSettings["csharp|projects"];
+            Assert.AreEqual(false, csharpProj["dotnet_enable_file_based_programs"]);
+            Assert.AreEqual(false, csharpProj["dotnet_enable_file_based_programs_when_ambiguous"]);
+
+            // Migrates legacy `["roslyn", "..."]` lists in existing `.zed/settings.json` to negate `!omnisharp` & `!csharp-ls`
+            var legacySettings = new Dictionary<string, object>
+            {
+                ["languages"] = new Dictionary<string, object>
+                {
+                    ["CSharp"] = new Dictionary<string, object>
+                    {
+                        ["language_servers"] = new List<object> { "roslyn", "..." }
+                    }
+                }
+            };
+            ZedIdeBackend.ConfigureZedSettingsObject(legacySettings, MakeCtx(enableAnalyzers: true, styleActive: false));
+            var migratedServers = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)legacySettings["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
+            CollectionAssert.AreEqual(new[] { "roslyn", "!omnisharp", "!csharp-ls", "..." }, migratedServers);
 
             // Style Guide active -> upgrades analyzer scope to "fullSolution"
             ZedIdeBackend.ConfigureZedSettingsObject(settings, MakeCtx(enableAnalyzers: true, styleActive: true));
@@ -710,6 +735,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
 
             var rootVsSettings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(_tempDir, ".vscode", "settings.json"));
             Assert.AreEqual("SampleGame.slnx", rootVsSettings["dotnet.defaultSolution"]);
+            Assert.AreEqual(false, rootVsSettings["dotnet.enableWorkspaceBasedDevelopment"]);
 
             string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(_tempDir);
             var hubVsSettings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(hubDir, ".vscode", "settings.json"));

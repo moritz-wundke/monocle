@@ -752,8 +752,8 @@ namespace MoritzWundke.Monocle.Editor
 
             if (!string.IsNullOrEmpty(compilerInfo?.RulesetPath) && File.Exists(compilerInfo.RulesetPath))
             {
-                string relRuleset = Path.GetRelativePath(csprojDir, compilerInfo.RulesetPath).Replace('\\', '/');
-                AddPropertyIfMissing("CodeAnalysisRuleSet", EscapeXml(relRuleset));
+                string formattedRuleset = FormatCsprojIncludePath(csprojDir, projectRoot, compilerInfo.RulesetPath);
+                AddPropertyIfMissing("CodeAnalysisRuleSet", EscapeXml(formattedRuleset));
             }
 
             if (isEditableCsproj &&
@@ -775,34 +775,34 @@ namespace MoritzWundke.Monocle.Editor
                 string dllName = Path.GetFileName(dllFullPath);
                 if (content.IndexOf(dllName, StringComparison.OrdinalIgnoreCase) >= 0) return;
 
-                string relDll = Path.GetRelativePath(csprojDir, dllFullPath).Replace('\\', '/');
+                string includeDll = FormatCsprojIncludePath(csprojDir, projectRoot, dllFullPath);
                 if (addedItemRelPaths.Add("analyzer:" + dllName))
                 {
-                    itemLines.Add($"    <Analyzer Include=\"{EscapeXml(relDll)}\" />");
+                    itemLines.Add($"    <Analyzer Include=\"{EscapeXml(includeDll)}\" />");
                 }
             }
 
             void TryAddEditorConfigFile(string cfgFullPath)
             {
                 if (string.IsNullOrEmpty(cfgFullPath) || !File.Exists(cfgFullPath)) return;
-                string relCfg = Path.GetRelativePath(csprojDir, cfgFullPath).Replace('\\', '/');
-                if (ContainsItemIncludePath(content, "EditorConfigFiles", relCfg)) return;
+                string includeCfg = FormatCsprojIncludePath(csprojDir, projectRoot, cfgFullPath);
+                if (ContainsItemIncludePath(content, "EditorConfigFiles", includeCfg)) return;
 
-                if (addedItemRelPaths.Add("editorconfig:" + relCfg))
+                if (addedItemRelPaths.Add("editorconfig:" + includeCfg))
                 {
-                    itemLines.Add($"    <EditorConfigFiles Include=\"{EscapeXml(relCfg)}\" />");
+                    itemLines.Add($"    <EditorConfigFiles Include=\"{EscapeXml(includeCfg)}\" />");
                 }
             }
 
             void TryAddAdditionalFile(string addFullPath)
             {
                 if (string.IsNullOrEmpty(addFullPath) || !File.Exists(addFullPath)) return;
-                string relAdd = Path.GetRelativePath(csprojDir, addFullPath).Replace('\\', '/');
-                if (ContainsItemIncludePath(content, "AdditionalFiles", relAdd)) return;
+                string includeAdd = FormatCsprojIncludePath(csprojDir, projectRoot, addFullPath);
+                if (ContainsItemIncludePath(content, "AdditionalFiles", includeAdd)) return;
 
-                if (addedItemRelPaths.Add("additional:" + relAdd))
+                if (addedItemRelPaths.Add("additional:" + includeAdd))
                 {
-                    itemLines.Add($"    <AdditionalFiles Include=\"{EscapeXml(relAdd)}\" />");
+                    itemLines.Add($"    <AdditionalFiles Include=\"{EscapeXml(includeAdd)}\" />");
                 }
             }
 
@@ -879,6 +879,16 @@ namespace MoritzWundke.Monocle.Editor
 
             int insertIdx = FindCsprojInjectionIndex(content);
             return insertIdx >= 0 ? content.Insert(insertIdx, injection.ToString()) : content;
+        }
+
+        private static string FormatCsprojIncludePath(string csprojDir, string projectRoot, string targetFullPath)
+        {
+            string normTarget = MonocleWorkspaceSync.NormalizePath(targetFullPath);
+            if (!string.IsNullOrEmpty(projectRoot) && MonocleWorkspaceSync.IsSubPathOf(normTarget, projectRoot))
+            {
+                return Path.GetRelativePath(csprojDir, normTarget).Replace('\\', '/');
+            }
+            return normTarget;
         }
 
         private static int FindCsprojInjectionIndex(string content)

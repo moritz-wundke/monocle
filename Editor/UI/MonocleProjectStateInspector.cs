@@ -1250,7 +1250,7 @@ namespace MoritzWundke.Monocle.Editor
             string backendId)
         {
             var sb = new StringBuilder(512);
-            sb.Append("v4|backend=").Append(backendId ?? string.Empty);
+            sb.Append("v5|backend=").Append(backendId ?? string.Empty);
             sb.Append("|emb=").Append(cfg.includeEmbeddedPackages);
             sb.Append("|ro=").Append(cfg.includeReadOnlyPackages);
             sb.Append("|trans=").Append(cfg.includeTransitivePackages);

@@ -554,16 +554,19 @@ namespace MoritzWundke.Monocle.Editor.Tests
             string modernTasksDll = Path.Combine(_projectRoot, "Assets", "Parse", "Plugins", "dotNet45", "Unity.Tasks.dll");
             string disabledPluginDll = Path.Combine(_projectRoot, "Assets", "Plugins", "LegacyWinRT", "DisabledShim.dll");
             string uiToolkitSourceGenDll = Path.Combine(_projectRoot, "Library", "UnityGenerators", "Unity.UIElements.SourceGenerator.dll");
+            string externalEditorSourceGenDll = Path.Combine(Path.GetDirectoryName(_projectRoot)!, "FakeUnityApp", "Tools", "Unity.SourceGenerators", "Unity.SourceGenerators.dll");
             string rulesetFile = Path.Combine(_projectRoot, "Assets", "Default.ruleset");
             string rspFile = Path.Combine(_projectRoot, "Assets", "csc.rsp");
 
             Directory.CreateDirectory(Path.GetDirectoryName(modernTasksDll)!);
             Directory.CreateDirectory(Path.GetDirectoryName(disabledPluginDll)!);
             Directory.CreateDirectory(Path.GetDirectoryName(uiToolkitSourceGenDll)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(externalEditorSourceGenDll)!);
             File.WriteAllBytes(legacyTasksDll, new byte[] { 0x4D, 0x5A });
             File.WriteAllBytes(modernTasksDll, new byte[] { 0x4D, 0x5A });
             File.WriteAllBytes(disabledPluginDll, new byte[] { 0x4D, 0x5A });
             File.WriteAllBytes(uiToolkitSourceGenDll, new byte[] { 0x4D, 0x5A });
+            File.WriteAllBytes(externalEditorSourceGenDll, new byte[] { 0x4D, 0x5A });
             File.WriteAllText(rulesetFile, "<RuleSet Name=\"Unity\" ToolsVersion=\"16.0\" />\n", Encoding.UTF8);
             File.WriteAllText(rspFile, "-nowarn:0649,0414\n", Encoding.UTF8);
 
@@ -574,6 +577,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 RulesetPath = MonocleWorkspaceSync.NormalizePath(rulesetFile)
             };
             compilerInfo.AnalyzerDllPaths.Add(MonocleWorkspaceSync.NormalizePath(uiToolkitSourceGenDll));
+            compilerInfo.AnalyzerDllPaths.Add(MonocleWorkspaceSync.NormalizePath(externalEditorSourceGenDll));
             compilerInfo.ValidReferenceFullPaths.Add(MonocleWorkspaceSync.NormalizePath(modernTasksDll));
             MonocleStyleSync.ParseResponseFileIntoCompilerInfo(
                 rspFile,
@@ -649,8 +653,11 @@ namespace MoritzWundke.Monocle.Editor.Tests
             StringAssert.Contains("<DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>", normalized);
             StringAssert.Contains("<GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>", normalized);
 
-            // 5. Restores Unity Source Generators, CodeAnalysisRuleSet, Microsoft.Unity.Analyzers & UnityCompilerBaseline.globalconfig
-            StringAssert.Contains("Unity.UIElements.SourceGenerator.dll", normalized);
+            // 5. Restores Unity Source Generators (relative inside projectRoot, normalized absolute outside projectRoot),
+            //    CodeAnalysisRuleSet, Microsoft.Unity.Analyzers & UnityCompilerBaseline.globalconfig
+            StringAssert.Contains("<Analyzer Include=\"Library/UnityGenerators/Unity.UIElements.SourceGenerator.dll\" />", normalized);
+            StringAssert.Contains($"<Analyzer Include=\"{MonocleWorkspaceSync.NormalizePath(externalEditorSourceGenDll)}\" />", normalized);
+            StringAssert.DoesNotContain("../FakeUnityApp/", normalized);
             StringAssert.Contains("<CodeAnalysisRuleSet>Assets/Default.ruleset</CodeAnalysisRuleSet>", normalized);
             StringAssert.Contains("Microsoft.Unity.Analyzers.dll", normalized);
             StringAssert.Contains("Library/Monocle/Style/UnityCompilerBaseline.globalconfig", normalized);

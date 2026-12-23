@@ -375,6 +375,11 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 string vscodeSettingsPath = Path.Combine(vscodeDir, "settings.json");
                 Dictionary<string, object> vsSettings = MonocleWorkspaceSync.LoadExistingJsonObject(vscodeSettingsPath);
                 vsSettings["dotnet.defaultSolution"] = defaultSolutionValue;
+                if (!string.Equals(defaultSolutionValue, "disable", StringComparison.OrdinalIgnoreCase) &&
+                    !vsSettings.ContainsKey("dotnet.enableWorkspaceBasedDevelopment"))
+                {
+                    vsSettings["dotnet.enableWorkspaceBasedDevelopment"] = false;
+                }
                 return MonocleWorkspaceSync.WriteTextIfChanged(
                     vscodeSettingsPath,
                     MonocleWorkspaceSync.MiniJson.Serialize(vsSettings, pretty: true) + "\n");
@@ -512,7 +517,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             ConfigureLanguageServerList(
                 csharpLang,
                 primaryServer: "roslyn",
-                includeMonocleLsp: zedExtensionInstalled);
+                includeMonocleLsp: zedExtensionInstalled,
+                disabledCompetingServers: new[] { "omnisharp", "csharp-ls" });
 
             if (zedExtensionInstalled)
             {
@@ -619,6 +625,29 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 {
                     ["dotnet_show_completion_items_from_unimported_namespaces"] = true
                 };
+            }
+
+            // Disable .NET 10+ FileBasedProgramsProjectSystem (`dotnet run app.cs` virtual console-app mode) so
+            // Unity scripts opened during solution startup, behind inactive defineConstraints, or via read-only
+            // UPM package symlinks never report false missing-UnityEngine / 'MonoBehaviour' errors or trigger NuGet restores.
+            foreach (string projectsKey in new[] { "csharp|projects", "projects" })
+            {
+                if (!roslynSettings.TryGetValue(projectsKey, out object projObj) ||
+                    projObj is not Dictionary<string, object> projSettings)
+                {
+                    projSettings = new Dictionary<string, object>();
+                    roslynSettings[projectsKey] = projSettings;
+                }
+
+                if (!projSettings.ContainsKey("dotnet_enable_file_based_programs"))
+                {
+                    projSettings["dotnet_enable_file_based_programs"] = false;
+                }
+
+                if (!projSettings.ContainsKey("dotnet_enable_file_based_programs_when_ambiguous"))
+                {
+                    projSettings["dotnet_enable_file_based_programs_when_ambiguous"] = false;
+                }
             }
 
             // 4. Register monocle-unity (and optional unity-cli) in Zed context_servers
@@ -844,7 +873,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
         private static void ConfigureLanguageServerList(
             Dictionary<string, object> langBlock,
             string primaryServer,
-            bool includeMonocleLsp)
+            bool includeMonocleLsp,
+            string[] disabledCompetingServers = null)
         {
             if (!langBlock.TryGetValue("language_servers", out object lsObj) ||
                 lsObj is not List<object> servers)
@@ -857,10 +887,11 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             {
                 if (!servers.OfType<string>().Any(s => string.Equals(s, MonocleZedLspId, StringComparison.Ordinal)))
                 {
-                    int ellipsisIdx = servers.FindIndex(x => x is string s && s == "...");
-                    if (ellipsisIdx >= 0)
+                    int insertIdx = servers.FindIndex(x =>
+                        x is string s && (s == "..." || s.StartsWith("!", StringComparison.Ordinal)));
+                    if (insertIdx >= 0)
                     {
-                        servers.Insert(ellipsisIdx, MonocleZedLspId);
+                        servers.Insert(insertIdx, MonocleZedLspId);
                     }
                     else
                     {
@@ -871,6 +902,39 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             else
             {
                 servers.RemoveAll(x => x is string s && string.Equals(s, MonocleZedLspId, StringComparison.Ordinal));
+            }
+
+            // Zed's C# extension registers `roslyn`, `omnisharp`, and `csharp-ls` under `CSharp`; without explicit
+            // `!omnisharp` and `!csharp-ls` exclusions, `"..."` spawns `OmniSharp -lsp` in parallel with `roslyn`,
+            // which ignores `.slnx` solutions, crawls `Library/PackageCache` `.csproj` files, and floods Zed with false errors.
+            if (disabledCompetingServers != null &&
+                disabledCompetingServers.Length > 0 &&
+                servers.OfType<string>().Any(s => string.Equals(s, primaryServer, StringComparison.Ordinal)))
+            {
+                foreach (string competing in disabledCompetingServers)
+                {
+                    if (string.IsNullOrEmpty(competing)) continue;
+
+                    // Respect user opt-in if they explicitly listed the competing server positively
+                    if (servers.OfType<string>().Any(s => string.Equals(s, competing, StringComparison.Ordinal)))
+                    {
+                        continue;
+                    }
+
+                    string negated = "!" + competing;
+                    if (!servers.OfType<string>().Any(s => string.Equals(s, negated, StringComparison.Ordinal)))
+                    {
+                        int ellipsisIdx = servers.FindIndex(x => x is string s && s == "...");
+                        if (ellipsisIdx >= 0)
+                        {
+                            servers.Insert(ellipsisIdx, negated);
+                        }
+                        else
+                        {
+                            servers.Add(negated);
+                        }
+                    }
+                }
             }
         }
 
@@ -1236,7 +1300,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             string hubZedDir = Path.Combine(hubDir, ".zed");
             Directory.CreateDirectory(hubZedDir);
             string hubSettingsPath = Path.Combine(hubZedDir, "settings.json");
-            Dictionary<string, object> hubSettings = BuildZedUpmHubSettingsObject(enforceReadOnlyPackages);
+            bool zedExtInstalled = MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out _);
+            Dictionary<string, object> hubSettings = BuildZedUpmHubSettingsObject(enforceReadOnlyPackages, zedExtInstalled);
             bool hubSettingsChanged = MonocleWorkspaceSync.WriteTextIfChanged(
                 hubSettingsPath,
                 MonocleWorkspaceSync.MiniJson.Serialize(hubSettings, pretty: true) + "\n");
@@ -1281,7 +1346,9 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             return hubSettingsChanged || hubMarkerChanged || hubRoslynPinChanged || prunedAny || linksChanged || manifestChanged;
         }
 
-        private static Dictionary<string, object> BuildZedUpmHubSettingsObject(bool enforceReadOnlyPackages)
+        private static Dictionary<string, object> BuildZedUpmHubSettingsObject(
+            bool enforceReadOnlyPackages,
+            bool zedExtensionInstalled = false)
         {
             var exclusions = new List<object>(BaseFileScanExclusions.Length + 2);
             foreach (string pattern in BaseFileScanExclusions)
@@ -1291,12 +1358,23 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             exclusions.Add("**/.vscode/**");
             exclusions.Add("...");
 
+            var csharpServers = zedExtensionInstalled
+                ? new List<object> { "roslyn", MonocleZedLspId, "!omnisharp", "!csharp-ls", "..." }
+                : new List<object> { "roslyn", "!omnisharp", "!csharp-ls", "..." };
+
             var root = new Dictionary<string, object>
             {
                 ["file_scan_exclusions"] = exclusions,
                 ["file_types"] = new Dictionary<string, object>
                 {
                     ["JSON"] = new List<object> { "*.asmdef", "*.asmref" }
+                },
+                ["languages"] = new Dictionary<string, object>
+                {
+                    ["CSharp"] = new Dictionary<string, object>
+                    {
+                        ["language_servers"] = csharpServers
+                    }
                 },
                 ["project_panel"] = new Dictionary<string, object>
                 {
