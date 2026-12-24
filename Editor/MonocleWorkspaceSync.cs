@@ -2274,6 +2274,41 @@ namespace MoritzWundke.Monocle.Editor
             return anyChanged;
         }
 
+        internal static string RevealZedExtensionBundle(string projectRoot)
+        {
+            if (string.IsNullOrWhiteSpace(projectRoot))
+            {
+                projectRoot = GetProjectRoot();
+            }
+
+            SyncZedSupportingBundles(projectRoot);
+            string zedExtDir = Path.Combine(projectRoot, ZedExtensionBundleRelativeDir);
+            if (!Directory.Exists(zedExtDir))
+            {
+                string pkgZedExt = ResolveMonocleZedExtensionSourceDir(projectRoot);
+                if (!string.IsNullOrEmpty(pkgZedExt) && Directory.Exists(pkgZedExt))
+                {
+                    zedExtDir = pkgZedExt;
+                }
+            }
+
+            try
+            {
+                GUIUtility.systemCopyBuffer = zedExtDir;
+                if (!Application.isBatchMode && !string.IsNullOrEmpty(zedExtDir) && Directory.Exists(zedExtDir))
+                {
+                    EditorUtility.RevealInFinder(zedExtDir);
+                }
+            }
+            catch
+            {
+                // Ignore GUI/Finder calls in headless batch tests
+            }
+
+            Debug.Log($"[Monocle] Companion Zed extension source staged at '{zedExtDir}' (copied to clipboard).");
+            return zedExtDir;
+        }
+
         private static bool SyncDirectoryTreeFiltered(
             string sourceDir,
             string destDir,

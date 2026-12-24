@@ -213,29 +213,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
 
         public static void RevealZedExtensionBundle(string projectRoot)
         {
-            if (string.IsNullOrWhiteSpace(projectRoot))
-            {
-                projectRoot = MonocleWorkspaceSync.GetProjectRoot();
-            }
-
-            MonocleWorkspaceSync.SyncZedSupportingBundles(projectRoot);
-            string zedExtDir = ResolveStagedOrPackageZedExtensionDir(projectRoot);
-
-            try
-            {
-                GUIUtility.systemCopyBuffer = zedExtDir;
-                if (!Application.isBatchMode && !string.IsNullOrEmpty(zedExtDir) && Directory.Exists(zedExtDir))
-                {
-                    EditorUtility.RevealInFinder(zedExtDir);
-                }
-            }
-            catch
-            {
-                // Ignore GUI/Finder calls in headless batch tests
-            }
-
-            UnityEngine.Debug.Log(
-                $"[Monocle] Companion Zed extension source staged at '{zedExtDir}' (copied to clipboard).");
+            MonocleWorkspaceSync.RevealZedExtensionBundle(projectRoot);
         }
 
         internal static bool TryInstallOrUpdateZedExtension(

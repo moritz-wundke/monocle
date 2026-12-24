@@ -2056,15 +2056,13 @@ namespace MoritzWundke.Monocle.Editor
                     case MonocleProjectStateInspector.ActionInstallZedExtension:
                         if (string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase))
                         {
-                            bool ok = Ide.Zed.ZedIdeBackend.TryInstallOrUpdateZedExtension(
-                                projectRoot,
-                                out string zedVer,
-                                out string zedMsg);
+                            MonocleIdeRouter.RequestExtensionInstall();
+                            bool ok = MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out string zedVer);
                             RefreshState(forceReloadConfig: false);
                             ShowFeedback(
                                 ok
                                     ? $"Installed companion Zed extension 'monocle-unity' v{zedVer} and enabled monocle-unity-lsp in .zed/settings.json. Run 'zed: reload extensions' (or restart Zed) if Zed is already open."
-                                    : zedMsg,
+                                    : "Could not install Zed extension 'monocle-unity' automatically — check the Unity Console for details.",
                                 ok ? HelpBoxMessageType.Info : HelpBoxMessageType.Warning);
                         }
                         else
@@ -2082,8 +2080,7 @@ namespace MoritzWundke.Monocle.Editor
                         break;
 
                     case MonocleProjectStateInspector.ActionRevealZedExtension:
-                        Ide.Zed.ZedIdeBackend.RevealZedExtensionBundle(projectRoot);
-                        string zedExtPath = Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir);
+                        string zedExtPath = MonocleWorkspaceSync.RevealZedExtensionBundle(projectRoot);
                         RefreshState(forceReloadConfig: false);
                         ShowFeedback(
                             $"Copied '{zedExtPath}' to clipboard and revealed in Finder/Explorer.",
