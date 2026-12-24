@@ -63,16 +63,16 @@ Because `[Monocle] Unity: Play / Stop` and `[Monocle] Run Unity Test Under Curso
 
 ## 2. Background Auto-Refresh & EditMode / PlayMode NUnit Test Runner
 
-When `com.unity.test-framework` is installed in your Unity project, Unity compiles Monocle's optional `MoritzWundke.Monocle.Editor.Testing` sub-assembly (`versionDefines`) and pairs it with Zed's `[Monocle] Run Unity Test*` tasks and `monocle-unity-lsp` inline Code Actions / CodeLenses.
+When `com.unity.test-framework` is installed in your Unity project, Unity compiles Monocle's optional `MoritzWundke.Monocle.Editor.Testing` sub-assembly (`versionDefines`) and pairs it with Zed's `[Monocle] Run Unity Test*` tasks, gutter runnable icons, and `monocle-unity-lsp` `Cmd+.` Code Actions.
 
-![CombatDamageTests.cs in Zed showing inline Run Unity Test CodeLenses, Cmd+. Code Action for ArmorShield_ClampsOverflowToZero, and live NUnit task output](/img/screenshots/zed-unity-test-runner.png)
+![CombatDamageTests.cs in Zed showing gutter test runners, Cmd+. Code Action for ArmorShield_ClampsOverflowToZero, and live NUnit task output](/img/screenshots/zed-unity-test-runner.png)
 
 - **Auto-Refresh on Structural Saves & Renames (`monocle-unity-lsp`):** Saving an `.asmdef`, `.asmref`, or `Packages/manifest.json` file—or renaming/moving files in Zed's Project Panel—automatically triggers a debounced background `AssetDatabase.Refresh()` over `MonocleBridgeServer`.
 - **Inline `Cmd+.` Test Execution (Works Even on Unsaved Edits):**
   Place your cursor anywhere inside a `[Test]`, `[TestCase]`, or `[UnityTest]` method (such as `ArmorShield_ClampsOverflowToZero` or `WaveRoutine_AdvancesCounter` in `CombatDamageTests.cs`) and press **`Cmd+.`** / **`Ctrl+.`** (`editor: toggle code actions`):
-  - **`▶ Run Unity Test 'ArmorShield_ClampsOverflowToZero' (EditMode)`** *(marked as preferred Code Action)*
+  - **`▶ Run Unity Test 'ArmorShield_ClampsOverflowToZero' (EditMode)`**
   - **`▶ Run All Unity Tests in 'CombatDamageTests' (EditMode)`**
-  - *(Also exposed as LSP CodeLenses above each `[TestFixture]` class and `[Test]` / `[UnityTest]` method.)*
+  - *(Zed also surfaces gutter `▶` runnable triggers on `[TestFixture]`, `[Test]`, `[TestCase]`, and `[UnityTest]` declarations matched to `[Monocle] Run Unity Test Under Cursor`.)*
 - **Live Streaming & Clickable Failure Stack Traces:** Running **`[Monocle] Run Unity Test Under Cursor`** or **`[Monocle] Run Unity Tests in Current Script`** streams per-test `✓`/`✗` millisecond timings (`CriticalHit_DoublesBaseDamage (4ms)`, `ArmorShield_ClampsOverflowToZero (9ms) — Expected: 0 / But was: -15`) and clickable `Packages/com.studio.gameplay/Tests/Editor/CombatDamageTests.cs:9` failure locations directly in Zed's task dock.
 
 ---

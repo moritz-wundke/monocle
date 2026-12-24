@@ -76,7 +76,7 @@ Place your cursor inside any writable `.asmdef` or `.asmref` (read-only `Library
 
 ## 4. Live 7-Rule Diagnostics & Project-Wide Assembly Audit
 
-`monocle-unity-lsp` validates open `.asmdef` and `.asmref` buffers on every edit and save, publishing diagnostics directly into Zed's **Project Diagnostics** view (`Cmd+Shift+M` / `Ctrl+Shift+M`):
+`monocle-unity-lsp` validates open `.asmdef` and `.asmref` buffers on every edit and save, displaying inline diagnostic rows directly beneath offending lines in the editor and publishing them to Zed's **Project Diagnostics** multibuffer (`Cmd+Shift+M` / `Ctrl+Shift+M`):
 
 | Diagnostic Code | Severity | What It Catches | Zed Action / Fix |
 | :--- | :--- | :--- | :--- |

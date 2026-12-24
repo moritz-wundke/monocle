@@ -44,7 +44,7 @@ With the companion **`monocle-unity`** Zed extension installed (`inlay_hints.ena
   - `private void OnEnable() /* Unity event */` *(distinguishes engine-invoked lifecycle messages and `[RuntimeInitializeOnLoadMethod]` / `[InitializeOnLoadMethod]` callbacks from unused private methods)*
   - `public void OnRetryClicked() /* 2 UnityEvent usages */`
 - **Rich YAML Hierarchy Hovers:** Hover `HealthBarPresenter` or any `UnityEvent`-bound `public` method name to view a Markdown breakdown of referencing scenes/prefabs and exact Hierarchy paths (e.g. `Assets/Scenes/MainArena.unity → Canvas/HUD/TopOverlay/HealthBarPanel`, `Assets/Prefabs/UI/PlayerHUD.prefab → PlayerHUDRoot/VitalsCluster/HealthBar`, `Assets/Prefabs/Enemies/BossTurret.prefab → BossUnit/WorldCanvas/BossHealthPlate`, and `Packages/com.studio.gameplay/Prefabs/CoopAlly.prefab → CoopAllyRig/FloatingBar`).
-- **One-Click Highlight in Unity Editor (`Cmd+.`):** Press **`Cmd+.`** / **`Ctrl+.`** inside the script and select **`Highlight in Unity: Assets/Scenes/MainArena.unity → Canvas/HUD/TopOverlay/HealthBarPanel`** (or click the LSP CodeLens) to select and yellow-ping the asset—or highlight the **exact GameObject inside Unity's Hierarchy window** when `MainArena.unity` is open!
+- **One-Click Highlight in Unity Editor (`Cmd+.`):** Press **`Cmd+.`** / **`Ctrl+.`** (`⚡` in the gutter) inside the script and select **`Highlight in Unity: Assets/Scenes/MainArena.unity → Canvas/HUD/TopOverlay/HealthBarPanel`** to select and yellow-ping the asset—or highlight the **exact GameObject inside Unity's Hierarchy window** when `MainArena.unity` is open!
 
 ---
 

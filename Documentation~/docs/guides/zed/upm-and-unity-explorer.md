@@ -19,14 +19,14 @@ Zed's WebAssembly extension API does not expose custom sidebar TreeView panes li
 When you select **Zed** under **Unity > Edit > Preferences > External Tools** and double-click any script (or run **Assets > Monocle > Open Workspace in IDE**), Monocle launches Zed via its single-instance CLI (`Zed.app/Contents/MacOS/cli` on macOS, `Zed.exe` on Windows, `zed` / `zeditor` on Linux) with space-separated positional roots:
 
 ```text
-▾ ApexArena                            # 1. Your main Unity project root (Assets/, Packages/, ProjectSettings/)
-▾ com.studio.gameplay                  # 2. Each external writable Local (file:../../...) UPM package worktree
-▾ UPM Packages                         # 3. Synced multi-root UPM worktree hub (42 mounted; editable first)
-  ▸ [UPM] Core Gameplay (com.studio.gameplay)
-  ▸ [UPM] Shared UI Kit (com.studio.ui)
-  ▸ [UPM] 🔒 Addressables (com.unity.addressables)
-  ▸ [UPM] 🔒 Input System (com.unity.inputsystem)
-  ▸ [UPM] 🔒 Universal RP (com.unity.render-pipelines.universal)
+UPM Packages                           # Synced multi-root UPM worktree hub (POSIX symlinks / Windows junctions)
+  [UPM] 🔒 Addressables (com.unity.addressables) ↗
+  [UPM] Core Gameplay (com.studio.gameplay) ↗
+  [UPM] 🔒 Input System (com.unity.inputsystem) ↗
+  [UPM] Shared UI Kit (com.studio.ui) ↗
+  [UPM] 🔒 Universal RP (com.unity.render-pipelines.universal) ↗
+ApexArena                              # Main Unity project root (Assets/, Packages/, ProjectSettings/)
+com.studio.gameplay                    # Each external writable Local (file:../../...) UPM package worktree
 ```
 
 ### How the `UPM Packages` Hub Works
@@ -34,7 +34,7 @@ When you select **Zed** under **Unity > Edit > Preferences > External Tools** an
   - **macOS:** `~/Library/Application Support/Monocle/ZedWorkspaces/<project>-<hash>/UPM Packages`
   - **Windows:** `%LOCALAPPDATA%\Monocle\ZedWorkspaces\<project>-<hash>\UPM Packages`
   - **Linux:** `~/.local/share/monocle/zed-workspaces/<project>-<hash>/UPM Packages`
-- **Sorted & Self-Pruning:** Editable packages (`[UPM] Core Gameplay (com.studio.gameplay)`, `[UPM] Shared UI Kit (com.studio.ui)`) sort above read-only cached/built-in packages (`[UPM] 🔒 Addressables`, `[UPM] 🔒 Input System`), with direct `manifest.json` dependencies ahead of transitive packages. Whenever UPM upgrades or removes a package, Monocle prunes stale symlinks/junctions automatically without touching the underlying target directories.
+- **Clear Editable vs. Read-Only Prefixes & Self-Pruning Symlinks:** Inside Zed's Project Panel, symlinked packages appear alphabetically with Zed's `↗` symlink indicator—using `[UPM] <DisplayName> (<id>)` for writable `Local` and `Embedded` packages and `[UPM] 🔒 <DisplayName> (<id>)` for read-only cached/built-in packages. Whenever UPM upgrades or removes a package, Monocle prunes stale symlinks/junctions automatically without touching the underlying target directories.
 - **Full `Cmd+P` & `Cmd+Shift+F` Coverage:** Because `UPM Packages` is mounted as a real Zed worktree with its own `.zed/settings.json` and `.zed/monocle-project.json` back-pointer, Zed indexes every mounted UPM package (alongside `ProjectSettings/TagManager.asset`, `EditorBuildSettings.asset`, `InputManager.asset`, and `Monocle.json`) for instant File Finder navigation and cross-package full-text search—while `.vscode/settings.json` inside the hub pins `"dotnet.defaultSolution": "disable"` so Roslyn never crawls third-party cache folders for stray `.csproj` files.
 - **Customizable Filtering (`ProjectSettings/Monocle.json`):** Control which packages mount in the hub via `includeEmbeddedPackages`, `includeReadOnlyPackages`, `includeTransitivePackages`, `includeUnityModules` (`false` by default to skip empty `com.unity.modules.*` markers), and `excludedPackages`.
 

@@ -30,7 +30,7 @@ When Unity opens or syncs your project in Zed mode (`ZedIdeBackend`), Monocle se
 
 Open Zed's **Git Panel** (`Cmd+Shift+G` on macOS / `Ctrl+Shift+G` on Windows & Linux, or `git panel: toggle focus` from the Command Palette):
 
-- **Per-Worktree Repository Switcher:** Switch between `ApexArena` (`⎇ main`) and external `Local` package repositories like `com.studio.gameplay` (`⎇ feat/combat ↑1`) from Zed's Git Panel header or titlebar branch pill—or let Zed automatically follow whichever worktree owns the active editor tab.
+- **Per-Worktree Repository Switcher:** Switch between `ApexArena` (`⎇ main`) and external `Local` package repositories like `com.studio.gameplay` (`⎇ feat/combat ↑1`) from Zed's Git Panel header or titlebar branch switcher—or let Zed automatically follow whichever worktree owns the active editor tab.
 - **Stage, Unstage & Commit Per Package:** Stage modified (`Runtime/CombatDirector.cs` `M`) and untracked (`Runtime/ComboChain.cs` `U`) files, inspect hunk diffs, write commit messages (`Cmd+Enter`), switch branches, and pull/push directly from Zed's Git Panel.
 - **Live Gutter Diffs & Inline Git Blame Across Packages:**
   - Modified, added, and deleted lines across `Assets/`, `Packages/com.studio.ui`, and external `com.studio.gameplay` files render live gutter bars with inline hunk diff previews and one-click hunk revert.
