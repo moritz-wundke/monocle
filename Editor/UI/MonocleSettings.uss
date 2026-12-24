@@ -356,22 +356,82 @@
     margin-top: 8px;
 }
 
-.monocle-btn {
-    height: 25px;
+.monocle-btn,
+.unity-text-element.unity-button.monocle-btn {
+    height: 24px;
+    font-size: 11px;
     padding-left: 10px;
     padding-right: 10px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    margin-left: 0;
     margin-right: 6px;
+    margin-top: 0;
     margin-bottom: 4px;
     border-radius: 4px;
+    flex-shrink: 0;
 }
 
-.monocle-btn--small {
-    height: 21px;
+.monocle-btn--small,
+.unity-text-element.unity-button.monocle-btn--small {
+    height: 20px;
+    font-size: 11px;
     padding-left: 8px;
     padding-right: 8px;
+    padding-top: 1px;
+    padding-bottom: 1px;
     margin-left: 4px;
-    font-size: 11px;
-    border-radius: 4px;
+    margin-right: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+.monocle-component-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 5px;
+}
+
+.monocle-btn--inline,
+.unity-text-element.unity-button.monocle-btn--inline {
+    height: 19px;
+    font-size: 10px;
+    padding-left: 8px;
+    padding-right: 8px;
+    padding-top: 1px;
+    padding-bottom: 1px;
+    margin-left: 0;
+    margin-right: 5px;
+    margin-top: 0;
+    margin-bottom: 2px;
+    border-radius: 3px;
+    border-width: 1px;
+    flex-shrink: 0;
+}
+
+.monocle-theme--dark .unity-text-element.unity-button.monocle-btn--inline {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.15);
+    color: rgba(232, 236, 242, 0.92);
+}
+
+.monocle-theme--dark .unity-text-element.unity-button.monocle-btn--inline:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+.monocle-theme--light .unity-text-element.unity-button.monocle-btn--inline {
+    background-color: rgba(0, 0, 0, 0.045);
+    border-color: rgba(0, 0, 0, 0.18);
+    color: rgb(32, 36, 42);
+}
+
+.monocle-theme--light .unity-text-element.unity-button.monocle-btn--inline:hover {
+    background-color: rgba(0, 0, 0, 0.09);
+    border-color: rgba(0, 0, 0, 0.28);
 }
 
 .monocle-btn--primary {
@@ -434,13 +494,12 @@
     flex-grow: 1;
     flex-shrink: 1;
     flex-direction: column;
-    margin-right: 8px;
+    min-width: 0;
 }
 
 .monocle-component-title {
     font-size: 12px;
     -unity-font-style: bold;
-    min-width: 215px;
     margin-right: 8px;
 }
 
@@ -452,7 +511,7 @@
 
 .monocle-pending-item {
     flex-direction: row;
-    align-items: center;
+    align-items: flex-start;
     padding-top: 6px;
     padding-bottom: 6px;
     border-top-width: 1px;

@@ -1831,7 +1831,9 @@ namespace MoritzWundke.Monocle.Editor
                     var itemRow = new VisualElement();
                     itemRow.AddToClassList("monocle-pending-item");
 
-                    itemRow.Add(MonocleUiToolkitHelper.CreateStatusDot(pending.Severity));
+                    var dot = MonocleUiToolkitHelper.CreateStatusDot(pending.Severity);
+                    dot.style.marginTop = 4;
+                    itemRow.Add(dot);
 
                     var textCol = new VisualElement();
                     textCol.AddToClassList("monocle-component-main");
@@ -1842,15 +1844,19 @@ namespace MoritzWundke.Monocle.Editor
                     itemReason.AddToClassList("monocle-detail");
                     textCol.Add(itemTitle);
                     textCol.Add(itemReason);
-                    itemRow.Add(textCol);
 
                     bool busy = IsActionBusy(actionId);
-                    var actBtn = CreateSmallButton(
+                    var pendingActionsBox = new VisualElement();
+                    pendingActionsBox.AddToClassList("monocle-component-actions");
+                    var actBtn = CreateInlineButton(
                         busy ? "Working..." : pending.ButtonLabel,
                         pending.Reason,
                         () => ExecuteAction(actionId));
                     actBtn.SetEnabled(!busy);
-                    itemRow.Add(actBtn);
+                    pendingActionsBox.Add(actBtn);
+                    textCol.Add(pendingActionsBox);
+
+                    itemRow.Add(textCol);
 
                     callout.Add(itemRow);
                 }
@@ -1927,36 +1933,41 @@ namespace MoritzWundke.Monocle.Editor
                         mainCol.Add(detailLbl);
                     }
 
+                    bool hasPrimary = !string.IsNullOrEmpty(comp.PrimaryActionId) && !string.IsNullOrEmpty(comp.PrimaryActionLabel);
+                    bool hasSecondary = !string.IsNullOrEmpty(comp.SecondaryActionId) && !string.IsNullOrEmpty(comp.SecondaryActionLabel);
+                    if (hasPrimary || hasSecondary)
+                    {
+                        var actionsBox = new VisualElement();
+                        actionsBox.AddToClassList("monocle-component-actions");
+
+                        if (hasPrimary)
+                        {
+                            string priId = comp.PrimaryActionId;
+                            bool priBusy = IsActionBusy(priId);
+                            var priBtn = CreateInlineButton(
+                                priBusy ? "Working..." : comp.PrimaryActionLabel,
+                                comp.PrimaryActionLabel,
+                                () => ExecuteAction(priId));
+                            priBtn.SetEnabled(!priBusy);
+                            actionsBox.Add(priBtn);
+                        }
+
+                        if (hasSecondary)
+                        {
+                            string secId = comp.SecondaryActionId;
+                            bool secBusy = IsActionBusy(secId);
+                            var secBtn = CreateInlineButton(
+                                secBusy ? "Working..." : comp.SecondaryActionLabel,
+                                comp.SecondaryActionLabel,
+                                () => ExecuteAction(secId));
+                            secBtn.SetEnabled(!secBusy);
+                            actionsBox.Add(secBtn);
+                        }
+
+                        mainCol.Add(actionsBox);
+                    }
+
                     row.Add(mainCol);
-
-                    var actionsBox = new VisualElement();
-                    actionsBox.AddToClassList("monocle-row");
-
-                    if (!string.IsNullOrEmpty(comp.SecondaryActionId) && !string.IsNullOrEmpty(comp.SecondaryActionLabel))
-                    {
-                        string secId = comp.SecondaryActionId;
-                        bool secBusy = IsActionBusy(secId);
-                        var secBtn = CreateSmallButton(
-                            secBusy ? "Working..." : comp.SecondaryActionLabel,
-                            comp.SecondaryActionLabel,
-                            () => ExecuteAction(secId));
-                        secBtn.SetEnabled(!secBusy);
-                        actionsBox.Add(secBtn);
-                    }
-
-                    if (!string.IsNullOrEmpty(comp.PrimaryActionId) && !string.IsNullOrEmpty(comp.PrimaryActionLabel))
-                    {
-                        string priId = comp.PrimaryActionId;
-                        bool priBusy = IsActionBusy(priId);
-                        var priBtn = CreateSmallButton(
-                            priBusy ? "Working..." : comp.PrimaryActionLabel,
-                            comp.PrimaryActionLabel,
-                            () => ExecuteAction(priId));
-                        priBtn.SetEnabled(!priBusy);
-                        actionsBox.Add(priBtn);
-                    }
-
-                    row.Add(actionsBox);
                     _componentsListContainer.Add(row);
                 }
             }
@@ -2252,6 +2263,17 @@ namespace MoritzWundke.Monocle.Editor
                     tooltip = tooltip
                 };
                 btn.AddToClassList("monocle-btn--small");
+                return btn;
+            }
+
+            private static Button CreateInlineButton(string text, string tooltip, Action onClick)
+            {
+                var btn = new Button(onClick)
+                {
+                    text = text,
+                    tooltip = tooltip
+                };
+                btn.AddToClassList("monocle-btn--inline");
                 return btn;
             }
 
