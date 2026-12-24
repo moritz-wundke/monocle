@@ -1624,7 +1624,8 @@ namespace MoritzWundke.Monocle.Editor
                 {
                     string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(projectRoot);
                     string hubManifest = Path.Combine(MonocleWorkspaceSync.GetZedWorkspaceSlotDirectory(projectRoot), "hub-manifest.json");
-                    if (!Directory.Exists(hubDir) || !File.Exists(hubManifest))
+                    string hubTasksPath = Path.Combine(hubDir, ".zed", "tasks.json");
+                    if (!Directory.Exists(hubDir) || !File.Exists(hubManifest) || !File.Exists(hubTasksPath))
                     {
                         exists = false;
                         summary = ".zed/ + UPM Packages";

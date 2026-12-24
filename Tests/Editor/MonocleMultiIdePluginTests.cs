@@ -308,6 +308,22 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Dictionary<string, object> hubMarker = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(hubDir, ".zed", "monocle-project.json"));
             Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(_tempDir), hubMarker["projectRoot"]);
 
+            // Both `UPM Packages` hub AND external editable `Local` package worktrees receive synced `.zed/tasks.json`
+            // (pointing `--project-path` and `cwd` back to `_tempDir`) so Zed's worktree-scoped `task: spawn` (`Run`)
+            // modal finds all 13 `[Monocle]` tasks regardless of which worktree owns the active editor buffer!
+            List<object> hubTasks = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(hubDir, ".zed", "tasks.json"));
+            Assert.AreEqual(13, hubTasks.Count);
+            var hubListUpmTask = hubTasks.Cast<Dictionary<string, object>>().First(t => (string)t["label"] == "[Monocle] List UPM Packages & Dependency Tree");
+            Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(_tempDir), hubListUpmTask["cwd"]);
+            var hubTaskArgs = ((List<object>)hubListUpmTask["args"]).Cast<string>().ToList();
+            CollectionAssert.Contains(hubTaskArgs, "--project-path");
+            CollectionAssert.Contains(hubTaskArgs, MonocleWorkspaceSync.NormalizePath(_tempDir));
+
+            List<object> extPkgTasks = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(externalCoreDir, ".zed", "tasks.json"));
+            Assert.AreEqual(13, extPkgTasks.Count);
+            Dictionary<string, object> extMarker = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(externalCoreDir, ".zed", "monocle-project.json"));
+            Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(_tempDir), extMarker["projectRoot"]);
+
             List<object> tasks = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(zedDir, "tasks.json"));
             Assert.AreEqual("Custom User Build", ((Dictionary<string, object>)tasks[0])["label"]);
             Assert.AreEqual(14, tasks.Count); // 1 custom user task + 13 [Monocle] Unity tasks
@@ -849,6 +865,87 @@ namespace MoritzWundke.Monocle.Editor.Tests
             finally
             {
                 foreach (string d in new[] { zedExtsRoot, oldDevExtTarget, fakeShippedBundle })
+                {
+                    if (Directory.Exists(d))
+                    {
+                        try { Directory.Delete(d, recursive: true); } catch { }
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void ExternalZedWorktreeSync_IncludesExcludedLocalPackagesAndRegistersGitInfoExcludeForMonoreposAndGitWorktrees()
+        {
+            string monorepoRoot = Path.Combine(Path.GetTempPath(), "monocle_ext_monorepo_" + Guid.NewGuid().ToString("N"));
+            string pkgA = Path.Combine(monorepoRoot, "packages", "com.studio.gameplay");
+            string linkedGitAdmin = Path.Combine(Path.GetTempPath(), "monocle_git_worktree_admin_" + Guid.NewGuid().ToString("N"));
+            string worktreeCheckout = Path.Combine(Path.GetTempPath(), "monocle_git_wt_pkg_" + Guid.NewGuid().ToString("N"));
+
+            try
+            {
+                // 1. Monorepo with standard `.git/` directory
+                Directory.CreateDirectory(Path.Combine(monorepoRoot, ".git", "info"));
+                File.WriteAllText(Path.Combine(monorepoRoot, ".git", "info", "exclude"), "# git ls-files --others\n*.swp\n", Encoding.UTF8);
+                Directory.CreateDirectory(pkgA);
+
+                // 2. Linked `git worktree` package where `.git` is a pointer file with `commondir`
+                string wtEntryDir = Path.Combine(linkedGitAdmin, "worktrees", "feat-branch");
+                Directory.CreateDirectory(wtEntryDir);
+                Directory.CreateDirectory(Path.Combine(linkedGitAdmin, "info"));
+                File.WriteAllText(Path.Combine(wtEntryDir, "commondir"), "../..\n", Encoding.UTF8);
+                Directory.CreateDirectory(worktreeCheckout);
+                File.WriteAllText(Path.Combine(worktreeCheckout, ".git"), $"gitdir: {wtEntryDir}\n", Encoding.UTF8);
+
+                // Record `worktreeCheckout` as `com.moritzwundke.monocle` (excluded by default in SyncConfig) inside upm-packages.json
+                Directory.CreateDirectory(Path.Combine(_tempDir, "Library", "Monocle"));
+                var upmIdx = new Dictionary<string, object>
+                {
+                    ["schemaVersion"] = 2L,
+                    ["packages"] = new List<object>
+                    {
+                        new Dictionary<string, object>
+                        {
+                            ["name"] = "com.moritzwundke.monocle",
+                            ["source"] = "Local",
+                            ["isReadOnly"] = false,
+                            ["resolvedPath"] = worktreeCheckout
+                        }
+                    }
+                };
+                File.WriteAllText(
+                    Path.Combine(_tempDir, "Library", "Monocle", "upm-packages.json"),
+                    MonocleWorkspaceSync.MiniJson.Serialize(upmIdx, pretty: true) + "\n",
+                    Encoding.UTF8);
+
+                var mounted = new List<MonocleMountedPackage>
+                {
+                    new MonocleMountedPackage("com.studio.gameplay", "Gameplay", pkgA, "../../packages/com.studio.gameplay", isReadOnly: false, isDirectDependency: true, isExternalToProjectRoot: true)
+                };
+
+                bool first = ZedIdeBackend.SyncExternalEditableWorktreeZedFiles(_tempDir, mounted, "Library/Monocle/mcp/monocle-mcp.js");
+                Assert.IsTrue(first);
+                bool second = ZedIdeBackend.SyncExternalEditableWorktreeZedFiles(_tempDir, mounted, "Library/Monocle/mcp/monocle-mcp.js");
+                Assert.IsFalse(second, "Second identical external worktree sync must be idempotent.");
+
+                // Both the mounted monorepo package AND the excluded-from-hub Local `monocle` checkout receive `.zed/tasks.json`
+                Assert.AreEqual(13, MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(pkgA, ".zed", "tasks.json")).Count);
+                Assert.AreEqual(13, MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(worktreeCheckout, ".zed", "tasks.json")).Count);
+
+                // Monorepo `.git/info/exclude` preserves user lines and ignores `/packages/com.studio.gameplay/.zed/tasks.json`
+                string monorepoExclude = File.ReadAllText(Path.Combine(monorepoRoot, ".git", "info", "exclude"), Encoding.UTF8);
+                StringAssert.Contains("*.swp", monorepoExclude);
+                StringAssert.Contains("/packages/com.studio.gameplay/.zed/tasks.json", monorepoExclude);
+                StringAssert.Contains("/packages/com.studio.gameplay/.zed/monocle-project.json", monorepoExclude);
+
+                // Linked `git worktree` common admin `info/exclude` ignores `/.zed/tasks.json`
+                string commonExclude = File.ReadAllText(Path.Combine(linkedGitAdmin, "info", "exclude"), Encoding.UTF8);
+                StringAssert.Contains("/.zed/tasks.json", commonExclude);
+                StringAssert.Contains("/.zed/monocle-project.json", commonExclude);
+            }
+            finally
+            {
+                foreach (string d in new[] { monorepoRoot, linkedGitAdmin, worktreeCheckout })
                 {
                     if (Directory.Exists(d))
                     {
