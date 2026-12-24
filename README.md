@@ -13,21 +13,22 @@ Monocle connects Unity with your favorite code editor—**Antigravity, GrokCode,
 
 ![Monocle IDE Integration Overview](./Documentation~/static/img/screenshots/workspace-overview.png)
 
-## Visual Usage Guides
+## Per-IDE Usage Guides
 
-- **[Installation & Setup](./Documentation~/docs/installation.md)** — OpenUPM / Git installation, multi-IDE `.vsix` installer, External Tools setup, and `Microsoft.Unity.Analyzers`.
+- **[Installation & Setup](./Documentation~/docs/installation.md)** — OpenUPM / Git installation, VSIX & Zed setup, External Tools configuration, and `Microsoft.Unity.Analyzers`.
 - **[Supported IDEs, Feature Matrix & Per-IDE Setup](./Documentation~/docs/supported-ides.mdx)** — Feature comparison and step-by-step setup for VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium, Zed, and the Neovim plugin sample.
-- **[Getting Started & Workspace Sync](./Documentation~/docs/getting-started.md)** — Automatic `.code-workspace` & `.zed/` sync, Unity 6 `.slnx` / `.sln`, and `F5` Unity debugger setup.
-- **[UPM Packages, Unity Explorer & `.meta` Guardian](./Documentation~/docs/guides/upm-and-unity-explorer.md)** — Unified `Assets` + `Packages` + `ProjectSettings` tree, `.asmdef` badges, workspace-wide `.meta` sync, and orphan `.meta` cleanup.
-- **[Package Lifecycle, Read-Only Protection & `Samples~`](./Documentation~/docs/guides/package-lifecycle-and-samples.md)** — Live Unity Registry & OpenUPM search, read-only cache guardrails, Embed / Un-Embed, and `Samples~` importer.
-- **[Multi-Repo Git Integration](./Documentation~/docs/guides/multi-repo-git.md)** — Headless `vscode.git` monorepo registration with zero duplicate workspace folders and package-scoped Git actions.
-- **[Unity Scaffolding, Package Wizard & Templates](./Documentation~/docs/guides/scaffolding-and-templates.md)** — 4-step UPM Package Wizard, `.asmdef` / `.asmref` scaffolding, and 20 namespace-aware C#, Shader & UI Toolkit templates.
-- **[`.asmdef`, `.asmref` & `package.json` Intelligence](./Documentation~/docs/guides/asmdef-intelligence.md)** — Inline GUID inlay hints, `Cmd+Click` navigation, visual reference picker, and cross-package Quick Fixes.
-- **[Live Unity Bridge, Play Mode, Console & Test Runner](./Documentation~/docs/guides/live-bridge-console-and-tests.md)** — Zero-switch auto-refresh, Play / Pause / Step toolbar, interactive Unity Console, and EditMode & PlayMode NUnit Test Runner.
-- **[Scene & Prefab YAML Usages & Unity C# Intelligence](./Documentation~/docs/guides/yaml-usages-and-csharp-intelligence.md)** — Background YAML asset & `UnityEvent` usage CodeLenses, safe `[FormerlySerializedAs]` renames, 60+ Unity Event Function generator, magic-string completions, and Unity Docs lookup.
-- **[AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI](./Documentation~/docs/guides/ai-agents-mcp-and-unity-cli.md)** — Zero-config `monocle-unity` MCP server (14 tools), `agent-context.md`, UPM `Skills~` harvesting, official `unity` CLI, and Safe Mode `CS####` diagnostics.
-- **[Unity Style Guides, Multi-Agent Rules & Rigor Verification](./Documentation~/docs/guides/style-guides-and-verification.md)** — One-click `unity-modern` / `minimal` presets, cross-project UPM `MonocleStyle~` packs, non-destructive `AGENTS.md` / `CLAUDE.md` / `.mdc` fan-out, editable-only Roslyn `.csproj` enforcement, and `.monocle/topology.json` + [Rigor](https://moritz-wundke.github.io/rigor/) ([GitHub](https://github.com/moritz-wundke/rigor)) PITL verification.
-- **[Multi-IDE Support (RSCode, Zed, VS Code Forks) & Custom IDE Plugins](./Documentation~/docs/guides/multi-ide-and-plugins.md)** — Automatic routing from Unity External Tools, full-parity **RSCode** (Open VSX), native/headless **Zed** (`.zed/`, Roslyn, MCP & Tasks), graceful **Dormant Mode**, and an importable **Neovim (`Samples~/NeovimIdePlugin`)** `IMonocleIdeBackend` plugin sample.
+- **[Getting Started & Workspace Sync](./Documentation~/docs/getting-started.md)** — Automatic `.code-workspace` & `.zed/` sync, Unity 6 `.slnx` / `.sln`, and Unity debugger setup.
+- **Feature Guides by IDE (VS Code & VSIX Editors · Zed):**
+  - **UPM Packages, Explorer / Worktree Hub & `.meta` Protection:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/upm-and-unity-explorer.md) · [Zed](./Documentation~/docs/guides/zed/upm-and-unity-explorer.md)
+  - **Package Lifecycle, Read-Only Protection & `Samples~`:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/package-lifecycle-and-samples.md) · [Zed](./Documentation~/docs/guides/zed/package-lifecycle-and-samples.md)
+  - **Multi-Repo Git Integration:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/multi-repo-git.md) · [Zed](./Documentation~/docs/guides/zed/multi-repo-git.md)
+  - **Unity Scaffolding, Snippets & Templates:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/scaffolding-and-templates.md) · [Zed](./Documentation~/docs/guides/zed/scaffolding-and-templates.md)
+  - **`.asmdef`, `.asmref` & JSON Schema Intelligence:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/asmdef-intelligence.md) · [Zed](./Documentation~/docs/guides/zed/asmdef-intelligence.md)
+  - **Live Unity Bridge, Play Mode, Console & Test Runner:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/live-bridge-console-and-tests.md) · [Zed](./Documentation~/docs/guides/zed/live-bridge-console-and-tests.md)
+  - **Scene & Prefab YAML Usages, Roslyn & Unity C# Intelligence:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/yaml-usages-and-csharp-intelligence.md) · [Zed](./Documentation~/docs/guides/zed/yaml-usages-and-csharp-intelligence.md)
+  - **AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/ai-agents-mcp-and-unity-cli.md) · [Zed](./Documentation~/docs/guides/zed/ai-agents-mcp-and-unity-cli.md)
+  - **Unity Style Guides, Multi-Agent Rules & Rigor Verification:** [VS Code & VSIX](./Documentation~/docs/guides/vscode/style-guides-and-verification.md) · [Zed](./Documentation~/docs/guides/zed/style-guides-and-verification.md)
+- **[Multi-IDE Architecture, Custom IDE Plugins & Neovim Sample](./Documentation~/docs/guides/multi-ide-and-plugins.md)** — Automatic routing from Unity External Tools, graceful **Dormant Mode**, the importable **Neovim (`Samples~/NeovimIdePlugin`)** plugin sample, and custom `IMonocleIdeBackend` assemblies.
 - **[API, Settings & Commands Reference](./Documentation~/docs/api-reference.md)** — Full `Monocle.json`, C# API, MCP tools, Schema v2, NDJSON IPC protocol, and IDE command reference.
 
 ## Features

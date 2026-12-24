@@ -100,9 +100,28 @@ const config: Config = {
           position: 'left',
         },
         {
-          to: '/docs/guides',
+          type: 'dropdown',
           label: 'Usage Guides',
+          to: '/docs/guides',
           position: 'left',
+          items: [
+            {
+              label: 'All Usage Guides',
+              to: '/docs/guides',
+            },
+            {
+              label: 'VS Code & VSIX Editors',
+              to: '/docs/guides/vscode',
+            },
+            {
+              label: 'Zed',
+              to: '/docs/guides/zed',
+            },
+            {
+              label: 'Custom IDE Plugins & Neovim',
+              to: '/docs/guides/multi-ide-and-plugins',
+            },
+          ],
         },
         {
           to: '/docs/api-reference',
@@ -147,7 +166,8 @@ const config: Config = {
             {label: 'Installation', to: '/docs/installation'},
             {label: 'Supported IDEs & Setup', to: '/docs/supported-ides'},
             {label: 'Getting Started', to: '/docs/getting-started'},
-            {label: 'Usage Guides', to: '/docs/guides'},
+            {label: 'VS Code & VSIX Guides', to: '/docs/guides/vscode'},
+            {label: 'Zed Guides', to: '/docs/guides/zed'},
           ],
         },
         {
