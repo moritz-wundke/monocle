@@ -742,6 +742,122 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Assert.AreEqual("disable", hubVsSettings["dotnet.defaultSolution"]);
         }
 
+        [Test]
+        public void ZedExtensionInstaller_InstallsPrebuiltWasmUpsertsIndexJsonUnlinksStaleSymlinkAndActivatesLsp()
+        {
+            // Layout matching real Zed: <zedExtsRoot>/installed and <zedExtsRoot>/index.json
+            string zedExtsRoot = Path.Combine(Path.GetTempPath(), "monocle_zed_ext_root_" + Guid.NewGuid().ToString("N"));
+            string zedInstalledDir = Path.Combine(zedExtsRoot, "installed");
+            string oldDevExtTarget = Path.Combine(Path.GetTempPath(), "monocle_old_dev_ext_" + Guid.NewGuid().ToString("N"));
+            string fakeShippedBundle = Path.Combine(Path.GetTempPath(), "monocle_shipped_zed_bundle_" + Guid.NewGuid().ToString("N"));
+
+            try
+            {
+                Directory.CreateDirectory(zedInstalledDir);
+                Directory.CreateDirectory(oldDevExtTarget);
+                Directory.CreateDirectory(Path.Combine(fakeShippedBundle, "snippets"));
+                MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = zedInstalledDir;
+
+                // Seed pre-existing Zed index.json with user's installed 'csharp' extension & languages
+                string indexPath = Path.Combine(zedExtsRoot, "index.json");
+                File.WriteAllText(
+                    indexPath,
+                    "{\n  \"extensions\": {\n    \"csharp\": {\n      \"manifest\": { \"id\": \"csharp\", \"version\": \"1.3.0\" },\n      \"dev\": false\n    }\n  },\n  \"themes\": {},\n  \"icon_themes\": {},\n  \"languages\": {\n    \"C#\": { \"extension\": \"csharp\" }\n  }\n}\n",
+                    Encoding.UTF8);
+
+                // Seed a pre-synced Zed workspace BEFORE extension is installed (so monocle-unity-lsp is initially absent)
+                var ctx = new MonocleSyncContext(
+                    target: MonocleIdeRouter.BuildTarget("/Applications/Zed.app"),
+                    projectRoot: _tempDir,
+                    projectName: "SampleGame",
+                    solutionPath: Path.Combine(_tempDir, "SampleGame.slnx"),
+                    solutionFileName: "SampleGame.slnx",
+                    isManualSync: true,
+                    silent: true,
+                    mountedPackages: new List<MonocleMountedPackage>());
+                ZedIdeBackend.SyncZedWorkspaceFiles(ctx, out _, out _);
+
+                var beforeSettings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(_tempDir, ".zed", "settings.json"));
+                var beforeCsharpServers = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)beforeSettings["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
+                CollectionAssert.DoesNotContain(beforeCsharpServers, "monocle-unity-lsp");
+
+                // Simulate a leftover POSIX symlink at `installed/monocle-unity` from an older `zed: install dev extension`
+                string preciousOldDevFile = Path.Combine(oldDevExtTarget, "keep_me.rs");
+                File.WriteAllText(preciousOldDevFile, "// user dev source must never be deleted\n", Encoding.UTF8);
+                if (!MonocleWorkspaceSync.IsWindows)
+                {
+                    string staleLink = Path.Combine(zedInstalledDir, "monocle-unity");
+                    ZedIdeBackend.TryRemoveDirectoryLinkOnly(staleLink);
+                    Directory.CreateSymbolicLink(staleLink, oldDevExtTarget);
+                }
+
+                // Stage a synthetic shipped bundle with valid extension.toml, snippets, and zed:api-version 0.7.0 Wasm bytes
+                File.WriteAllText(
+                    Path.Combine(fakeShippedBundle, "extension.toml"),
+                    "id = \"monocle-unity\"\nname = \"Monocle Unity\"\nversion = \"0.8.0\"\nschema_version = 1\nauthors = [\"Moritz Wundke\"]\ndescription = \"Unity & UPM intelligence for Zed.\"\nrepository = \"https://github.com/moritz-wundke/monocle\"\nsnippets = [\"./snippets/csharp.json\", \"./snippets/json.json\"]\n\n[language_servers.monocle-unity-lsp]\nname = \"Monocle Unity LSP\"\nlanguages = [\"CSharp\", \"JSON\"]\n",
+                    Encoding.UTF8);
+                File.WriteAllText(Path.Combine(fakeShippedBundle, "snippets", "csharp.json"), "{}\n", Encoding.UTF8);
+                File.WriteAllText(Path.Combine(fakeShippedBundle, "snippets", "json.json"), "{}\n", Encoding.UTF8);
+
+                var fakeWasm = new List<byte>();
+                fakeWasm.AddRange(new byte[] { 0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00 });
+                fakeWasm.AddRange(Encoding.ASCII.GetBytes("zed:api-version"));
+                fakeWasm.AddRange(new byte[] { 0x00, 0x00, 0x00, 0x07, 0x00, 0x00 });
+                File.WriteAllBytes(Path.Combine(fakeShippedBundle, "extension.wasm"), fakeWasm.ToArray());
+
+                Assert.AreEqual("0.7.0", ZedIdeBackend.TryReadZedWasmApiVersion(Path.Combine(fakeShippedBundle, "extension.wasm")));
+
+                // Execute one-click Zed extension installer
+                bool ok = ZedIdeBackend.TryInstallOrUpdateZedExtension(
+                    _tempDir,
+                    out string installedVer,
+                    out string statusMsg,
+                    sourceBundleOverride: fakeShippedBundle);
+
+                Assert.IsTrue(ok, statusMsg);
+                Assert.AreEqual("0.8.0", installedVer);
+                Assert.IsTrue(MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out string detectedVer));
+                Assert.AreEqual("0.8.0", detectedVer);
+
+                // Old dev symlink was safely unlinked without deleting target files
+                Assert.IsTrue(File.Exists(preciousOldDevFile));
+                Assert.IsFalse(ZedIdeBackend.TryReadPosixSymlinkTarget(Path.Combine(zedInstalledDir, "monocle-unity"), out _));
+                Assert.IsTrue(File.Exists(Path.Combine(zedInstalledDir, "monocle-unity", "extension.toml")));
+                Assert.IsTrue(File.Exists(Path.Combine(zedInstalledDir, "monocle-unity", "extension.wasm")));
+                Assert.IsTrue(File.Exists(Path.Combine(zedInstalledDir, "monocle-unity", "snippets", "csharp.json")));
+                Assert.IsTrue(File.Exists(Path.Combine(zedInstalledDir, "monocle-unity", "snippets", "json.json")));
+
+                // Existing user extensions in index.json preserved + monocle-unity upserted cleanly
+                var updatedIndex = MonocleWorkspaceSync.LoadExistingJsonObject(indexPath);
+                var exts = (Dictionary<string, object>)updatedIndex["extensions"];
+                Assert.IsTrue(exts.ContainsKey("csharp"));
+                Assert.IsTrue(exts.ContainsKey("monocle-unity"));
+                var monocleEntry = (Dictionary<string, object>)exts["monocle-unity"];
+                Assert.AreEqual(false, monocleEntry["dev"]);
+                var manifest = (Dictionary<string, object>)monocleEntry["manifest"];
+                Assert.AreEqual("0.8.0", manifest["version"]);
+                Assert.AreEqual("0.7.0", ((Dictionary<string, object>)manifest["lib"])["version"]);
+                Assert.IsTrue(((Dictionary<string, object>)manifest["language_servers"]).ContainsKey("monocle-unity-lsp"));
+
+                // Project .zed/settings.json automatically enabled monocle-unity-lsp on CSharp and JSON!
+                var afterSettings = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(_tempDir, ".zed", "settings.json"));
+                var afterCsharpServers = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)afterSettings["languages"])["CSharp"])["language_servers"]).Cast<string>().ToList();
+                var afterJsonServers = ((List<object>)((Dictionary<string, object>)((Dictionary<string, object>)afterSettings["languages"])["JSON"])["language_servers"]).Cast<string>().ToList();
+                CollectionAssert.Contains(afterCsharpServers, "monocle-unity-lsp");
+                CollectionAssert.Contains(afterJsonServers, "monocle-unity-lsp");
+            }
+            finally
+            {
+                foreach (string d in new[] { zedExtsRoot, oldDevExtTarget, fakeShippedBundle })
+                {
+                    if (Directory.Exists(d))
+                    {
+                        try { Directory.Delete(d, recursive: true); } catch { }
+                    }
+                }
+            }
+        }
+
         private sealed class StubIdeBackend : IMonocleIdeBackend
         {
             private readonly Func<MonocleEditorTarget, bool> _canHandle;

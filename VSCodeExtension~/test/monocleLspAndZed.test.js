@@ -515,6 +515,19 @@ test('ZedExtension~ ships valid extension.toml, Rust WASM crate, and Unity C#/.a
   );
   assert.ok(jsonSnippets['Unity Runtime Assembly Definition (.asmdef)']);
   assert.equal(fs.existsSync(path.join(zedExtRoot, 'src', 'lib.rs')), true);
+
+  // Precompiled universal wasm32-wasip2 WebAssembly component for one-click install from Unity (zero Rust required)
+  const wasmPath = path.join(zedExtRoot, 'extension.wasm');
+  assert.equal(fs.existsSync(wasmPath), true, 'Expected precompiled ZedExtension~/extension.wasm');
+  const wasmBytes = fs.readFileSync(wasmPath);
+  assert.equal(wasmBytes.subarray(0, 8).toString('hex'), '0061736d0d000100');
+  const apiMarker = Buffer.from('zed:api-version', 'ascii');
+  const apiIdx = wasmBytes.indexOf(apiMarker);
+  assert.ok(apiIdx > 0, 'Expected zed:api-version custom section in extension.wasm');
+  assert.equal(
+    wasmBytes.subarray(apiIdx + apiMarker.length, apiIdx + apiMarker.length + 6).toString('hex'),
+    '000000070000'
+  );
 });
 
 test('monocle-mcp.js CLI handles shell-safe Zed task flags, ZED_FILE/ZED_SYMBOL env vars with spaces/brackets, and zsh quote-stripped --args fallback', () => {

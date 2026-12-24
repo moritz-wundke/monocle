@@ -6,10 +6,11 @@ Thumbs.db
 .github/
 .gitignore
 
-# Packaged archives & extension test suite
+# Packaged archives, Rust build cache & extension test suite
 *.vsix
 *.tgz
 VSCodeExtension~/test/
+ZedExtension~/target/
 
 # Docusaurus website tooling & build artifacts (keep offline Markdown in Documentation~/docs/)
 Documentation~/node_modules/

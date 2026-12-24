@@ -16,12 +16,11 @@ Zed's extension API does not expose custom right-click Project Panel submenus (`
 
 ## Installing the Companion `monocle-unity` Snippets & LSP
 
-To enable Monocle's bundled C# and `.asmdef` snippets (alongside `monocle-unity-lsp`):
+Monocle ships `monocle-unity` precompiled as a universal `wasm32-wasip2` WebAssembly component—**no Rust or `rustup` installation is required**:
 
-1. Ensure Rust is installed with the WASM target (`rustup target add wasm32-wasip2`), which Zed uses once to compile local dev extensions.
-2. In Unity, open **Edit > Project Settings > Monocle** and click **Copy Path & Reveal Zed Extension (`Library/Monocle/zed-extension`)**.
-3. In Zed, open the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`), run **`zed: install dev extension`**, and select `<YourUnityProject>/Library/Monocle/zed-extension`.
-4. Run **Assets > Monocle > Sync Workspace Now** in Unity so `.zed/settings.json` activates `monocle-unity-lsp`.
+1. In Unity, open **Edit > Project Settings > Monocle** and click **Install Zed Extension** *(or select **Assets > Monocle > Install or Update IDE Extension**)*.
+2. Monocle installs `monocle-unity` (`extension.toml`, `extension.wasm`, and Unity C# / `.asmdef` snippets) directly into Zed's local extensions directory and automatically enables `"monocle-unity-lsp"` in `.zed/settings.json`.
+3. If Zed is already open, run **`zed: reload extensions`** from Zed's Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) or restart Zed. *(Developing custom changes to the Rust extension source? Click **Reveal Source** in Project Settings and use Zed's **`zed: install dev extension`** on `Library/Monocle/zed-extension`.)*
 
 ---
 

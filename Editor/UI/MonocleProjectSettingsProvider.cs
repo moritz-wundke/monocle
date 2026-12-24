@@ -1648,20 +1648,31 @@ namespace MoritzWundke.Monocle.Editor
                 bool canSync = MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.WorkspaceSync);
                 bool canOpen = MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.MultiRootCliOpen);
                 bool canVsix = MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension);
+                bool canCompanionExt = canVsix || MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CompanionExtension);
+                bool isZedActive = string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase);
                 bool analyzersBusy = MonocleWorkspaceSync.IsAnalyzerInstallInProgress;
 
                 _btnHeroSync.SetEnabled(canSync);
                 _btnHeroOpenIde.SetEnabled(canOpen);
                 _btnHeroRegenCsproj.SetEnabled(snap.IsIdeEnabled);
-                _btnHeroInstallVsix.SetEnabled(canVsix);
-                _btnHeroInstallVsix.text = snap.ExtensionStatus == MonocleExtensionInstallStatus.UpdateAvailable
-                    ? $"Update Extension (v{snap.ShippedExtensionVersion})"
-                    : "Install / Update Extension (.vsix)";
+                _btnHeroInstallVsix.SetEnabled(canCompanionExt);
+                string extBtnText = isZedActive
+                    ? "Install / Update Zed Extension"
+                    : snap.ExtensionStatus == MonocleExtensionInstallStatus.UpdateAvailable
+                        ? $"Update Extension (v{snap.ShippedExtensionVersion})"
+                        : "Install / Update Extension (.vsix)";
+                _btnHeroInstallVsix.text = extBtnText;
 
                 _btnGridSync?.SetEnabled(canSync);
                 _btnGridOpenIde?.SetEnabled(canOpen);
                 _btnGridRegenCsproj?.SetEnabled(snap.IsIdeEnabled);
-                _btnGridInstallVsix?.SetEnabled(canVsix);
+                if (_btnGridInstallVsix != null)
+                {
+                    _btnGridInstallVsix.SetEnabled(canCompanionExt);
+                    _btnGridInstallVsix.text = isZedActive
+                        ? "Install / Update Zed Extension"
+                        : "Install / Update Extension (.vsix)";
+                }
                 _btnGridBroadcastVsix?.SetEnabled(canVsix);
                 if (_btnGridInstallAnalyzers != null)
                 {
@@ -2042,9 +2053,26 @@ namespace MoritzWundke.Monocle.Editor
                         break;
 
                     case MonocleProjectStateInspector.ActionInstallVsix:
-                        MonocleWorkspaceSync.InstallVsCodeExtensionMenu();
-                        RefreshState(forceReloadConfig: false);
-                        ShowFeedback($"Ran companion VSIX installer (v{_snapshot?.ShippedExtensionVersion}). Reload your IDE window to activate.", HelpBoxMessageType.Info);
+                    case MonocleProjectStateInspector.ActionInstallZedExtension:
+                        if (string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase))
+                        {
+                            bool ok = Ide.Zed.ZedIdeBackend.TryInstallOrUpdateZedExtension(
+                                projectRoot,
+                                out string zedVer,
+                                out string zedMsg);
+                            RefreshState(forceReloadConfig: false);
+                            ShowFeedback(
+                                ok
+                                    ? $"Installed companion Zed extension 'monocle-unity' v{zedVer} and enabled monocle-unity-lsp in .zed/settings.json. Run 'zed: reload extensions' (or restart Zed) if Zed is already open."
+                                    : zedMsg,
+                                ok ? HelpBoxMessageType.Info : HelpBoxMessageType.Warning);
+                        }
+                        else
+                        {
+                            MonocleWorkspaceSync.InstallVsCodeExtensionMenu();
+                            RefreshState(forceReloadConfig: false);
+                            ShowFeedback($"Ran companion VSIX installer (v{_snapshot?.ShippedExtensionVersion}). Reload your IDE window to activate.", HelpBoxMessageType.Info);
+                        }
                         break;
 
                     case MonocleProjectStateInspector.ActionBroadcastVsix:
@@ -2054,12 +2082,11 @@ namespace MoritzWundke.Monocle.Editor
                         break;
 
                     case MonocleProjectStateInspector.ActionRevealZedExtension:
-                        MonocleWorkspaceSync.SyncZedSupportingBundles(projectRoot);
-                        MonocleIdeRouter.CurrentBackend?.InstallOrUpdateExtension(MonocleIdeRouter.CurrentTarget, projectRoot);
+                        Ide.Zed.ZedIdeBackend.RevealZedExtensionBundle(projectRoot);
                         string zedExtPath = Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir);
                         RefreshState(forceReloadConfig: false);
                         ShowFeedback(
-                            $"Copied '{zedExtPath}' to clipboard and revealed in Finder/Explorer. In Zed, run 'zed: install dev extension' and select that folder, then click 'Sync Workspace Now'.",
+                            $"Copied '{zedExtPath}' to clipboard and revealed in Finder/Explorer.",
                             HelpBoxMessageType.Info);
                         break;
 

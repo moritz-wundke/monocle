@@ -294,7 +294,11 @@ namespace MoritzWundke.Monocle.Editor
 
         public static void RequestExtensionInstall()
         {
-            if (!HasCapability(MonocleIdeCapabilities.VsixExtension)) return;
+            if (!HasCapability(MonocleIdeCapabilities.VsixExtension) &&
+                !HasCapability(MonocleIdeCapabilities.CompanionExtension))
+            {
+                return;
+            }
             string projectRoot = MonocleWorkspaceSync.GetProjectRoot();
             TryInvoke(
                 CurrentBackend,

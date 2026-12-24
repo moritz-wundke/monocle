@@ -62,6 +62,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
         public virtual MonocleIdeCapabilities Capabilities =>
             MonocleIdeCapabilities.WorkspaceSync |
             MonocleIdeCapabilities.VsixExtension |
+            MonocleIdeCapabilities.CompanionExtension |
             MonocleIdeCapabilities.CSharpDevKitDiagnostics |
             MonocleIdeCapabilities.CustomSettingsGui |
             MonocleIdeCapabilities.MultiRootCliOpen |

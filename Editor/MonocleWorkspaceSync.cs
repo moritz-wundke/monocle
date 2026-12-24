@@ -265,18 +265,20 @@ namespace MoritzWundke.Monocle.Editor
         [MenuItem("Assets/Monocle/Install or Update IDE Extension", priority = 1054)]
         public static void InstallVsCodeExtensionMenu()
         {
-            if (MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension))
+            if (MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension) ||
+                MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CompanionExtension))
             {
                 MonocleIdeRouter.RequestExtensionInstall();
                 return;
             }
 
-            Debug.Log("[Monocle] Companion .vsix extension applies only to VSIX-compatible editors (VS Code, RSCode, Cursor, Windsurf, Antigravity, GrokCode, VSCodium).");
+            Debug.Log("[Monocle] Companion IDE extension applies only to editors with an installable Monocle extension (VS Code & VSIX forks, RSCode, Zed).");
         }
 
         [MenuItem("Assets/Monocle/Install or Update IDE Extension", true)]
         private static bool ValidateInstallVsCodeExtensionMenu() =>
-            MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension);
+            MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension) ||
+            MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CompanionExtension);
 
         [MenuItem("Assets/Monocle/Install or Update Unity Roslyn Analyzers", priority = 1056)]
         public static void InstallUnityAnalyzersMenu()

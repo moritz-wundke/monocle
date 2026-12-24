@@ -217,6 +217,7 @@ namespace MoritzWundke.Monocle.Editor
         public const string ActionFixPackageCsprojFlags = "fix-package-csproj-flags";
         public const string ActionInstallVsix = "install-vsix";
         public const string ActionBroadcastVsix = "broadcast-vsix";
+        public const string ActionInstallZedExtension = "install-zed-extension";
         public const string ActionRevealZedExtension = "reveal-zed-extension";
         public const string ActionInstallAnalyzers = "install-analyzers";
         public const string ActionSyncStyleGuide = "sync-style-guide";
@@ -411,23 +412,33 @@ namespace MoritzWundke.Monocle.Editor
                         out string zedExtVer,
                         opts.UserHomeDirectory);
                     snapshot.InstalledExtensionVersion = zedExtVer;
+                    bool zedUpdateAvailable = zedExtInstalled &&
+                                              !string.IsNullOrEmpty(shippedVer) &&
+                                              !string.IsNullOrEmpty(zedExtVer) &&
+                                              CompareSemVer(zedExtVer, shippedVer) < 0;
                     components.Add(zedExtInstalled
                         ? new MonocleComponentStatus(
                             "ide-extension",
                             "Companion Zed Extension (monocle-unity)",
-                            $"Installed (v{zedExtVer} — monocle-unity-lsp & Snippets Active)",
+                            zedUpdateAvailable
+                                ? $"Update Available (v{zedExtVer} → v{shippedVer})"
+                                : $"Installed (v{zedExtVer} — monocle-unity-lsp & Snippets Active)",
                             "Inline NUnit test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & Unity snippets enabled.",
                             MonocleHealthLevel.Ready,
+                            ActionInstallZedExtension,
+                            zedUpdateAvailable ? $"Update (v{shippedVer})" : "Reinstall / Update",
                             ActionRevealZedExtension,
                             "Reveal Source")
                         : new MonocleComponentStatus(
                             "ide-extension",
                             "Companion Zed Extension (monocle-unity)",
-                            "Optional Dev Extension Ready (Library/Monocle/zed-extension)",
-                            "13 [Monocle] tasks, JSON schemas & MCP work natively; install 'monocle-unity' via Zed's 'zed: install dev extension' for inline test Code Actions, .asmdef GUID inlay hints, YAML usages & .meta rename sync.",
+                            "Optional One-Click Extension Ready (Zero Rust Required)",
+                            "13 [Monocle] tasks, JSON schemas & MCP work natively; click 'Install Zed Extension' to install the prebuilt monocle-unity Wasm extension directly into Zed (inline test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & snippets).",
                             MonocleHealthLevel.Ready,
+                            ActionInstallZedExtension,
+                            "Install Zed Extension",
                             ActionRevealZedExtension,
-                            "Copy Path & Reveal"));
+                            "Reveal Source"));
                 }
                 else if (isIdeEnabled)
                 {

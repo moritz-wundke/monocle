@@ -105,9 +105,9 @@ You do not need Node.js or external build tools to build the VSIX—the Unity pa
 
 1. Select **Zed** under **Unity > Edit > Preferences > External Tools**. Monocle immediately syncs `.zed/settings.json` (`roslyn` LSP, `.asmdef` JSON schemas, `.meta` exclusions, `read_only_files` locks, and `monocle-unity` MCP `context_servers`), `.zed/debug.json` (Unity DAP), `.zed/tasks.json` (13 `[Monocle]` tasks), and the multi-root **`UPM Packages`** Zed worktree hub.
 2. In Zed (`Cmd+Shift+X` / `Ctrl+Shift+X`), install Zed's **C#** (`roslyn`) extension (and optionally **Unity Debugger**), and ensure **Node.js `18+`** is on `PATH`.
-3. *(Optional, Recommended)* To enable inline NUnit test `Cmd+.` Code Actions, `.asmdef` GUID inlay hints & diagnostics, Scene/Prefab YAML usage hints, safe `[FormerlySerializedAs]` refactors, Magic-String completions, `.meta` rename sync, and Unity snippets:
-   - In **Edit > Project Settings > Monocle**, click **Copy Path & Reveal Zed Extension (`Library/Monocle/zed-extension`)**.
-   - In Zed, run **`zed: install dev extension`** (requires `rustup target add wasm32-wasip2`), pick `Library/Monocle/zed-extension`, and click **Sync Workspace Now** in Unity.
+3. *(Optional, Recommended — Zero Rust Required)* To enable inline NUnit test `Cmd+.` Code Actions, `.asmdef` GUID inlay hints & diagnostics, Scene/Prefab YAML usage hints, safe `[FormerlySerializedAs]` refactors, Magic-String completions, `.meta` rename sync, and Unity snippets:
+   - In Unity, open **Edit > Project Settings > Monocle** and click **Install Zed Extension** (or run **Assets > Monocle > Install or Update IDE Extension**).
+   - Monocle installs the precompiled `monocle-unity` (`wasm32-wasip2`) extension directly into Zed's local extensions directory and automatically activates `monocle-unity-lsp` in `.zed/settings.json`. If Zed is already running, run **`zed: reload extensions`** from Zed's Command Palette (or restart Zed).
 
 *(Using the **Neovim** plugin sample? See **[Supported IDEs & Setup](./supported-ides.mdx?monocle-ide=neovim)**.)*
 

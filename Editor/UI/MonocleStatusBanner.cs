@@ -104,9 +104,16 @@ namespace MoritzWundke.Monocle.Editor
                         }
                     }
 
-                    using (new EditorGUI.DisabledScope(!MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension)))
+                    bool canInstallExt =
+                        MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension) ||
+                        MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CompanionExtension);
+                    bool isZedActive = string.Equals(backend?.Id, "zed", StringComparison.OrdinalIgnoreCase);
+                    string installBtnLabel = isZedActive
+                        ? "Install / Update Zed Extension"
+                        : "Install / Update Extension (.vsix)";
+                    using (new EditorGUI.DisabledScope(!canInstallExt))
                     {
-                        if (GUILayout.Button("Install / Update Extension (.vsix)"))
+                        if (GUILayout.Button(installBtnLabel))
                         {
                             MonocleIdeRouter.RequestExtensionInstall();
                         }
@@ -393,7 +400,13 @@ namespace MoritzWundke.Monocle.Editor
 
                 btnSync.SetEnabled(MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.WorkspaceSync));
                 btnOpen.SetEnabled(MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.MultiRootCliOpen));
-                btnVsix.SetEnabled(MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension));
+                bool canInstallExt =
+                    MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension) ||
+                    MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CompanionExtension);
+                btnVsix.SetEnabled(canInstallExt);
+                btnVsix.text = string.Equals(backend?.Id, "zed", StringComparison.OrdinalIgnoreCase)
+                    ? "Install / Update Zed Extension"
+                    : "Install / Update Extension (.vsix)";
 
                 IReadOnlyList<IMonocleIdeBackend> modules = MonocleIdeRouter.RegisteredBackends;
                 modulesFoldout.text = $"Discovered IDE Plugin Modules ({modules.Count})";
