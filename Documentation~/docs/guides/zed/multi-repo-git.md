@@ -10,7 +10,7 @@ sidebar_position: 3
 
 Modular Unity teams commonly store shared UPM packages (`"com.studio.gameplay": "file:../../packages/com.studio.gameplay"`) in separate Git repositories or parent monorepos (`studio-monorepo`) outside the Unity project folder. Monocle structures Zed's multi-root workspace so every editable repository gets first-class Git support without duplicate workspace folders.
 
-![Zed Git Panel focused on the external com.studio.gameplay worktree (feat/combat ↑1) staging CombatDirector.cs and ComboChain.cs with inline Git blame](/img/screenshots/zed-multi-repo-git.png)
+![Zed Git Panel docked on the right showing Changes / History tabs, Tracked and Untracked files in com.studio.gameplay, and the Select a repository picker switching between ApexArena and com.studio.gameplay](/img/screenshots/zed-multi-repo-git.png)
 
 ---
 
@@ -30,8 +30,8 @@ When Unity opens or syncs your project in Zed mode (`ZedIdeBackend`), Monocle se
 
 Open Zed's **Git Panel** (`Cmd+Shift+G` on macOS / `Ctrl+Shift+G` on Windows & Linux, or `git panel: toggle focus` from the Command Palette):
 
-- **Per-Worktree Repository Switcher:** Switch between `ApexArena` (`⎇ main`) and external `Local` package repositories like `com.studio.gameplay` (`⎇ feat/combat ↑1`) from Zed's Git Panel header or titlebar branch switcher—or let Zed automatically follow whichever worktree owns the active editor tab.
-- **Stage, Unstage & Commit Per Package:** Stage modified (`Runtime/CombatDirector.cs` `M`) and untracked (`Runtime/ComboChain.cs` `U`) files, inspect hunk diffs, write commit messages (`Cmd+Enter`), switch branches, and pull/push directly from Zed's Git Panel.
+- **Per-Worktree Repository Switcher (`Select a repository...`):** Click the repository name in the **`⑂ <repo> / <branch>`** bar above the commit message box in Zed's Git Panel to switch between `ApexArena` and external `Local` package repositories like `com.studio.gameplay` (`com.studio.gameplay / feat/combat`)—or let Zed follow whichever worktree owns the active editor tab.
+- **Stage, Diff, History & Commit Per Package:** Inspect **`Changes`** (`± View Diff` with per-file `+N −M` line counts across **`Tracked`** and **`Untracked`** groups) and **`History`**, toggle individual file checkboxes or **`Stage All`**, write or generate commit messages (`Commit Tracked` / `Commit`), and `Fetch` / `Pull` / `Push` directly from Zed's Git Panel.
 - **Live Gutter Diffs & Inline Git Blame Across Packages:**
   - Modified, added, and deleted lines across `Assets/`, `Packages/com.studio.ui`, and external `com.studio.gameplay` files render live gutter bars with inline hunk diff previews and one-click hunk revert.
   - Run **`git: blame`** (`Cmd+Shift+B` / `Alt+G B` depending on keymap) inside `CombatDirector.cs` or any project script to inspect inline commit authors, timestamps, and commit hover cards.
