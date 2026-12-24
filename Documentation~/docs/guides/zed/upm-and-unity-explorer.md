@@ -55,7 +55,7 @@ Monocle non-destructively merges `file_scan_exclusions` in `<ProjectRoot>/.zed/s
 To inspect resolved versions (including UPM upgrades such as `com.unity.inputsystem` `1.11.0 → 1.11.2`), package sources (`Local`, `Embedded`, `Registry`, `Git`, `BuiltIn`), `.asmdef` ownership, and dependency chains on demand:
 
 1. **Via Zed Task (`Option+Shift+T` / `Alt+Shift+T` or `Cmd+Shift+P` → `task: spawn`):**
-   Run **`[Monocle] List UPM Packages & Dependency Tree`**. Monocle prints all registered packages from `Library/Monocle/upm-packages.json` (automatically falling back to `Packages/manifest.json` + `packages-lock.json` if Unity has not opened yet).
+   Run **`[Monocle] List UPM Packages & Dependency Tree`**. Monocle outputs the full package list and dependency metadata (`unity_list_upm_packages`) as structured JSON from `Library/Monocle/upm-packages.json` (automatically falling back to `Packages/manifest.json` + `packages-lock.json` if Unity has not opened yet).
 2. **Via Zed Agent Panel (`Cmd+?` / `Ctrl+?`):**
    Ask the assistant using the pre-configured `monocle-unity` MCP server (`unity_list_upm_packages` tool or `monocle://project/upm-packages` resource).
 
