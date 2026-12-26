@@ -7,7 +7,7 @@ sidebar_position: 4
 
 # Getting Started
 
-Once both the Unity package and the companion IDE extension are installed (see **[Installation](./installation.md)** and **[Supported IDEs, Feature Matrix & Setup](./supported-ides.mdx)**), Monocle works automatically in the background across your editor and AI coding agents. This guide walks through workspace syncing, C# solution & debugger setup, and links to dedicated visual guides for every feature.
+Once the Unity package and your IDE integration are set up (see **[Installation](./installation.md)** and **[Supported IDEs, Feature Matrix & Setup](./supported-ides.mdx)**), Monocle works automatically in the background across your editor and AI coding agents. This guide walks through workspace syncing across **VS Code / VSIX Editors** and **Zed**, C# solution & debugger attachment, and links to per-IDE guides for every feature.
 
 ![Synced Monocle workspace overview showing UPM Packages, C# CodeLenses, Unity Console, and status bar toolbar](/img/screenshots/workspace-overview.png)
 
@@ -17,9 +17,9 @@ Once both the Unity package and the companion IDE extension are installed (see *
 
 Monocle automatically inspects Unity's **External Script Editor** (`Edit > Preferences > External Tools`) and routes workspace sync to the matching `IMonocleIdeBackend` module:
 
-- **VS Code & Compatible Forks (`VsCodeCompatibleBackend`):** Non-destructively syncs `<ProjectName>.code-workspace` with multi-root `[UPM]` folders, read-only cache locks, headless Git repositories, and `vstuc` / Open VSX `unity` launch configurations.
-- **RSCode (`RscodeBackend` — Full Parity):** Auto-discovers RSCode in Unity's External Tools dropdown via `MonocleExternalCodeEditor`, keeps SDK-style `.csproj` / `.slnx` generation active, installs `monocle-vscode.vsix` into RSCode's Bun extension host, keeps configs at workspace root, and targets Open VSX Unity debugging (`type: "unity"`) without requiring proprietary Microsoft C# Dev Kit.
-- **Zed (`ZedIdeBackend` + Companion `ZedExtension~` & `monocle-lsp.js`):** Auto-discovers Zed in Unity's dropdown, keeps SDK-style `.csproj` / `.slnx` generation active for Zed's `roslyn` LSP, non-destructively syncs `.zed/settings.json` (`.meta` exclusions, `.asmdef`/`.asmref`/`Monocle.json` JSON schemas, `read_only_files` cache locks, Roslyn solution path, `monocle-unity-lsp` & `monocle-unity` MCP `context_servers`), `.zed/debug.json` (`unity` DAP attach), and `.zed/tasks.json` (13 `[Monocle]` tasks including cursor/script NUnit test runners & Play Mode controls), mounts your UPM packages in a multi-root **`UPM Packages`** Zed worktree hub, and ships a companion `monocle-unity` Zed extension (`Library/Monocle/zed-extension`) for inline test Code Actions, `.asmdef` GUID inlay hints, YAML usages, `.meta` rename sync, and Unity snippets.
+- **VS Code & Compatible Forks (`VsCodeCompatibleBackend`):** Non-destructively syncs `<ProjectName>.code-workspace` with multi-root `[UPM]` folders, read-only cache locks (`files.readonlyInclude`), headless Git repositories, and `vstuc` / Open VSX `unity` launch configurations.
+- **RSCode (`RscodeBackend` — Full VSIX Parity):** Auto-discovers RSCode in Unity's External Tools dropdown via `MonocleExternalCodeEditor`, keeps SDK-style `.csproj` / `.slnx` generation active, installs `monocle-vscode.vsix` into RSCode's Bun extension host, keeps configs at workspace root, and targets Open VSX Unity debugging (`type: "unity"`) without requiring proprietary Microsoft C# Dev Kit.
+- **Zed (`ZedIdeBackend` + Companion `ZedExtension~` & `monocle-lsp.js`):** Auto-discovers Zed (`Zed`, `Zed Preview`, `Zed Nightly`) in Unity's dropdown, keeps SDK-style `.csproj` / `.slnx` generation active and normalized for Zed's `roslyn` LSP, non-destructively syncs `.zed/settings.json` (`.meta` exclusions, `.asmdef`/`.asmref`/`Monocle.json` JSON schemas, `read_only_files` cache locks, Roslyn solution path, `monocle-unity-lsp` & `monocle-unity` MCP `context_servers`), `.zed/debug.json` (`unity` DAP attach), and `.zed/tasks.json` (13 `[Monocle]` tasks including cursor/script NUnit test runners & Play Mode controls), mounts your UPM packages in a multi-root **`UPM Packages`** Zed worktree hub, and stages `Library/Monocle/zed-extension` for inline test Code Actions, `.asmdef` GUID inlay hints, YAML usages, `.meta` rename sync, and Unity snippets.
 - **Unsupported Editors (`DormantIdeBackend`):** Switching to Rider, Visual Studio, Vim, or Unity's internal opener pauses Monocle background watchers and leaves existing `.code-workspace`, `.vscode/`, and `.zed/` files untouched on disk.
 
 Across all supported IDEs, whenever Unity loads your project, resolves UPM packages, or regenerates C# project files, Monocle non-destructively maintains:
@@ -27,56 +27,53 @@ Across all supported IDEs, whenever Unity loads your project, resolves UPM packa
 - **`<ProjectName>.code-workspace` or `.zed/*`** (depending on the active IDE backend) — safe to commit or keep local. Custom workspace folders, settings, tasks, and launch/debug configurations you add by hand are **preserved across syncs**.
 - **`Library/Monocle/upm-packages.json` (schema v2)** — authoritative UPM dependency graph, enclosing Git repository topology, and `.asmdef` assembly/GUID index across `Assets/` and all UPM packages.
 - **`Library/Monocle/bridge.json`** — live loopback IPC endpoint while Unity Editor is open.
-- **`Library/Monocle/mcp/monocle-mcp.js` & `Library/Monocle/agent-context.md`** — zero-dependency `monocle-unity` MCP server (14 tools), AI Agent UPM & assembly context map, workspace MCP configs (`.agents/plugins/monocle-unity/`, `.mcp.json`), and harvested `.agents/skills/` from UPM `Skills~/` folders.
+- **`Library/Monocle/mcp/monocle-mcp.js` & `Library/Monocle/agent-context.md`** — zero-dependency `monocle-unity` MCP server (14 tools), AI Agent UPM & assembly context map, workspace MCP configs (`.zed/settings.json` `context_servers`, `.agents/plugins/monocle-unity/`, `.mcp.json`), and harvested `.agents/skills/` from UPM `Skills~/` folders.
 - **Unity Style Guide, Multi-Agent Rules & `.monocle/topology.json`** *(when enabled or when a UPM `MonocleStyle~` pack is installed)* — non-destructive `.editorconfig`, `Library/Monocle/Style/Monocle.globalconfig`, `AGENTS.md`, `CLAUDE.md`, Cursor/Windsurf/Copilot adapters, editable-only Roslyn `.csproj` enforcement, and a machine-readable topology manifest for `unity_verify_style` and [Rigor](https://moritz-wundke.github.io/rigor/).
 
-### Seamless Auto-Switch (`monocle.autoSwitch`)
-When you double-click a script inside Unity (which normally launches your IDE pointed at the single project root folder), `monocle-vscode` detects `<ProjectName>.code-workspace` and **automatically switches the window** into the multi-root workspace session (or run **`Monocle: Switch to Unity .code-workspace`** manually at any time).
-
-Inside the synced workspace:
-
-1. **`<ProjectName> (Unity)`** — Your main Unity project root.
-2. **`[UPM] <DisplayName> (<name>)`** — Writable **`Local`** (`file:`) and **`Embedded`** (`Packages/<id>`) packages mounted at the top.
-3. **`[UPM] 🔒 <DisplayName> (<name>)`** — Cached **`Registry`**, **`Git`**, **`LocalTarball`**, and **`BuiltIn`** packages (excluding empty `com.unity.modules.*` markers by default) mounted below so **every UPM package is indexed by Quick Open (`Cmd+P` / `Ctrl+P`) and Find in Files (`Cmd+Shift+F` / `Ctrl+Shift+F`)**—while `files.readonlyInclude` keeps cached tabs locked against accidental edits.
-4. **Unity 6 `.slnx` & Legacy `.sln` Pinning:** `dotnet.defaultSolution` (and `omnisharp.defaultLaunchSolution`) is automatically pinned to `<ProjectName>.slnx` or `<ProjectName>.sln` so Roslyn / C# Dev Kit never picks the wrong solution.
+### Multi-Root UPM Mounting in Both VS Code/VSIX & Zed
+- **In VS Code & VSIX Editors:** `monocle.autoSwitch` automatically upgrades single-folder Unity opens into `<ProjectName>.code-workspace` (or run **`Monocle: Switch to Unity .code-workspace`**), mounting `<ProjectName> (Unity)`, `[UPM] <Package>` (writable), and `[UPM] 🔒 <Package>` (read-only cached/built-in, locked via `files.readonlyInclude`) while pinning `dotnet.defaultSolution` to `<ProjectName>.slnx` / `.sln`.
+- **In Zed:** Double-clicking scripts in Unity or running **Assets > Monocle > Open Workspace in IDE** opens `<ProjectName>`, every external writable `Local` (`file:`) package worktree, and a synced **`UPM Packages`** multi-root worktree hub (`[UPM] <Package>` and `[UPM] 🔒 <Package>`, locked via Zed's `read_only_files`) while pinning `roslyn` exclusively to `<ProjectName>.slnx` / `.sln`.
 
 ---
 
-## 2. Debugging Unity (`F5`) & Troubleshooting C# Language Servers
+## 2. Debugging Unity & Troubleshooting C# Language Servers
 
-### Attaching the Unity Debugger (`F5`)
-When `injectUnityAttachLaunchConfig` is `true` in `ProjectSettings/Monocle.json`, Monocle ensures an `"Attach to Unity Editor"` (`type: "vstuc"`) configuration exists in `<ProjectName>.code-workspace`:
+### Attaching the Unity Debugger
+When `injectUnityAttachLaunchConfig` is `true` in `ProjectSettings/Monocle.json`:
 
-1. Press **`F5`** in your IDE to attach breakpoints across `Assets/`, `Embedded` packages, and external `Local` monorepo packages.
-2. Or click the inline **Debug Test** icon next to any `[Test]` / `[UnityTest]` method—Monocle automatically attaches the Unity debugger before starting the NUnit test run!
+- **In VS Code & VSIX Editors (`<ProjectName>.code-workspace`):** Press **`F5`** (or click any gutter **Debug Test** icon) to attach via `"type": "vstuc"` (`visualstudiotoolsforunity.vstuc` in VS Code) or `"type": "unity"` (**DotRush** in RSCode, Antigravity, Cursor, Windsurf, GrokCode, and VSCodium).
+- **In Zed (`.zed/debug.json`):** Install Zed's **Unity Debugger** DAP extension, run **`debugger: start`** (`F4` / `F5`), and pick **`Attach to Unity Editor`** (`"adapter": "unity"`) to hit breakpoints across `Assets/`, external `Local` worktrees, and cached UPM packages.
 
-### Diagnosing Solution & Resetting Roslyn Cache
-If C# IntelliSense ever shows stale red squiggles after switching branches or moving assemblies:
+### Diagnosing Solution & Roslyn Health
+If C# IntelliSense ever shows stale squiggles after switching branches or moving assemblies:
 
-- **In Unity Editor:** Open **Edit > Project Settings > Monocle** to see live installation status and what needs to re-run, or click **Diagnose Solution & IDE Integration** (also available via **Assets > Monocle > Diagnose Solution & IDE Integration**) to verify active IDE module status, `com.unity.ide.visualstudio`, Open VSX / C# Dev Kit / Zed Roslyn readiness, and confirm every `Local` and `Embedded` `.asmdef` is present in `.slnx` / `.sln`.
-- **In Your IDE:** Run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** (`monocle.resetCSharpCache`) from the Command Palette to purge stale `.vs` cache state and restart the C# language server cleanly.
+- **In Unity Editor:** Open **Edit > Project Settings > Monocle** to see live installation status and what needs to re-run, or click **Diagnose Solution & IDE Integration** (**Assets > Monocle > Diagnose Solution & IDE Integration**) to verify active IDE module status, `com.unity.ide.visualstudio`, Open VSX / C# Dev Kit / Zed `.zed/` & `roslyn` readiness, and confirm every `Local` and `Embedded` `.asmdef` is present in `.slnx` / `.sln`.
+- **In VS Code & VSIX Editors:** Run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** (`monocle.resetCSharpCache`) from the Command Palette.
+- **In Zed:** Run **`zed: restart language server`** (`roslyn`) from Zed's Command Palette, or run **`task: spawn`** → **`[Monocle] Refresh & Compile Unity Editor`** to regenerate `.csproj` / `.slnx` files cleanly.
 
 ---
 
-## 3. Feature Tour & Visual Usage Guides
+## 3. Feature Tour & Per-IDE Usage Guides
 
-Explore the dedicated step-by-step usage guides (with screenshots) for every Monocle workflow:
+Every supported feature is documented specifically for **[VS Code & VSIX Editors](/docs/guides/vscode)** and **[Zed](/docs/guides/zed)**:
 
-1. **[UPM Packages, Unity Explorer & `.meta` Guardian](./guides/upm-and-unity-explorer.md)**
-   - Toggle **Unity Explorer Mode** (`Assets` + `Packages` + `ProjectSettings`), switch between *Dependency Hierarchy* and *Group by Source*, inspect live `.asmdef` / `.asmref` folder badges, jump across `Dependencies`, search inside cached packages, rely on automatic workspace-wide `.meta` rename/delete protection, and clean orphaned `.meta` files.
-2. **[Package Lifecycle, Read-Only Protection & `Samples~`](./guides/package-lifecycle-and-samples.md)**
-   - **Search Unity Registry & OpenUPM** live (auto-wiring `package.openupm.com` `scopedRegistries`); add packages via Registry `name@version`, Git URL, or Local `file:` path; **Embed** cached packages into `Packages/`; **Un-Embed** back to managed versions with dirty-Git checks; remove `manifest.json` dependencies; and import `Samples~` into `Assets/Samples/` in one click.
-3. **[Multi-Repo Git Integration](./guides/multi-repo-git.md)**
-   - Work across external `Local` package repositories and parent monorepos with **zero duplicate workspace folders**, inline `⎇ branch ↑ahead ↓behind` indicators, monorepo vs package dirty-count hover cards, and package-scoped Git staging/branch/terminal actions.
-4. **[Unity Scaffolding, Package Wizard & Templates](./guides/scaffolding-and-templates.md)**
-   - Scaffold Runtime, Editor, EditMode Test, and PlayMode Test `.asmdef` assemblies, `.asmref` links, complete Embedded or Local UPM packages via the **4-Step Package Wizard**, and **20 `.asmdef`-relative namespace-aware C#, Shader, and UI Toolkit templates** (plus custom `.monocle/templates/` overrides).
-5. **[`.asmdef`, `.asmref` & `package.json` Intelligence](./guides/asmdef-intelligence.md)**
-   - Read clickable inline `→ AssemblyName` GUID inlay hints, `Cmd+Click` across `.asmdef`, `.asmref`, and `package.json`, manage references visually via CodeLens, convert Names ↔ GUIDs, and apply Quick Fixes for circular dependencies, platform leaks, and missing cross-package `package.json` dependencies.
-6. **[Live Unity Bridge, Play Mode, Console & Test Runner](./guides/live-bridge-console-and-tests.md)**
-   - Eliminate `Cmd+Tab` with background `AssetDatabase.Refresh()` and `.csproj` updates, status bar **Play / Pause / Step** controls, **Highlight in Unity Editor**, the interactive **Unity Console** with clickable UPM stack traces, and the native **EditMode & PlayMode Unity Test Runner**.
-7. **[Scene & Prefab YAML Usages & Unity C# Intelligence](./guides/yaml-usages-and-csharp-intelligence.md)**
-   - Inspect background `worker_threads` **Scene, Prefab & `UnityEvent` usage CodeLenses** (click to highlight Hierarchy GameObjects in Unity), rename serialized fields safely with **`[FormerlySerializedAs]`**, generate **60+ Unity Event Functions**, autocomplete `TagManager` / `EditorBuildSettings` / `InputManager` / Coroutine magic strings, open version-matched **Unity Docs**, and run **`Microsoft.Unity.Analyzers`**.
-8. **[AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI](./guides/ai-agents-mcp-and-unity-cli.md)**
-   - Zero-config `monocle-unity` MCP server (14 Unity & UPM tools across Unity 2021.3–6), live `agent-context.md` project map, automatic UPM `Skills~` harvesting into `.agents/skills/`, official `unity` CLI & `com.unity.pipeline` integration, and **Safe Mode** `CS####` compiler diagnostics.
-9. **[Unity Style Guides, Multi-Agent Rules & Rigor Verification](./guides/style-guides-and-verification.md)**
-   - One-click `unity-modern` / `minimal` C# presets and zero-touch cross-project UPM `MonocleStyle~` packs, non-destructive `AGENTS.md` / `CLAUDE.md` / `.mdc` fan-out, editable-only Roslyn `.csproj` & `Monocle.globalconfig` enforcement, and unified `.monocle/topology.json` + [Rigor](https://moritz-wundke.github.io/rigor/) PITL verification (`unity_verify_style`).
+1. **UPM Packages, Project Explorer / Worktree Hub & `.meta` Protection** — **[VS Code & VSIX](./guides/vscode/upm-and-unity-explorer.md)** · **[Zed](./guides/zed/upm-and-unity-explorer.md)**
+   - Browse direct, transitive, and built-in UPM packages (with **Unity Explorer Mode** & `.asmdef` badges in VSIX, or the multi-root **`UPM Packages` worktree hub** in Zed), hide `.meta` clutter, and keep companion `.meta` files synced on file/folder moves.
+2. **Package Lifecycle, Read-Only Protection & `Samples~`** — **[VS Code & VSIX](./guides/vscode/package-lifecycle-and-samples.md)** · **[Zed](./guides/zed/package-lifecycle-and-samples.md)**
+   - Protect cached packages via `files.readonlyInclude` / `read_only_files`, search **Unity Registry & OpenUPM** (auto-wiring `package.openupm.com` `scopedRegistries`), add Registry/Git/`file:` packages, **Embed** / **Un-Embed** copies, and import `Samples~` into `Assets/Samples/`.
+3. **Multi-Repo Git Integration** — **[VS Code & VSIX](./guides/vscode/multi-repo-git.md)** · **[Zed](./guides/zed/multi-repo-git.md)**
+   - Work across external `Local` package repositories and parent monorepos with zero duplicate folders—using headless `vscode.git` registration & package-scoped actions in VSIX editors or native per-worktree Git Panel contexts in Zed.
+4. **Unity Scaffolding, Snippets & Templates** — **[VS Code & VSIX](./guides/vscode/scaffolding-and-templates.md)** · **[Zed](./guides/zed/scaffolding-and-templates.md)**
+   - Scaffold Runtime, Editor, and Test `.asmdef` assemblies, `.asmref` links, UPM packages, and namespace-aware C#/Shader/UI templates (`New Unity` menus & 4-Step Wizard in VSIX; companion C#/`.asmdef` snippets & Agent Panel MCP scaffolding in Zed).
+5. **`.asmdef`, `.asmref` & JSON Schema Intelligence** — **[VS Code & VSIX](./guides/vscode/asmdef-intelligence.md)** · **[Zed](./guides/zed/asmdef-intelligence.md)**
+   - Pre-wired JSON schemas, inline GUID-to-assembly inlay hints, reference autocomplete, assembly hover cards, Name ↔ GUID conversions, and 7-rule assembly/cross-package diagnostics.
+6. **Live Unity Bridge, Play Mode, Console & Test Runner** — **[VS Code & VSIX](./guides/vscode/live-bridge-console-and-tests.md)** · **[Zed](./guides/zed/live-bridge-console-and-tests.md)**
+   - Zero-switch `AssetDatabase.Refresh()`, **Play / Pause / Step** controls, **Unity Console** logs with clickable UPM stack traces, and **EditMode & PlayMode NUnit test execution** (sidebar/gutter in VSIX; 13 `[Monocle]` tasks + `Cmd+.` LSP Code Actions in Zed).
+7. **Scene & Prefab YAML Usages, Roslyn & Unity C# Intelligence** — **[VS Code & VSIX](./guides/vscode/yaml-usages-and-csharp-intelligence.md)** · **[Zed](./guides/zed/yaml-usages-and-csharp-intelligence.md)**
+   - Worker-thread **Scene, Prefab & `UnityEvent` usages** with one-click Hierarchy GameObject highlighting, safe **`[FormerlySerializedAs]`** field renames, Unity Event Function generation, magic-string completions, version-matched **Unity Docs** links, and **`Microsoft.Unity.Analyzers`**.
+8. **AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI** — **[VS Code & VSIX](./guides/vscode/ai-agents-mcp-and-unity-cli.md)** · **[Zed](./guides/zed/ai-agents-mcp-and-unity-cli.md)**
+   - Zero-config `monocle-unity` MCP server (14 tools across Unity 2021.3–6), `agent-context.md` project map, automatic UPM `Skills~` harvesting into `.agents/skills/`, official `unity` CLI & `com.unity.pipeline`, and **Safe Mode** `CS####` diagnostics.
+9. **Unity Style Guides, Multi-Agent Rules & Rigor Verification** — **[VS Code & VSIX](./guides/vscode/style-guides-and-verification.md)** · **[Zed](./guides/zed/style-guides-and-verification.md)**
+   - One-click `unity-modern` / `minimal` C# presets and zero-touch UPM `MonocleStyle~` packs, non-destructive `AGENTS.md` / `CLAUDE.md` / `.mdc` fan-out, editable-only Roslyn `.csproj` enforcement, and unified `.monocle/topology.json` + [Rigor](https://moritz-wundke.github.io/rigor/) PITL verification (`unity_verify_style`).
+10. **[Multi-IDE Architecture, Custom IDE Plugins & Neovim Sample](./guides/multi-ide-and-plugins.md)**
+    - Understand `MonocleIdeRouter`, non-destructive Dormant Mode, the included **Neovim (`Samples~/NeovimIdePlugin`)** plugin sample, and how to package standalone `IMonocleIdeBackend` UPM plugins.

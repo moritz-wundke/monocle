@@ -1,14 +1,14 @@
 ---
 id: upm-and-unity-explorer
-title: UPM Packages, Unity Explorer & .meta Guardian
-description: Browse Assets, Packages, and ProjectSettings with live .asmdef badges, dependency graph navigation, scoped search, and workspace-wide .meta file protection.
+title: UPM Packages, Unity Explorer & .meta Guardian (VS Code & VSIX)
+description: Browse Assets, Packages, and ProjectSettings with live .asmdef badges, dependency graph navigation, scoped search, and workspace-wide .meta file protection in VS Code, RSCode, Antigravity, Cursor, Windsurf, and VSCodium.
 sidebar_label: UPM, Unity Explorer & .meta
 sidebar_position: 1
 ---
 
 # UPM Packages, Unity Explorer & `.meta` Guardian
 
-Monocle gives you a dedicated, Unity-aware sidebar view (`UPM Packages` / `Unity Explorer`) paired with a workspace-wide `.meta` file guardian so you can browse, search, move, rename, and delete Unity assets anywhere in your project or packages without losing GUID references.
+Monocle gives VSIX-compatible editors a dedicated, Unity-aware sidebar view (`UPM Packages` / `Unity Explorer`) paired with a workspace-wide `.meta` file guardian so you can browse, search, move, rename, and delete Unity assets anywhere in your project or packages without losing GUID references.
 
 ![Unity Explorer Mode showing Assets, Packages, ProjectSettings, and .asmdef boundary badges](/img/screenshots/upm-unity-explorer.png)
 

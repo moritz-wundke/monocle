@@ -1,7 +1,7 @@
 ---
 id: scaffolding-and-templates
-title: Unity Scaffolding, Package Wizard & Templates
-description: Scaffold Runtime, Editor, and Test .asmdefs, .asmrefs, full UPM packages via the 4-Step Wizard, and 20 namespace-aware C#, Shader, and UI Toolkit templates.
+title: Unity Scaffolding, Package Wizard & Templates (VS Code & VSIX)
+description: Scaffold Runtime, Editor, and Test .asmdefs, .asmrefs, full UPM packages via the 4-Step Wizard, and 20 namespace-aware C#, Shader, and UI Toolkit templates in VS Code and VSIX editors.
 sidebar_label: Scaffolding & Templates
 sidebar_position: 4
 ---

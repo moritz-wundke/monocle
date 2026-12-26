@@ -1,14 +1,14 @@
 ---
 id: yaml-usages-and-csharp-intelligence
-title: Scene & Prefab YAML Usages & Unity C# Intelligence
-description: Worker-thread Scene, Prefab & UnityEvent usage CodeLenses, safe [FormerlySerializedAs] field renames, 60+ Unity Event Function generator, magic-string completions, Unity Docs, and Roslyn analyzers.
+title: Scene & Prefab YAML Usages & Unity C# Intelligence (VS Code & VSIX)
+description: Worker-thread Scene, Prefab & UnityEvent usage CodeLenses, safe [FormerlySerializedAs] field renames, 60+ Unity Event Function generator, magic-string completions, Unity Docs, and Roslyn analyzers in VS Code and VSIX editors.
 sidebar_label: YAML Usages & C# Intelligence
 sidebar_position: 7
 ---
 
 # Scene & Prefab YAML Usages & Unity C# Intelligence
 
-Standard C# language servers only see `.cs` references—leaving `MonoBehaviour` classes with `0 C# references` even when attached to dozens of Prefabs, `UnityEvent` UI button callbacks appearing unused, serialized field renames silently wiping Inspector values, and magic strings (`CompareTag`, `LoadScene`, `StartCoroutine`) prone to typos. Monocle adds Unity-native YAML and C# intelligence across every editor.
+Standard C# language servers only see `.cs` references—leaving `MonoBehaviour` classes with `0 C# references` even when attached to dozens of Prefabs, `UnityEvent` UI button callbacks appearing unused, serialized field renames silently wiping Inspector values, and magic strings (`CompareTag`, `LoadScene`, `StartCoroutine`) prone to typos. Monocle adds Unity-native YAML and C# intelligence across every VSIX editor.
 
 ---
 
@@ -102,7 +102,7 @@ Type **`"`** inside any of the following Unity APIs in C# to get live, typo-free
 - **Offline-First Resolution:** If local Unity Documentation was installed via Unity Hub alongside your Editor (`Documentation/en/ScriptReference/*.html`), Monocle opens the instant local HTML file; otherwise it opens the exact `<major.minor>` Scripting Reference search on `docs.unity3d.com`.
 
 ### 3. One-Click `Microsoft.Unity.Analyzers` Roslyn Integration
-Bring all official open-source Unity Roslyn diagnostics and Quick Fixes (`UNT0001` through `UNT0039`—catching `UnityEngine.Object` `?.` / `??` lifetime bugs, `new MonoBehaviour()`, empty `Update()` methods, tag comparisons, and physics allocation anti-patterns) into **every** Roslyn-based editor (C# Dev Kit, DotRush, OmniSharp):
+Bring all official open-source Unity Roslyn diagnostics and Quick Fixes (`UNT0001` through `UNT0039`—catching `UnityEngine.Object` `?.` / `??` lifetime bugs, `new MonoBehaviour()`, empty `Update()` methods, tag comparisons, and physics allocation anti-patterns) into **every** Roslyn-based VSIX editor (**C# Dev Kit**, **DotRush** on Open VSX / RSCode, **OmniSharp**):
 
 1. Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers** in Unity Editor, **or** run **`Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)`** (`monocle.installUnityAnalyzers`) from your IDE Command Palette while connected to Unity.
 2. Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/` (nothing binary is added to Git).

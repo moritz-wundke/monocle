@@ -312,6 +312,13 @@
   opacity: 0.85;
 }
 
+.featureLinksRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.1rem;
+}
+
 .featureLink {
   display: inline-flex;
   align-items: center;
@@ -323,6 +330,11 @@
 
 .featureLink:hover {
   text-decoration: underline !important;
+}
+
+.featureLinkDivider {
+  opacity: 0.35;
+  font-size: 0.85rem;
 }
 
 .quickSection {

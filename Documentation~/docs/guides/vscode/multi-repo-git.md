@@ -1,14 +1,14 @@
 ---
 id: multi-repo-git
-title: Multi-Repo Git Integration
-description: Connect external Local UPM packages and parent monorepos headlessly to Source Control with zero duplicate workspace folders and package-scoped Git actions.
+title: Multi-Repo Git Integration (VS Code & VSIX)
+description: Connect external Local UPM packages and parent monorepos headlessly to Source Control with zero duplicate workspace folders and package-scoped Git actions in VS Code and VSIX editors.
 sidebar_label: Multi-Repo Git
 sidebar_position: 3
 ---
 
 # Multi-Repo Git Integration
 
-Modular Unity teams commonly store shared UPM packages (`file:../../packages/com.studio.gameplay`) in separate Git repositories or parent monorepos outside the Unity project folder. Monocle connects all of those Git repositories cleanly to your IDE's Source Control without duplicating workspace folders.
+Modular Unity teams commonly store shared UPM packages (`file:../../packages/com.studio.gameplay`) in separate Git repositories or parent monorepos outside the Unity project folder. Monocle connects all of those Git repositories cleanly to your VSIX editor's Source Control without duplicating workspace folders.
 
 ![Headless Multi-Repo Git integration showing branch badges, monorepo vs package dirty counts, and Git actions](/img/screenshots/multi-repo-git.png)
 

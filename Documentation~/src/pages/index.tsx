@@ -171,51 +171,58 @@ type FeatureItem = {
   badge: string;
   title: string;
   description: string;
-  guideUrl: string;
+  vscodeGuideUrl: string;
+  zedGuideUrl: string;
 };
 
 const FEATURES: FeatureItem[] = [
   {
     badge: 'UPM & Unity Explorer',
-    title: 'Complete Package Explorer & Global .meta Guardian',
+    title: 'Complete Package Vision & .meta Protection',
     description:
-      'Browse every local, embedded, registry, Git, transitive, and built-in package—or toggle Unity Explorer Mode to view Assets/, Packages, and ProjectSettings/ together with .asmdef boundary badges and automatic workspace-wide .meta rename/delete syncing.',
-    guideUrl: '/docs/guides/upm-and-unity-explorer',
+      'Browse every local, embedded, registry, Git, transitive, and built-in package via the UPM / Unity Explorer tree in VSIX editors or the multi-root UPM Packages worktree hub in Zed—paired with automatic companion .meta rename syncing.',
+    vscodeGuideUrl: '/docs/guides/vscode/upm-and-unity-explorer',
+    zedGuideUrl: '/docs/guides/zed/upm-and-unity-explorer',
   },
   {
     badge: 'Scaffolding & .asmdef',
-    title: 'Assemblies, Package Wizard & GUID Intelligence',
+    title: 'Assemblies, Templates, Snippets & GUID Intelligence',
     description:
-      'Scaffold Runtime, Editor, EditMode Test, and PlayMode Test .asmdefs, .asmrefs, full UPM packages, and 20 namespace-aware C#/Shader/UI templates—paired with inline GUID inlay hints, Cmd+Click navigation, a visual reference picker, and package.json cross-checks.',
-    guideUrl: '/docs/guides/scaffolding-and-templates',
+      'Scaffold Runtime, Editor, and Test .asmdefs, UPM packages, and C#/Shader/UI templates or Zed snippets—paired with pre-wired JSON schemas, inline GUID inlay hints, assembly hover cards, Name/GUID converters, and 7-rule diagnostics.',
+    vscodeGuideUrl: '/docs/guides/vscode/scaffolding-and-templates',
+    zedGuideUrl: '/docs/guides/zed/scaffolding-and-templates',
   },
   {
     badge: 'Live Unity Bridge',
     title: 'Auto-Refresh, Play Mode, Console & Test Runner',
     description:
-      'Eliminate Cmd+Tab: background AssetDatabase.Refresh() and .csproj updates run automatically, with Play/Pause/Step status bar controls, an interactive Unity Console with clickable stack traces, and native EditMode & PlayMode NUnit test execution.',
-    guideUrl: '/docs/guides/live-bridge-console-and-tests',
+      'Eliminate Cmd+Tab: background AssetDatabase.Refresh() and .csproj updates run automatically, with Play/Pause/Step controls, clickable Unity Console stack traces, and EditMode & PlayMode NUnit test execution in VSIX editors and Zed.',
+    vscodeGuideUrl: '/docs/guides/vscode/live-bridge-console-and-tests',
+    zedGuideUrl: '/docs/guides/zed/live-bridge-console-and-tests',
   },
   {
     badge: 'YAML & C# Intelligence',
-    title: 'Scene/Prefab Usages, Safe Renames & Analyzers',
+    title: 'Scene/Prefab Usages, Safe Renames & Unity-Faithful Roslyn',
     description:
-      'Worker-thread YAML indexing surfaces Scene, Prefab, and UnityEvent usage CodeLenses (click to highlight GameObjects in Unity), safe [FormerlySerializedAs] field renames, Unity event generators, TagManager magic-string completions, and Microsoft.Unity.Analyzers.',
-    guideUrl: '/docs/guides/yaml-usages-and-csharp-intelligence',
+      'Worker-thread YAML indexing surfaces Scene, Prefab, and UnityEvent usages (click to highlight GameObjects in Unity), safe [FormerlySerializedAs] field renames, Unity event generators, TagManager magic-string completions, and Microsoft.Unity.Analyzers.',
+    vscodeGuideUrl: '/docs/guides/vscode/yaml-usages-and-csharp-intelligence',
+    zedGuideUrl: '/docs/guides/zed/yaml-usages-and-csharp-intelligence',
   },
   {
     badge: 'Safe Customization & OpenUPM',
     title: 'Read-Only Protection, Live Registry Search & Samples~',
     description:
-      'Search Unity Registry & OpenUPM live with automatic scopedRegistries wiring, protect cached packages via files.readonlyInclude, Embed or Un-Embed copies, or import Samples~ directly into Assets/Samples/.',
-    guideUrl: '/docs/guides/package-lifecycle-and-samples',
+      'Search Unity Registry & OpenUPM live with automatic scopedRegistries wiring, lock cached packages via files.readonlyInclude and Zed read_only_files, Embed or Un-Embed copies, or import Samples~ directly into Assets/Samples/.',
+    vscodeGuideUrl: '/docs/guides/vscode/package-lifecycle-and-samples',
+    zedGuideUrl: '/docs/guides/zed/package-lifecycle-and-samples',
   },
   {
     badge: 'AI Agents, Style Guides & MCP',
     title: 'Zero-Config MCP Server, MonocleStyle~ Packs & Rigor',
     description:
-      'Syncs a zero-dependency monocle-unity MCP server (14 tools), UPM MonocleStyle~ style packs & multi-agent rule fan-out (AGENTS.md, CLAUDE.md, .mdc), .monocle/topology.json Rigor verification, harvested UPM Skills~, and duplicate-free multi-repo Git.',
-    guideUrl: '/docs/guides/style-guides-and-verification',
+      'Syncs a zero-dependency monocle-unity MCP server (14 tools for VSIX editors & Zed Agent Panel), UPM MonocleStyle~ style packs & multi-agent rule fan-out (AGENTS.md, CLAUDE.md, .mdc), .monocle/topology.json Rigor verification, and harvested UPM Skills~.',
+    vscodeGuideUrl: '/docs/guides/vscode/style-guides-and-verification',
+    zedGuideUrl: '/docs/guides/zed/style-guides-and-verification',
   },
 ];
 
@@ -228,7 +235,7 @@ function FeaturesSection(): React.ReactElement {
             Built for modular Unity teams—whatever code editor you run
           </Heading>
           <p className={styles.sectionSubtitle}>
-            Everything Unity knows about your packages and assemblies, surfaced natively inside your IDE.
+            First-class documentation and workflows across VS Code &amp; VSIX editors, Zed, and custom IDE plugins.
           </p>
         </div>
         <div className={styles.featureGrid}>
@@ -239,9 +246,17 @@ function FeaturesSection(): React.ReactElement {
                 {item.title}
               </Heading>
               <p className={styles.featureDesc}>{item.description}</p>
-              <Link className={styles.featureLink} to={item.guideUrl}>
-                View Usage Guide &amp; Screenshots →
-              </Link>
+              <div className={styles.featureLinksRow}>
+                <Link className={styles.featureLink} to={item.vscodeGuideUrl}>
+                  VS Code &amp; VSIX Guide →
+                </Link>
+                <span className={styles.featureLinkDivider} aria-hidden="true">
+                  ·
+                </span>
+                <Link className={styles.featureLink} to={item.zedGuideUrl}>
+                  Zed Guide →
+                </Link>
+              </div>
             </div>
           ))}
         </div>

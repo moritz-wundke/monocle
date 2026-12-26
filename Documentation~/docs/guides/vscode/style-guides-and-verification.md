@@ -1,7 +1,7 @@
 ---
 id: style-guides-and-verification
-title: Unity Style Guides, Multi-Agent Rules & Rigor Verification
-description: Single-project presets and UPM-distributed MonocleStyle~ packs with non-destructive AGENTS.md/CLAUDE.md/.mdc fan-out, editable-only Roslyn .csproj enforcement, and .monocle/topology.json Rigor PITL verification.
+title: Unity Style Guides, Multi-Agent Rules & Rigor Verification (VS Code & VSIX)
+description: Single-project presets and UPM-distributed MonocleStyle~ packs with non-destructive AGENTS.md/CLAUDE.md/.mdc fan-out, editable-only Roslyn .csproj enforcement, and .monocle/topology.json Rigor PITL verification in VS Code and VSIX editors.
 sidebar_label: Style Guides & Verification
 sidebar_position: 9
 ---
@@ -10,7 +10,7 @@ sidebar_position: 9
 
 Sharing a single coding style across a Unity project—or across 10 studio games and shared UPM packages—traditionally breaks down for three reasons:
 
-1. **Prompt fragmentation across AI agents:** Claude Code reads `CLAUDE.md` (not `AGENTS.md` unless imported via `@AGENTS.md`), Cursor looks for `.cursor/rules/*.mdc` frontmatter or `AGENTS.md`, Windsurf reads `.windsurf/rules/*.md`, GitHub Copilot reads `.github/copilot-instructions.md`, and Antigravity / Codex / Zed follow their own discovery chains.
+1. **Prompt fragmentation across AI agents:** Claude Code reads `CLAUDE.md` (not `AGENTS.md` unless imported via `@AGENTS.md`), Cursor looks for `.cursor/rules/*.mdc` frontmatter or `AGENTS.md`, Windsurf reads `.windsurf/rules/*.md`, GitHub Copilot reads `.github/copilot-instructions.md`, and Antigravity / Codex follow their own discovery chains.
 2. **Unity wipes `.csproj` customizations:** Whenever Unity regenerates project files, custom `<EditorConfigFiles>`, `<EnforceCodeStyleInBuild>`, or `<Analyzer>` nodes get overwritten—and applying analyzers globally floods agents with thousands of warnings from third-party `Library/PackageCache` code.
 3. **Prose rules alone are advisory:** Long agent sessions drift from Markdown advice unless backed by deterministic compiler/LSP diagnostics and structural pre-completion gates.
 
@@ -23,13 +23,13 @@ Monocle turns style setup into a **one-click preset** for a single project—or 
 ## 1. Quick Start: Single Project vs. Cross-Project Studio Packs
 
 ### Single Project (One Click)
-- **In your IDE:** Run **`Monocle: Initialize or Configure Unity Style Guide...`** (`monocle.initializeStyleGuide`) and choose **`Unity Modern` (Recommended)** or **`Minimal Safety`**.
+- **In your IDE:** Run **`Monocle: Initialize or Configure Unity Style Guide...`** (`monocle.initializeStyleGuide`) from the Command Palette or the UPM Packages `•••` menu and choose **`Unity Modern` (Recommended)** or **`Minimal Safety`**.
 - **In Unity Editor:** Run **`Assets > Monocle > Initialize or Sync Style Guide`**.
 
 > **Safe Upgrade Guarantee:** Monocle never overwrites or deletes user-authored notes. Shared files (`AGENTS.md`, `CLAUDE.md`, `.editorconfig`, `.github/copilot-instructions.md`, `.gitignore`) are updated exclusively inside explicit managed markers (`<!-- BEGIN MONOCLE:STYLE --> ... <!-- END MONOCLE:STYLE -->`), leaving your custom project documentation untouched.
 
 ### Across Multiple Projects (Zero-Touch UPM `MonocleStyle~` Pack)
-Publish a lightweight UPM package (via Git URL, OpenUPM, or a private Verdaccio/Nexus registry—or scaffold one directly using **`Monocle: Create New UPM Package...`** and checking **`MonocleStyle~ Cross-Project Style Pack`**):
+Publish a lightweight UPM package (via Git URL, OpenUPM, or a private Verdaccio/Nexus registry—or scaffold one directly using **`Monocle: Create New UPM Package...`** and checking **`MonocleStyle~ Cross-Project Style Pack`** — see [Scaffolding & Templates](./scaffolding-and-templates.md)):
 
 ```text
 com.studio.coding-standards/
@@ -82,10 +82,11 @@ Monocle keeps mechanical formatting (`indent_size`, `_camelCase` naming, braces)
 
 | Target Editor / Agent | Managed Output | Behavior |
 | :--- | :--- | :--- |
-| **Codex, Zed, Antigravity, Cursor** | Root `AGENTS.md` | Upserts `<!-- BEGIN MONOCLE:STYLE -->` block; preserves all developer notes above/below. |
+| **Antigravity, RSCode, Cursor, Codex** | Root `AGENTS.md` | Upserts `<!-- BEGIN MONOCLE:STYLE -->` block; preserves all developer notes above/below. |
 | **Claude Code** | Root `CLAUDE.md` | Injects `@AGENTS.md` import directive so Claude Code loads the shared baseline without duplicating text. |
 | **Cursor (Path-Scoped)** | `.cursor/rules/monocle-unity-style.mdc` | YAML frontmatter (`globs: ["**/*.cs", "**/*.asmdef", "**/*.asmref", "**/package.json"]`, `alwaysApply: false`) attaching C# reminders only when relevant files enter context. |
-| **Windsurf & Copilot** | `.windsurf/rules/monocle-style.md` & `.github/copilot-instructions.md` | Emitted only when Windsurf or VS Code / Copilot is detected or enabled in `Monocle.json`. |
+| **Windsurf** | `.windsurf/rules/monocle-style.md` | Emitted automatically when Windsurf is detected or enabled in `Monocle.json`. |
+| **VS Code (GitHub Copilot)** | `.github/copilot-instructions.md` | Upserts `<!-- BEGIN MONOCLE:STYLE -->` block when VS Code / Copilot is detected or enabled. |
 | **External `file:` UPM Packages** | `<ExternalPkgRoot>/AGENTS.md` | Links external `Local` (`file:../../...`) packages sitting outside the Unity project directory back to your active style rules. |
 | **MCP-Connected Agents** | `unity_get_style_guide` tool, `monocle://project/style-guide` resource & `unity-style-guide` prompt | Gives MCP clients the active assembly's exact `rootNamespace`, `isEditorOnly` flag, and serialization rules on demand. |
 
@@ -118,8 +119,8 @@ Exported automatically during sync (`styleGuide.verifier.exportTopologyManifest:
 - `assemblies` (complete writable `.asmdef` DAG with resolved assembly names, `rootNamespace`, and `isEditorOnly` flags)
 - `rigorRulePacks` (all `.wasm` / rule packs discovered across installed UPM `MonocleStyle~/Rigor/` directories)
 
-### Seam 2: Unified `unity_verify_style` & IDE Problems Panel
-Run **`Monocle: Verify Style, .meta GUIDs, Assemblies & Rigor Invariants`** (`monocle.verifyStyle`) or call the `unity_verify_style` MCP tool:
-1. **Built-in Monocle Topology Checks (`MONOCLE001`–`MONOCLE005`, zero external dependencies):** Verifies read-only `Library/PackageCache` write boundaries, missing/orphaned `.meta` files, duplicate `.meta` GUID collisions, C# `namespace` vs `.asmdef` `rootNamespace` alignment, unguarded `using UnityEditor;` leaks inside Runtime assemblies, and `.asmdef` dependency rules.
+### Seam 2: Unified `unity_verify_style`, Save Hook & IDE Problems Panel
+Run **`Monocle: Verify Style, .meta GUIDs, Assemblies & Rigor Invariants`** (`monocle.verifyStyle`), enable `"monocle.styleGuide.autoVerifyOnSave": true`, or call the `unity_verify_style` MCP tool:
+1. **Built-in Monocle Topology Checks (`MONOCLE001`–`MONOCLE005`, zero external dependencies):** Verifies read-only `Library/PackageCache` write boundaries, missing/orphaned `.meta` files, duplicate `.meta` GUID collisions, C# `namespace` vs `.asmdef` `rootNamespace` alignment, unguarded `using UnityEditor;` leaks inside Runtime assemblies, and `.asmdef` dependency rules—publishing violations directly to your IDE's **Problems** panel.
 2. **Optional [Rigor](https://moritz-wundke.github.io/rigor/) CLI (`rigor check --topology .monocle/topology.json --format json`):** Evaluates custom Tree-sitter/Wasm architectural and determinism rules in milliseconds (accepting both Rigor JSON and SARIF v2.1.0 output), gracefully skipping if `rigor` is not installed.
 3. **Live Unity & Roslyn Diagnostics:** Collects `CS####`, `UNT####`, and `IDE####` diagnostics from the connected Unity Editor (or offline `Editor.log` fallback) and returns a single unified pass/fail report.

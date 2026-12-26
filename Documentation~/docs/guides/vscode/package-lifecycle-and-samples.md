@@ -1,14 +1,14 @@
 ---
 id: package-lifecycle-and-samples
-title: Package Lifecycle, Read-Only Protection & Samples~
-description: Protect cached packages from accidental edits, add Registry/Git/Local UPM dependencies, Embed or Un-Embed packages, and import Samples~ in one click.
+title: Package Lifecycle, Read-Only Protection & Samples~ (VS Code & VSIX)
+description: Protect cached packages from accidental edits, search Unity Registry & OpenUPM live, add Registry/Git/Local UPM dependencies, Embed or Un-Embed packages, and import Samples~ in VS Code and VSIX forks.
 sidebar_label: Package Lifecycle & Samples~
 sidebar_position: 2
 ---
 
 # Package Lifecycle, Read-Only Protection & `Samples~`
 
-Monocle brings essential Unity Package Manager (UPM) workflows directly into your code editor—letting you add, remove, embed, un-embed, and import `Samples~` without context-switching, while keeping Unity's package cache safe from accidental edits.
+Monocle brings essential Unity Package Manager (UPM) workflows directly into your VSIX code editor—letting you search, add, remove, embed, un-embed, and import `Samples~` without context-switching, while keeping Unity's package cache safe from accidental edits.
 
 ![Add or Create UPM Package QuickPick and Package Lifecycle context menu](/img/screenshots/upm-add-and-lifecycle.png)
 

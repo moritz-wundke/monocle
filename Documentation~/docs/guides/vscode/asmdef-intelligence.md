@@ -1,7 +1,7 @@
 ---
 id: asmdef-intelligence
-title: .asmdef, .asmref & package.json Intelligence
-description: Clickable GUID-to-assembly inlay hints, Cmd+Click navigation, visual reference CodeLens picker, Name/GUID converters, and cross-package Quick Fixes.
+title: .asmdef, .asmref & package.json Intelligence (VS Code & VSIX)
+description: Clickable GUID-to-assembly inlay hints, Cmd+Click navigation, visual reference CodeLens picker, Name/GUID converters, and cross-package Quick Fixes in VS Code and VSIX editors.
 sidebar_label: .asmdef & GUID Intelligence
 sidebar_position: 5
 ---

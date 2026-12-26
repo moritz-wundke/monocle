@@ -1,14 +1,14 @@
 ---
 id: live-bridge-console-and-tests
-title: Live Unity Bridge, Play Mode, Console & Test Runner
-description: Zero-switch background AssetDatabase.Refresh(), status bar Play/Pause/Step toolbar, interactive Unity Console with clickable stack traces, and EditMode/PlayMode NUnit testing.
+title: Live Unity Bridge, Play Mode, Console & Test Runner (VS Code & VSIX)
+description: Zero-switch background AssetDatabase.Refresh(), status bar Play/Pause/Step toolbar, interactive Unity Console with clickable stack traces, and EditMode/PlayMode NUnit testing in VS Code and VSIX editors.
 sidebar_label: Live Bridge, Console & Tests
 sidebar_position: 6
 ---
 
 # Live Unity Bridge, Play Mode, Console & Test Runner
 
-When your project is open in the Unity Editor, Monocle connects your IDE directly to Unity over an authenticated, zero-dependency loopback IPC bridge (`MonocleBridgeServer`)—eliminating `Cmd+Tab` window-switching for asset refreshes, Play Mode control, console debugging, and EditMode/PlayMode NUnit testing.
+When your project is open in the Unity Editor, Monocle connects your VSIX editor directly to Unity over an authenticated, zero-dependency loopback IPC bridge (`MonocleBridgeServer`)—eliminating `Cmd+Tab` window-switching for asset refreshes, Play Mode control, console debugging, and EditMode/PlayMode NUnit testing.
 
 ![Interactive Unity Console streaming Play Mode logs with clickable UPM stack traces and status bar toolbar](/img/screenshots/unity-console-and-statusbar.png)
 
@@ -84,6 +84,6 @@ When `com.unity.test-framework` is installed in your Unity project, Unity automa
 2. **Real-Time Execution & Inline Failure Diffs:**
    - Run individual `[Test]` / `[UnityTest]` methods from the C# editor gutter, or run an entire fixture, assembly, or mode (`EditMode` / `PlayMode`) from the Testing sidebar.
    - Watch tests transition live (`started` → `passed` / `failed` / `skipped`) with millisecond durations and inline red assertion failure peek callouts mapped to the exact failing file and line.
-3. **One-Click Debug Test in Unity Editor:**
+3. **One-Click Debug Test in Unity Editor (`vstuc` & Open VSX DotRush):**
    - Click the **Debug Test** icon (`Debug in Unity Editor` profile) on any test or fixture.
-   - If no Unity debugger session is currently attached, Monocle **automatically attaches the `"Attach to Unity Editor"` (`vstuc`) debugger** first and then launches the NUnit test run in Unity so your C# breakpoints hit immediately.
+   - If no Unity debugger session is currently attached, Monocle **automatically attaches your editor's Unity debugger**—prioritizing `"type": "vstuc"` in VS Code (`visualstudiotoolsforunity.vstuc`) and `"type": "unity"` in Open VSX editors (**RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium** with **DotRush**)—and then launches the NUnit test run in Unity so your C# breakpoints hit immediately.

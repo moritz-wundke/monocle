@@ -1,16 +1,16 @@
 ---
 id: ai-agents-mcp-and-unity-cli
-title: AI Agents, Built-in MCP Server, UPM Skills~ & Unity CLI
-description: Zero-config monocle-unity MCP server (14 tools, Unity 2021.3–6), Agent Project & UPM Context Map, automatic UPM Skills~ harvesting, Style Guides, official Unity CLI, and Safe Mode CS#### compiler diagnostics.
+title: AI Agents, Built-in MCP Server, UPM Skills~ & Unity CLI (VS Code & VSIX)
+description: Zero-config monocle-unity MCP server (14 tools, Unity 2021.3–6), Agent Project & UPM Context Map, automatic UPM Skills~ harvesting, official Unity CLI, and Safe Mode CS#### compiler diagnostics in VS Code, Antigravity, Cursor, Windsurf, and RSCode.
 sidebar_label: AI Agents, MCP & Unity CLI
 sidebar_position: 8
 ---
 
 # AI Agents, Built-in MCP Server, UPM `Skills~` & Unity CLI
 
-AI coding agents inside **Antigravity, Claude Code, Cursor, Windsurf, VS Code, GrokCode, and Codex** often struggle with modular Unity repositories: external `file:` packages live outside the Unity project root, files inside `Library/PackageCache/` are accidentally edited, raw shell `mv`/`rm` commands break `.meta` GUIDs, and MCP servers or CLI tools normally require tedious manual setup.
+AI coding agents inside **Antigravity, Cursor, Windsurf, VS Code (Copilot Agent Mode), RSCode, GrokCode, VSCodium, Claude Code, and Codex** often struggle with modular Unity repositories: external `file:` packages live outside the Unity project root, files inside `Library/PackageCache/` are accidentally edited, raw shell `mv`/`rm` commands break `.meta` GUIDs, and MCP servers or CLI tools normally require tedious manual setup.
 
-Monocle (`v0.6.0+`) configures the entire AI agent and CLI workflow **automatically with zero npm install steps**.
+Monocle configures the entire AI agent and CLI workflow **automatically with zero npm install steps**.
 
 ![AI Agent workspace artifacts, agent-context.md, harvested Skills~, and Configure AI Agents & Unity CLI QuickPick](/img/screenshots/ai-agents-mcp-and-skills.png)
 
@@ -24,12 +24,14 @@ Whenever Unity or the Monocle IDE extension syncs your project (`enableAgentInte
 Library/Monocle/mcp/monocle-mcp.js
 ```
 
-- **Zero External Dependencies:** Pure Node.js standard library—no `npm install`, no global binaries, and no binary blobs committed to Git.
+- **Zero External Dependencies:** Pure Node.js standard library (`Node.js 18+`)—no `npm install`, no global binaries, and no binary blobs committed to Git.
 - **Universal MCP Protocol Framing:** Automatically detects both newline-delimited JSON (`NDJSON`) and `Content-Length` stdio framing across MCP protocol versions `2024-11-05`, `2025-03-26`, and `2025-06-18`.
 - **Non-Destructive Multi-Client Registration (`autoConfigureMcp: true`):** Automatically registers `monocle-unity` (preserving any other MCP servers you already use) in:
   - **`.agents/plugins/monocle-unity/mcp_config.json`** *(Antigravity workspace plugin)*
-  - **`.mcp.json`** *(Claude Code & standard workspace MCP clients)*
-  - **`.cursor/mcp.json`** & **`.vscode/mcp.json`** *(when active or present)*
+  - **`.mcp.json`** *(Claude Code, RSCode, GrokCode & standard workspace MCP clients)*
+  - **`.cursor/mcp.json`** *(Cursor MCP config)*
+  - **`.vscode/mcp.json`** *(VS Code Copilot Agent Mode, VSCodium & Continue/Cline extensions)*
+  - *(For **Windsurf**, add `Library/Monocle/mcp/monocle-mcp.js` to `~/.codeium/windsurf/mcp_config.json` — see [Supported IDEs & Setup](../../supported-ides.mdx).)*
 
 ### All 14 `monocle-unity` MCP Tools, Resources & Prompts
 
@@ -100,7 +102,7 @@ Monocle harvests discovered skills into **`<UnityProject>/.agents/skills/`**:
 
 Monocle complements Unity's official `unity` CLI seamlessly:
 
-1. Open the Command Palette and run **`Monocle: Configure AI Agents, MCP & Unity CLI...`** (`monocle.configureAgents`), or in Unity run **Assets > Monocle > Configure AI Agents & Unity CLI**.
+1. Open the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) and run **`Monocle: Configure AI Agents, MCP & Unity CLI...`** (`monocle.configureAgents`), or in Unity run **Assets > Monocle > Configure AI Agents & Unity CLI**.
 2. Choose from interactive setup actions:
    - **Sync Workspace AI Agents, MCP & UPM Package Skills Now**
    - **Open AI Agent Project Context Map (`agent-context.md`)**
