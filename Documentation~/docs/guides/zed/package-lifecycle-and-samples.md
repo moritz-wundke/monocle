@@ -113,4 +113,4 @@ node Library/Monocle/mcp/monocle-mcp.js --tool unity_manage_upm_packages \
 
 You can also edit `Packages/manifest.json` directly in Zed:
 - When the companion **`monocle-unity`** Zed extension (`monocle-unity-lsp`) is active, **saving `Packages/manifest.json` in Zed automatically triggers a background `AssetDatabase.Refresh()`** in the connected Unity Editor—resolving new dependencies and updating `.csproj` files and the `UPM Packages` worktree hub without switching windows.
-- Without the companion extension, run **`task: spawn`** (`Option+Shift+T` / `Alt+Shift+T`) → **`[Monocle] Refresh & Compile Unity Editor`** after saving `Packages/manifest.json`.
+- Without the companion extension, open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) → **`[Monocle] Refresh & Compile Unity Editor`** after saving `Packages/manifest.json`.

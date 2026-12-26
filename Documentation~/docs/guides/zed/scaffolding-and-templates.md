@@ -20,7 +20,7 @@ Monocle ships `monocle-unity` precompiled as a universal `wasm32-wasip2` WebAsse
 
 1. In Unity, open **Edit > Project Settings > Monocle** and click **Install Zed Extension** *(or select **Assets > Monocle > Install or Update IDE Extension**)*.
 2. Monocle installs `monocle-unity` (`extension.toml`, `extension.wasm`, and Unity C# / `.asmdef` snippets) directly into Zed's local extensions directory and automatically enables `"monocle-unity-lsp"` in `.zed/settings.json`.
-3. If Zed is already open, run **`zed: reload extensions`** from Zed's Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) or restart Zed. *(Developing custom changes to the Rust extension source? Click **Reveal Source** in Project Settings and use Zed's **`zed: install dev extension`** on `Library/Monocle/zed-extension`.)*
+3. If Zed is already open, run **`zed: reload extensions`** from Zed's Command Palette (`Option+Shift+P` / `Ctrl+Shift+P`) or restart Zed. *(Developing custom changes to the Rust extension source? Click **Reveal Source** in Project Settings and use Zed's **`zed: install dev extension`** on `Library/Monocle/zed-extension`.)*
 
 ---
 
@@ -63,7 +63,7 @@ Monocle resolves and enforces `.asmdef`-relative namespaces using the same struc
 
 - **Example:** Creating `DashAbility.cs` inside `Packages/com.studio.gameplay/Runtime/Abilities/` where `Studio.Gameplay.asmdef` defines `"rootNamespace": "Studio.Gameplay"` maps to `namespace Studio.Gameplay.Abilities`.
 - **Query Exact Namespace via MCP:** Calling `unity_get_style_guide` on `Packages/com.studio.gameplay/Runtime/Abilities/DashAbility.cs` returns the governing `Studio.Gameplay` assembly, its `rootNamespace`, and whether it is Editor-only.
-- **Verify Namespace & Platform Safety:** Run **`task: spawn`** (`Option+Shift+T` / `Alt+Shift+T`) → **`[Monocle] Verify Unity Style Guide & .meta Pairing`** to catch `MONOCLE004` (`namespace` vs `.asmdef` `rootNamespace` drift) and `MONOCLE005` (unguarded `using UnityEditor;` inside a Runtime assembly).
+- **Verify Namespace & Platform Safety:** Open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) → **`[Monocle] Verify Unity Style Guide & .meta Pairing`** to catch `MONOCLE004` (`namespace` vs `.asmdef` `rootNamespace` drift) and `MONOCLE005` (unguarded `using UnityEditor;` inside a Runtime assembly).
 
 ---
 

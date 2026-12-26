@@ -28,7 +28,7 @@ When Unity opens or syncs your project in Zed mode (`ZedIdeBackend`), Monocle se
 
 ## Using Zed's Native Git Panel Across Repositories
 
-Open Zed's **Git Panel** (`Cmd+Shift+G` on macOS / `Ctrl+Shift+G` on Windows & Linux, or `git panel: toggle focus` from the Command Palette):
+Open Zed's **Git Panel** (`Cmd+Shift+G` on macOS / `Ctrl+Shift+G` on Windows & Linux, or `git panel: toggle focus` from the Command Palette via `Option+Shift+P` / `Ctrl+Shift+P`):
 
 - **Per-Worktree Repository Switcher (`Select a repository...`):** Click the repository name in the **`⑂ <repo> / <branch>`** bar above the commit message box in Zed's Git Panel to switch between `ApexArena` and external `Local` package repositories like `com.studio.gameplay` (`com.studio.gameplay / feat/combat`)—or let Zed follow whichever worktree owns the active editor tab.
 - **Stage, Diff, History & Commit Per Package:** Inspect **`Changes`** (`± View Diff` with per-file `+N −M` line counts across **`Tracked`** and **`Untracked`** groups) and **`History`**, toggle individual file checkboxes or **`Stage All`**, write or generate commit messages (`Commit Tracked` / `Commit`), and `Fetch` / `Pull` / `Push` directly from Zed's Git Panel.

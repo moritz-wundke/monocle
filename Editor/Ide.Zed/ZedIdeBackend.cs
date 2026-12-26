@@ -203,7 +203,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             {
                 UnityEngine.Debug.Log(
                     $"[Monocle] Installed companion Zed extension 'monocle-unity' v{installedVersion} ({message}) and enabled '{MonocleZedLspId}' in .zed/settings.json. " +
-                    "If Zed is already open, run 'zed: reload extensions' from Zed's Command Palette (or restart Zed) to load it.");
+                    "If Zed is already open, run 'zed: reload extensions' from Zed's Command Palette (Option+Shift+P / Ctrl+Shift+P, or restart Zed) to load it.");
             }
             else
             {
@@ -490,8 +490,9 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
 
             // 6. Sync `.zed/tasks.json` + `.zed/monocle-project.json` into all external editable `Local` (`file:`) UPM
             //    package worktrees (and exclude them locally in `.git/info/exclude` so `git status` stays clean).
-            //    Zed scopes `task: spawn` (`Run`) strictly to the active file's worktree, so without worktree-local
-            //    `.zed/tasks.json`, pressing `task: spawn` inside an external package script shows "No matches".
+            //    Zed scopes `Run` / `task: spawn` (Option+Shift+R on macOS / Alt+Shift+T on Windows & Linux) strictly to
+            //    the active file's worktree, so without worktree-local `.zed/tasks.json`, opening `Run` inside an external
+            //    package script would show "No matches".
             bool externalWorktreesChanged = SyncExternalEditableWorktreeZedFiles(
                 projectRoot,
                 context.MountedPackages,

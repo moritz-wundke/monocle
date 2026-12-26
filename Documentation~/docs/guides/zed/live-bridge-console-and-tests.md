@@ -18,7 +18,7 @@ When your project is open in the Unity Editor, `MonocleBridgeServer` runs an aut
 
 As soon as **Zed** is selected in Unity External Tools, `ZedIdeBackend` non-destructively syncs **13 shell-safe `[Monocle]` tasks** into `<ProjectRoot>/.zed/tasks.json` (preserving any custom tasks you define).
 
-Press **`Option+Shift+T`** on macOS / **`Alt+Shift+T`** on Windows & Linux (or open the Command Palette → **`task: spawn`**, and **`Option+T`** / **`Alt+T`** → **`task: rerun`** to repeat the last task):
+Press **`Option+Shift+R`** on macOS / **`Alt+Shift+T`** on Windows & Linux to open Zed's **`Run`** modal (or open the Command Palette with **`Option+Shift+P`** / **`Ctrl+Shift+P`** → **`task: spawn`**, and run **`task: rerun`** to repeat the last task):
 
 | Zed Task Label | What It Does |
 | :--- | :--- |

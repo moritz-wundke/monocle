@@ -34,7 +34,7 @@ When your project uses Unity's default **Force Text** serialization (`Edit > Pro
 ![HealthBarPresenter.cs in Zed showing YAML asset & UnityEvent usage inlay hints, Markdown hierarchy hover breakdown, and Cmd+. Highlight in Unity actions](/img/screenshots/zed-yaml-usages-inlay-and-hover.png)
 
 ### Without Any Zed Dev Extension (`task: spawn`)
-Open any C# `MonoBehaviour` or `ScriptableObject` script (such as `HealthBarPresenter.cs`) in Zed and run **`task: spawn`** (`Option+Shift+T` / `Alt+Shift+T`) → **`[Monocle] Find Scene & Prefab YAML Usages (Current Script)`**. Monocle prints every referencing Scene, Prefab, ScriptableObject, and `UnityEvent` callback wired to that script (`$ZED_FILE`).
+Open any C# `MonoBehaviour` or `ScriptableObject` script (such as `HealthBarPresenter.cs`) in Zed and open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) → **`[Monocle] Find Scene & Prefab YAML Usages (Current Script)`**. Monocle prints every referencing Scene, Prefab, ScriptableObject, and `UnityEvent` callback wired to that script (`$ZED_FILE`).
 
 ### Live Inline Hints, Hovers & Highlight in Unity (`monocle-unity-lsp`)
 With the companion **`monocle-unity`** Zed extension installed (`inlay_hints.enabled: true` auto-configured under `languages.CSharp`):

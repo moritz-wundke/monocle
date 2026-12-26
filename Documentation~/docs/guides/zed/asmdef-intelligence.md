@@ -89,4 +89,4 @@ Place your cursor inside any writable `.asmdef` or `.asmref` (read-only `Library
 | `monocle.asmdef.missingPackageDependency` | Warning | Editable UPM Package A's `.asmdef` (`Studio.Gameplay.asmdef`) references an assembly (`Unity.TextMeshPro`) from Package B (`com.unity.ugui`) missing from `com.studio.gameplay/package.json` `"dependencies"` | Add `"com.unity.ugui"` to `com.studio.gameplay/package.json` `"dependencies"` |
 
 ### Auditing Every Assembly Across the Entire Project (Zero Extension Required)
-To validate **all** `.asmdef` and `.asmref` files across `Assets/` and editable packages at once—even without opening them or installing `monocle-unity`—run **`task: spawn`** (`Option+Shift+T` / `Alt+Shift+T`) → **`[Monocle] Inspect .asmdef Assembly Graph`** (powered by `unity_inspect_assemblies`).
+To validate **all** `.asmdef` and `.asmref` files across `Assets/` and editable packages at once—even without opening them or installing `monocle-unity`—open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) → **`[Monocle] Inspect .asmdef Assembly Graph`** (powered by `unity_inspect_assemblies`).

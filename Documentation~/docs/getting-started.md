@@ -49,7 +49,7 @@ If C# IntelliSense ever shows stale squiggles after switching branches or moving
 
 - **In Unity Editor:** Open **Edit > Project Settings > Monocle** to see live installation status and what needs to re-run, or click **Diagnose Solution & IDE Integration** (**Assets > Monocle > Diagnose Solution & IDE Integration**) to verify active IDE module status, `com.unity.ide.visualstudio`, Open VSX / C# Dev Kit / Zed `.zed/` & `roslyn` readiness, and confirm every `Local` and `Embedded` `.asmdef` is present in `.slnx` / `.sln`.
 - **In VS Code & VSIX Editors:** Run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** (`monocle.resetCSharpCache`) from the Command Palette.
-- **In Zed:** Run **`zed: restart language server`** (`roslyn`) from Zed's Command Palette, or run **`task: spawn`** → **`[Monocle] Refresh & Compile Unity Editor`** to regenerate `.csproj` / `.slnx` files cleanly.
+- **In Zed:** Run **`zed: restart language server`** (`roslyn`) from Zed's Command Palette (`Option+Shift+P` / `Ctrl+Shift+P`), or open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) → **`[Monocle] Refresh & Compile Unity Editor`** to regenerate `.csproj` / `.slnx` files cleanly.
 
 ---
 

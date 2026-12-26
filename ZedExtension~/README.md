@@ -17,7 +17,7 @@ Monocle ships `extension.wasm` precompiled for `wasm32-wasip2`, so end users do 
 1. Select **Zed** under **Unity > Edit > Preferences > External Tools**.
 2. Open **Edit > Project Settings > Monocle** and click **Install Zed Extension** *(or run **Assets > Monocle > Install or Update IDE Extension**)*.
 3. Monocle installs `monocle-unity` directly into Zed's local extensions directory, updates Zed's `index.json`, and automatically enables `"monocle-unity-lsp"` in `.zed/settings.json`.
-4. If Zed is already running, open Zed's Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) and run **`zed: reload extensions`** (or restart Zed).
+4. If Zed is already running, open Zed's Command Palette (`Option+Shift+P` / `Ctrl+Shift+P`) and run **`zed: reload extensions`** (or restart Zed).
 
 ## Developing & Rebuilding `extension.wasm` From Source
 

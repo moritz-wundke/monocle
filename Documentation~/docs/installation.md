@@ -107,7 +107,7 @@ You do not need Node.js or external build tools to build the VSIX—the Unity pa
 2. In Zed (`Cmd+Shift+X` / `Ctrl+Shift+X`), install Zed's **C#** (`roslyn`) extension (and optionally **Unity Debugger**), and ensure **Node.js `18+`** is on `PATH`.
 3. *(Optional, Recommended — Zero Rust Required)* To enable inline NUnit test `Cmd+.` Code Actions, `.asmdef` GUID inlay hints & diagnostics, Scene/Prefab YAML usage hints, safe `[FormerlySerializedAs]` refactors, Magic-String completions, `.meta` rename sync, and Unity snippets:
    - In Unity, open **Edit > Project Settings > Monocle** and click **Install Zed Extension** (or run **Assets > Monocle > Install or Update IDE Extension**).
-   - Monocle installs the precompiled `monocle-unity` (`wasm32-wasip2`) extension directly into Zed's local extensions directory and automatically activates `monocle-unity-lsp` in `.zed/settings.json`. If Zed is already running, run **`zed: reload extensions`** from Zed's Command Palette (or restart Zed).
+   - Monocle installs the precompiled `monocle-unity` (`wasm32-wasip2`) extension directly into Zed's local extensions directory and automatically activates `monocle-unity-lsp` in `.zed/settings.json`. If Zed is already running, open Zed's Command Palette (`Option+Shift+P` / `Ctrl+Shift+P`) and run **`zed: reload extensions`** (or restart Zed).
 
 *(Using the **Neovim** plugin sample? See **[Supported IDEs & Setup](./supported-ides.mdx?monocle-ide=neovim)**.)*
 
