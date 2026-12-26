@@ -1,6 +1,8 @@
 # OS & Editor files
 .DS_Store
 Thumbs.db
+.vscode/
+.zed/
 
 # GitHub CI & repository config
 .github/
