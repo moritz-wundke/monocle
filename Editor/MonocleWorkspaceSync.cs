@@ -431,7 +431,7 @@ namespace MoritzWundke.Monocle.Editor
             {
                 // Fall back to default version below
             }
-            return "0.8.0";
+            return "0.9.0";
         }
 
         internal static string GetInstalledAnalyzerVersion(string projectRoot)
@@ -1562,7 +1562,7 @@ namespace MoritzWundke.Monocle.Editor
             string publisher = "moritzwundke";
             string displayName = "Monocle";
             string description = "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.";
-            extVersion = "0.8.0";
+            extVersion = "0.9.0";
 
             if (File.Exists(pkgJsonPath) &&
                 MiniJson.Deserialize(StripJsonComments(File.ReadAllText(pkgJsonPath, Encoding.UTF8))) is Dictionary<string, object> pkg)
@@ -2216,7 +2216,7 @@ namespace MoritzWundke.Monocle.Editor
                     }
                 }
 
-                installedVersion ??= "0.8.0";
+                installedVersion ??= "0.9.0";
                 return true;
             }
             catch

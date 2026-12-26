@@ -49,7 +49,7 @@ const {
 } = require('../agent/mcpTools');
 
 const SERVER_NAME = 'monocle-unity-lsp';
-const SERVER_VERSION = '0.8.0';
+const SERVER_VERSION = '0.9.0';
 
 const COMMAND_RUN_TESTS = 'monocle.runUnityTests';
 const COMMAND_PING_ASSET = 'monocle.pingUnityAsset';

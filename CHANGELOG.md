@@ -1,5 +1,7 @@
 # Changelog
 
+## [Unreleased]
+
 ## [0.8.0] - 2026-12-26
 - **Extensible Multi-Assembly IDE Plugin Architecture (`IMonocleIdeBackend` & `MonocleIdeRouter`):** Replaced hardcoded `.code-workspace`-only sync with an open `TypeCache`-discovered `IMonocleIdeBackend` plugin contract in `MoritzWundke.Monocle.Editor`, allowing built-in modules (`MoritzWundke.Monocle.Editor.Ide.VsCode`, `MoritzWundke.Monocle.Editor.Ide.Zed`) and external third-party UPM packages to register IDE integrations deterministically by `Priority` with full fault isolation.
 - **Project Settings Health Dashboard (`Edit > Project Settings > Monocle`, `MonocleProjectSettingsProvider` & `MonocleProjectStateInspector`):** Added a unified UI Toolkit **Project Settings > Monocle** dashboard (plus streamlined **Preferences > Monocle** status summary) inspecting 9 live subsystems—External Editor & IDE Module, Companion IDE Extension, Unity Roslyn Analyzers, C# Solution & `.csproj` Files, IDE Workspace & UPM Vision Index, Live Unity Bridge & Test Runner, Unity Style Guide & Rigor Verifier, AI Agents / MCP Server & Skills, and Official Unity CLI—with one-click setup/repair actions, drift detection, and visual `ProjectSettings/Monocle.json` editing.

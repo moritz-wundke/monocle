@@ -2,7 +2,7 @@
   "name": "monocle-vscode",
   "displayName": "Monocle",
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "moritzwundke",
   "license": "MIT",
   "homepage": "https://moritz-wundke.github.io/monocle/",

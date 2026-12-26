@@ -38,12 +38,12 @@ namespace MoritzWundke.Monocle.Editor.Tests
 
             File.WriteAllText(
                 Path.Combine(_projectRoot, "Packages", "manifest.json"),
-                "{\n  \"dependencies\": {\n    \"com.moritzwundke.monocle\": \"0.8.0\"\n  }\n}\n",
+                "{\n  \"dependencies\": {\n    \"com.moritzwundke.monocle\": \"0.9.0\"\n  }\n}\n",
                 Encoding.UTF8);
 
             File.WriteAllText(
                 Path.Combine(_fakeExtSource, "monocle-mcp.js"),
-                "// monocle-mcp test bundle v0.8.0\n",
+                "// monocle-mcp test bundle v0.9.0\n",
                 Encoding.UTF8);
         }
 
@@ -76,7 +76,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 new MonoclePackageDescriptor
                 {
                     Name = "com.moritzwundke.monocle",
-                    Version = "0.8.0",
+                    Version = "0.9.0",
                     Source = PackageSource.Registry
                 },
                 new MonoclePackageDescriptor
@@ -97,7 +97,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 UnityVersion = "6000.0.40f1",
                 BridgeRunning = false,
                 UserHomeDirectory = _fakeHome,
-                ShippedExtensionVersion = "0.8.0",
+                ShippedExtensionVersion = "0.9.0",
                 MonocleExtensionSourceDir = _fakeExtSource,
                 NodeBinaryPath = "/usr/local/bin/node",
                 OverrideNodeBinaryPath = true,
@@ -209,7 +209,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 BridgeConnectedClients = 1,
                 HasLiveTestProvider = true,
                 UserHomeDirectory = _fakeHome,
-                ShippedExtensionVersion = "0.8.0",
+                ShippedExtensionVersion = "0.9.0",
                 MonocleExtensionSourceDir = _fakeExtSource,
                 NodeBinaryPath = "/opt/homebrew/bin/node",
                 OverrideNodeBinaryPath = true,
@@ -516,7 +516,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
 
             var packages = new List<MonoclePackageDescriptor>
             {
-                new MonoclePackageDescriptor { Name = "com.moritzwundke.monocle", Version = "0.8.0", Source = PackageSource.Local },
+                new MonoclePackageDescriptor { Name = "com.moritzwundke.monocle", Version = "0.9.0", Source = PackageSource.Local },
                 new MonoclePackageDescriptor { Name = "com.unity.ide.visualstudio", Version = "2.0.27", Source = PackageSource.Registry }
             };
 
@@ -530,7 +530,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 UnityVersion = "6000.0.74f1",
                 BridgeRunning = true,
                 UserHomeDirectory = _fakeHome,
-                ShippedExtensionVersion = "0.8.0",
+                ShippedExtensionVersion = "0.9.0",
                 MonocleExtensionSourceDir = _fakeExtSource,
                 NodeBinaryPath = "/usr/local/bin/node",
                 OverrideNodeBinaryPath = true,

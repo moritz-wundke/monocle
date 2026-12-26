@@ -257,7 +257,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 : "Monocle Unity";
             string extVersion = tomlScalars.TryGetValue("version", out string rawVer) && !string.IsNullOrWhiteSpace(rawVer)
                 ? rawVer.Trim()
-                : "0.8.0";
+                : "0.9.0";
             string extDesc = tomlScalars.TryGetValue("description", out string rawDesc)
                 ? rawDesc
                 : "Unity & UPM intelligence for Zed.";

@@ -445,7 +445,7 @@ namespace MoritzWundke.Monocle.Editor
                 _heroBadge = MonocleUiToolkitHelper.CreateHealthBadge(MonocleHealthLevel.Ready);
                 var title = new Label("Monocle");
                 title.AddToClassList("monocle-title");
-                _versionBadge = MonocleUiToolkitHelper.CreateChip("v0.8.0");
+                _versionBadge = MonocleUiToolkitHelper.CreateChip("v0.9.0");
 
                 topRow.Add(_heroDot);
                 topRow.Add(title);

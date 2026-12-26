@@ -130,7 +130,7 @@ namespace MoritzWundke.Monocle.Editor
         public string ProjectRoot { get; internal set; } = string.Empty;
         public string ProjectName { get; internal set; } = string.Empty;
         public string UnityVersion { get; internal set; } = string.Empty;
-        public string MonoclePackageVersion { get; internal set; } = "0.8.0";
+        public string MonoclePackageVersion { get; internal set; } = "0.9.0";
         public bool ConfigFileExists { get; internal set; }
 
         public bool IsIdeEnabled { get; internal set; }
@@ -162,7 +162,7 @@ namespace MoritzWundke.Monocle.Editor
         public string IdeWorkspaceArtifactSummary { get; internal set; } = string.Empty;
 
         public MonocleExtensionInstallStatus ExtensionStatus { get; internal set; }
-        public string ShippedExtensionVersion { get; internal set; } = "0.8.0";
+        public string ShippedExtensionVersion { get; internal set; } = "0.9.0";
         public string InstalledExtensionVersion { get; internal set; }
         public string ProbedExtensionsDirectory { get; internal set; }
 
@@ -323,7 +323,7 @@ namespace MoritzWundke.Monocle.Editor
 
             string shippedVer = !string.IsNullOrWhiteSpace(opts.ShippedExtensionVersion)
                 ? opts.ShippedExtensionVersion.Trim()
-                : "0.8.0";
+                : "0.9.0";
 
             IReadOnlyList<MonoclePackageDescriptor> packages = opts.Packages ?? Array.Empty<MonoclePackageDescriptor>();
             MonoclePackageDescriptor monoclePkg = packages.FirstOrDefault(p => p.Name == "com.moritzwundke.monocle");

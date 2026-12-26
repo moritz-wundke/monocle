@@ -1,6 +1,6 @@
 id = "monocle-unity"
 name = "Monocle Unity"
-version = "0.8.0"
+version = "0.9.0"
 schema_version = 1
 authors = ["Moritz Wundke"]
 description = "Unity & UPM intelligence for Zed: live NUnit test runner, .asmdef GUID inlay hints & diagnostics, Scene/Prefab YAML usages, safe [FormerlySerializedAs] refactors, magic-string completions, .meta rename sync, and Unity snippets."

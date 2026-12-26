@@ -24,7 +24,7 @@ function fetchJsonHttps(url, timeoutMs = 10000) {
       {
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'Monocle-Unity-Extension/0.8.0'
+          'User-Agent': 'Monocle-Unity-Extension/0.9.0'
         }
       },
       (res) => {

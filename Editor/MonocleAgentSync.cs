@@ -501,13 +501,13 @@ namespace MoritzWundke.Monocle.Editor
             {
                 Directory.CreateDirectory(builtInDir);
                 WriteTextIfChanged(Path.Combine(builtInDir, "SKILL.md"), BuildMonocleUnitySkillMarkdown());
-                WriteHarvestMarker(builtInMarker, "com.moritzwundke.monocle", "0.8.0", "builtin:monocle-unity");
+                WriteHarvestMarker(builtInMarker, "com.moritzwundke.monocle", "0.9.0", "builtin:monocle-unity");
                 activeManagedDirs.Add(BuiltInSkillName);
                 harvestedEntries.Add(new Dictionary<string, object>
                 {
                     ["skillName"] = BuiltInSkillName,
                     ["packageName"] = "com.moritzwundke.monocle",
-                    ["packageVersion"] = "0.8.0",
+                    ["packageVersion"] = "0.9.0",
                     ["relativePath"] = $".agents/skills/{BuiltInSkillName}/SKILL.md",
                     ["builtIn"] = true
                 });
