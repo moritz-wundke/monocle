@@ -81,9 +81,11 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
         public string DisplayName => "Zed";
         public int Priority => 100;
 
-        // Omits VsixExtension so VSIX extension menus/buttons disable cleanly when Zed is selected
+        // Omits VsixExtension so VSIX-specific broadcast controls disable cleanly, while advertising CompanionExtension
+        // for one-click direct installation of the prebuilt monocle-unity Wasm extension into Zed's extensions directory.
         public MonocleIdeCapabilities Capabilities =>
             MonocleIdeCapabilities.WorkspaceSync |
+            MonocleIdeCapabilities.CompanionExtension |
             MonocleIdeCapabilities.ClaimsExternalCodeEditor |
             MonocleIdeCapabilities.CustomSettingsGui |
             MonocleIdeCapabilities.MultiRootCliOpen |
@@ -197,33 +199,163 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 projectRoot = MonocleWorkspaceSync.GetProjectRoot();
             }
 
-            MonocleWorkspaceSync.SyncZedSupportingBundles(projectRoot);
-            string zedExtDir = Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir);
-            if (!Directory.Exists(zedExtDir))
+            if (TryInstallOrUpdateZedExtension(projectRoot, out string installedVersion, out string message))
             {
-                string pkgZedExt = MonocleWorkspaceSync.ResolveMonocleZedExtensionSourceDir(projectRoot);
-                if (!string.IsNullOrEmpty(pkgZedExt))
-                {
-                    zedExtDir = pkgZedExt;
-                }
+                UnityEngine.Debug.Log(
+                    $"[Monocle] Installed companion Zed extension 'monocle-unity' v{installedVersion} ({message}) and enabled '{MonocleZedLspId}' in .zed/settings.json. " +
+                    "If Zed is already open, run 'zed: reload extensions' from Zed's Command Palette (Option+Shift+P / Ctrl+Shift+P, or restart Zed) to load it.");
             }
+            else
+            {
+                UnityEngine.Debug.LogWarning($"[Monocle] Could not auto-install Zed extension 'monocle-unity': {message}");
+            }
+        }
+
+        public static void RevealZedExtensionBundle(string projectRoot)
+        {
+            MonocleWorkspaceSync.RevealZedExtensionBundle(projectRoot);
+        }
+
+        internal static bool TryInstallOrUpdateZedExtension(
+            string projectRoot,
+            out string installedVersion,
+            out string statusMessage,
+            string userHomeOverride = null,
+            string sourceBundleOverride = null)
+        {
+            installedVersion = null;
+            statusMessage = string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(projectRoot) && string.IsNullOrWhiteSpace(sourceBundleOverride))
+            {
+                MonocleWorkspaceSync.SyncZedSupportingBundles(projectRoot);
+            }
+
+            string sourceDir = !string.IsNullOrWhiteSpace(sourceBundleOverride)
+                ? sourceBundleOverride
+                : ResolveStagedOrPackageZedExtensionDir(projectRoot);
+
+            if (string.IsNullOrWhiteSpace(sourceDir) || !Directory.Exists(sourceDir))
+            {
+                statusMessage = $"Zed extension bundle directory was not found (checked '{MonocleWorkspaceSync.ZedExtensionBundleRelativeDir}').";
+                return false;
+            }
+
+            string srcToml = Path.Combine(sourceDir, "extension.toml");
+            if (!File.Exists(srcToml))
+            {
+                statusMessage = $"Missing 'extension.toml' inside '{sourceDir}'.";
+                return false;
+            }
+
+            Dictionary<string, string> tomlScalars = ParseSimpleTomlScalars(srcToml, out List<string> tomlAuthors, out List<string> tomlSnippets);
+            string extId = tomlScalars.TryGetValue("id", out string rawId) && !string.IsNullOrWhiteSpace(rawId)
+                ? rawId.Trim()
+                : "monocle-unity";
+            string extName = tomlScalars.TryGetValue("name", out string rawName) && !string.IsNullOrWhiteSpace(rawName)
+                ? rawName.Trim()
+                : "Monocle Unity";
+            string extVersion = tomlScalars.TryGetValue("version", out string rawVer) && !string.IsNullOrWhiteSpace(rawVer)
+                ? rawVer.Trim()
+                : "0.8.0";
+            string extDesc = tomlScalars.TryGetValue("description", out string rawDesc)
+                ? rawDesc
+                : "Unity & UPM intelligence for Zed.";
+            string extRepo = tomlScalars.TryGetValue("repository", out string rawRepo)
+                ? rawRepo
+                : "https://github.com/moritz-wundke/monocle";
+            long schemaVersion = tomlScalars.TryGetValue("schema_version", out string rawSchema) &&
+                                 long.TryParse(rawSchema, out long parsedSchema)
+                ? parsedSchema
+                : 1L;
+
+            string srcWasm = Path.Combine(sourceDir, "extension.wasm");
+            if (!File.Exists(srcWasm) && !TryBuildZedExtensionWasmWithCargo(sourceDir, srcWasm, out string buildErr))
+            {
+                statusMessage =
+                    $"Missing prebuilt 'extension.wasm' in '{sourceDir}'{(string.IsNullOrEmpty(buildErr) ? string.Empty : $" ({buildErr})")}. " +
+                    "Install via Zed's 'zed: install dev extension' or build 'ZedExtension~/build-wasm.sh'.";
+                return false;
+            }
+
+            string installedRoot = MonocleWorkspaceSync.GetZedInstalledExtensionsDirectory(userHomeOverride);
+            string destExtDir = Path.Combine(installedRoot, extId);
 
             try
             {
-                GUIUtility.systemCopyBuffer = zedExtDir;
-                if (!Application.isBatchMode && Directory.Exists(zedExtDir))
+                Directory.CreateDirectory(installedRoot);
+
+                // If the user previously ran `zed: install dev extension`, `installed/monocle-unity` may be a directory
+                // symlink/junction. Unlink the symlink entry itself first so we never mutate files through a stale link.
+                TryRemoveDirectoryLinkOnly(destExtDir);
+                Directory.CreateDirectory(destExtDir);
+
+                CopyFileIfBytesDiffer(srcToml, Path.Combine(destExtDir, "extension.toml"));
+                CopyFileIfBytesDiffer(srcWasm, Path.Combine(destExtDir, "extension.wasm"));
+
+                foreach (string subFolder in new[] { "snippets", "queries" })
                 {
-                    EditorUtility.RevealInFinder(zedExtDir);
+                    string srcSub = Path.Combine(sourceDir, subFolder);
+                    if (!Directory.Exists(srcSub)) continue;
+
+                    string dstSub = Path.Combine(destExtDir, subFolder);
+                    Directory.CreateDirectory(dstSub);
+                    foreach (string file in Directory.GetFiles(srcSub))
+                    {
+                        CopyFileIfBytesDiffer(file, Path.Combine(dstSub, Path.GetFileName(file)));
+                    }
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                // Ignore GUI/Finder calls in headless batch tests
+                statusMessage =
+                    $"Could not write to '{destExtDir}' ({ex.Message}). If Zed is currently running on Windows, close Zed to release 'extension.wasm' and click 'Install / Update Zed Extension' again.";
+                return false;
             }
 
-            UnityEngine.Debug.Log(
-                $"[Monocle] Companion Zed extension staged at '{zedExtDir}' (copied to clipboard). " +
-                "In Zed, open Command Palette -> 'zed: install dev extension' -> select this folder (requires rustup wasm32-wasip2), then run 'Assets > Monocle > Sync Workspace Now'.");
+            // Upsert `<ZedExtensions>/index.json` non-destructively so Zed recognizes `monocle-unity`, `monocle-unity-lsp`,
+            // and its bundled C#/JSON snippets immediately on launch or `zed: reload extensions`.
+            string extensionsRoot = string.Equals(Path.GetFileName(installedRoot), "installed", StringComparison.OrdinalIgnoreCase)
+                ? (Path.GetDirectoryName(installedRoot) ?? installedRoot)
+                : installedRoot;
+            string indexPath = Path.Combine(extensionsRoot, "index.json");
+            string wasmApiVersion = TryReadZedWasmApiVersion(srcWasm) ?? "0.7.0";
+
+            try
+            {
+                UpsertZedExtensionIndexEntry(
+                    indexPath,
+                    extId,
+                    extName,
+                    extVersion,
+                    schemaVersion,
+                    extDesc,
+                    extRepo,
+                    tomlAuthors.Count > 0 ? tomlAuthors : new List<string> { "Moritz Wundke" },
+                    tomlSnippets.Count > 0 ? tomlSnippets : new List<string> { "./snippets/csharp.json", "./snippets/json.json" },
+                    wasmApiVersion);
+            }
+            catch (Exception ex)
+            {
+                statusMessage = $"Installed files to '{destExtDir}', but failed to update '{indexPath}': {ex.Message}";
+                return false;
+            }
+
+            // Automatically activate `monocle-unity-lsp` in `.zed/settings.json` (and the UPM Packages hub settings)
+            // so the user doesn't have to run a separate manual workspace sync step after installing the extension.
+            if (!string.IsNullOrWhiteSpace(projectRoot))
+            {
+                ActivateMonocleLspInExistingZedSettings(projectRoot, userHomeOverride);
+                if (MonocleIdeRouter.IsEnabled &&
+                    string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase))
+                {
+                    MonocleIdeRouter.RequestSync(isManualSync: false);
+                }
+            }
+
+            installedVersion = extVersion;
+            statusMessage = destExtDir;
+            return true;
         }
 
         public void AppendIdeDiagnostics(MonocleEditorTarget target, string projectRoot, StringBuilder report)
@@ -248,7 +380,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             bool zedExtInstalled = MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out string zedExtVer);
             report.AppendLine(zedExtInstalled
                 ? $"  - OK: Companion Zed extension 'monocle-unity' v{zedExtVer} detected ('{MonocleZedLspId}' active for inline test Code Actions, .asmdef GUID inlay hints, YAML usages & .meta rename sync)."
-                : $"  - INFO: Optional Zed extension 'monocle-unity' not installed yet (source staged at '{MonocleWorkspaceSync.ZedExtensionBundleRelativeDir}' — install via Zed's 'zed: install dev extension').");
+                : "  - INFO: Optional Zed extension 'monocle-unity' not installed yet — run 'Assets > Monocle > Install or Update IDE Extension' (or click 'Install / Update Zed Extension' in Project Settings) for one-click install with zero Rust requirement.");
 
             string cli = ResolveZedCliExecutable(target);
             report.AppendLine(!string.IsNullOrEmpty(cli)
@@ -273,7 +405,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             bool zedExtInstalled = MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out string zedExtVer);
             string extStatusLine = zedExtInstalled
                 ? $"Companion Zed extension 'monocle-unity' v{zedExtVer} is active ({MonocleZedLspId} + Unity snippets)."
-                : "Optional: click 'Copy Path & Reveal Zed Extension' below and run 'zed: install dev extension' in Zed to enable inline NUnit test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & snippets.";
+                : "Optional: click 'Install / Update Zed Extension' below (zero Rust/rustup required) to enable inline NUnit test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & snippets.";
 
             EditorGUILayout.HelpBox(
                 "Zed mode syncs .zed/settings.json (Roslyn LSP, .asmdef JSON schemas, .meta exclusions, read_only_files guards & monocle-unity 14-tool MCP server), .zed/debug.json (Unity DAP), .zed/tasks.json (13 tasks including cursor/script NUnit test runners & Play Mode controls), and mounts your UPM packages in a multi-root 'UPM Packages' Zed worktree. " +
@@ -288,9 +420,13 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             {
                 EditorUtility.OpenWithDefaultApp(settingsPath);
             }
-            if (GUILayout.Button("Copy Path & Reveal Zed Extension (Library/Monocle/zed-extension)", EditorStyles.miniButton))
+            if (GUILayout.Button("Install / Update Zed Extension (monocle-unity)", EditorStyles.miniButton))
             {
                 InstallOrUpdateExtension(target, projectRoot);
+            }
+            if (GUILayout.Button("Reveal Source", EditorStyles.miniButton))
+            {
+                RevealZedExtensionBundle(projectRoot);
             }
             EditorGUILayout.EndHorizontal();
         }
@@ -352,13 +488,23 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 out _,
                 out mountedHubPackageCount);
 
+            // 6. Sync `.zed/tasks.json` + `.zed/monocle-project.json` into all external editable `Local` (`file:`) UPM
+            //    package worktrees (and exclude them locally in `.git/info/exclude` so `git status` stays clean).
+            //    Zed scopes `Run` / `task: spawn` (Option+Shift+R on macOS / Alt+Shift+T on Windows & Linux) strictly to
+            //    the active file's worktree, so without worktree-local `.zed/tasks.json`, opening `Run` inside an external
+            //    package script would show "No matches".
+            bool externalWorktreesChanged = SyncExternalEditableWorktreeZedFiles(
+                projectRoot,
+                context.MountedPackages,
+                context.McpEntryRelativePath);
+
             int externalEditableLocalCount = context.MountedPackages.Count(p =>
                 !p.IsReadOnly &&
                 p.IsExternalToProjectRoot &&
                 !string.IsNullOrWhiteSpace(p.ResolvedFullPath));
             extraWorktreeCount = externalEditableLocalCount + (mountedHubPackageCount > 0 ? 1 : 0);
 
-            return bundlesChanged || settingsChanged || debugChanged || tasksChanged || roslynSolutionPinChanged || hubChanged;
+            return bundlesChanged || settingsChanged || debugChanged || tasksChanged || roslynSolutionPinChanged || hubChanged || externalWorktreesChanged;
         }
 
         internal static bool SyncRoslynDefaultSolutionSetting(string worktreeRoot, string defaultSolutionValue)
@@ -687,11 +833,21 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             debugConfigs.Insert(0, entry);
         }
 
-        internal static List<object> MergeMonocleZedTasks(List<object> existingTasks, string mcpEntryRelativePath)
+        internal static List<object> MergeMonocleZedTasks(
+            List<object> existingTasks,
+            string mcpEntryRelativePath,
+            string targetUnityProjectRoot = null)
         {
             string mcpRel = string.IsNullOrWhiteSpace(mcpEntryRelativePath)
                 ? "Library/Monocle/mcp/monocle-mcp.js"
                 : mcpEntryRelativePath;
+
+            string normUnityRoot = !string.IsNullOrWhiteSpace(targetUnityProjectRoot)
+                ? MonocleWorkspaceSync.NormalizePath(targetUnityProjectRoot)
+                : null;
+            string effectiveMcpScript = !string.IsNullOrEmpty(normUnityRoot)
+                ? MonocleWorkspaceSync.NormalizePath(Path.Combine(normUnityRoot, mcpRel))
+                : mcpRel;
 
             var preservedUserTasks = new List<object>();
             if (existingTasks != null)
@@ -716,83 +872,96 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             {
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity Test Under Cursor",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_run_tests",
                     extraFlags: new[] { "--from-zed-cursor", "--format", "human" },
                     reveal: "always",
-                    tags: new[] { "unity-test", "csharp-unity-test" }),
+                    tags: new[] { "unity-test", "csharp-unity-test" },
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity Tests in Current Script",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_run_tests",
                     extraFlags: new[] { "--from-zed-file", "--format", "human" },
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity EditMode Tests",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_run_tests",
                     extraFlags: new[] { "--test-mode", "EditMode", "--format", "human" },
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Run Unity PlayMode Tests",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_run_tests",
                     extraFlags: new[] { "--test-mode", "PlayMode", "--format", "human" },
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Unity: Play / Stop",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_set_play_mode",
                     extraFlags: new[] { "--action", "togglePlay", "--format", "human" },
-                    reveal: "never"),
+                    reveal: "never",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Unity: Pause / Unpause",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_set_play_mode",
                     extraFlags: new[] { "--action", "togglePause", "--format", "human" },
-                    reveal: "never"),
+                    reveal: "never",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Unity: Step Single Frame",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_set_play_mode",
                     extraFlags: new[] { "--action", "step", "--format", "human" },
-                    reveal: "never"),
+                    reveal: "never",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Refresh & Compile Unity Editor",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_refresh_and_compile",
                     extraFlags: new[] { "--format", "human" },
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Show Unity Console Errors & Warnings",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_get_console_logs",
                     extraFlags: new[] { "--level", "warning", "--limit", "80", "--format", "human" },
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Find Scene & Prefab YAML Usages (Current Script)",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_find_yaml_usages",
                     extraFlags: new[] { "--from-zed-file", "--format", "human" },
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}List UPM Packages & Dependency Tree",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_list_upm_packages",
                     extraFlags: new[] { "--filter", "all" },
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Inspect .asmdef Assembly Graph",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_inspect_assemblies",
                     extraFlags: null,
-                    reveal: "always"),
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
                 BuildMcpZedTask(
                     $"{ManagedTaskPrefix}Verify Unity Style Guide & .meta Pairing",
-                    mcpRel,
+                    effectiveMcpScript,
                     "unity_verify_style",
                     extraFlags: null,
-                    reveal: "always")
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot)
             };
 
             var combined = new List<object>(preservedUserTasks.Count + managedTasks.Count);
@@ -803,18 +972,26 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
 
         private static Dictionary<string, object> BuildMcpZedTask(
             string label,
-            string mcpRelPath,
+            string mcpScriptPath,
             string toolName,
             string[] extraFlags,
             string reveal,
-            string[] tags = null)
+            string[] tags = null,
+            string explicitUnityProjectRoot = null)
         {
             var args = new List<object>
             {
-                mcpRelPath,
-                "--tool",
-                toolName
+                mcpScriptPath
             };
+
+            if (!string.IsNullOrEmpty(explicitUnityProjectRoot))
+            {
+                args.Add("--project-path");
+                args.Add(explicitUnityProjectRoot);
+            }
+
+            args.Add("--tool");
+            args.Add(toolName);
 
             if (extraFlags != null)
             {
@@ -832,7 +1009,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 ["label"] = label,
                 ["command"] = "node",
                 ["args"] = args,
-                ["cwd"] = "$ZED_WORKTREE_ROOT",
+                ["cwd"] = !string.IsNullOrEmpty(explicitUnityProjectRoot) ? explicitUnityProjectRoot : "$ZED_WORKTREE_ROOT",
                 ["reveal"] = reveal
             };
 
@@ -1106,6 +1283,11 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 out string hubDir,
                 out int hubPackageCount);
 
+            SyncExternalEditableWorktreeZedFiles(
+                projectRoot,
+                mounted,
+                "Library/Monocle/mcp/monocle-mcp.js");
+
             if (hubPackageCount > 0 && !string.IsNullOrEmpty(hubDir) && Directory.Exists(hubDir))
             {
                 roots.Add(hubDir);
@@ -1315,6 +1497,13 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 hubProjectMarkerPath,
                 MonocleWorkspaceSync.MiniJson.Serialize(hubMarkerObj, pretty: true) + "\n");
 
+            string hubTasksPath = Path.Combine(hubZedDir, "tasks.json");
+            List<object> existingHubTasks = MonocleWorkspaceSync.LoadExistingJsonArray(hubTasksPath);
+            List<object> mergedHubTasks = MergeMonocleZedTasks(existingHubTasks, "Library/Monocle/mcp/monocle-mcp.js", normProjectRoot);
+            bool hubTasksChanged = MonocleWorkspaceSync.WriteTextIfChanged(
+                hubTasksPath,
+                MonocleWorkspaceSync.MiniJson.Serialize(mergedHubTasks, pretty: true) + "\n");
+
             // Disable Roslyn `--autoLoadProjects` project scanning inside the `UPM Packages` worktree so
             // `Microsoft.CodeAnalysis.LanguageServer` never crawls symlinked third-party UPM packages for stray `.csproj` files.
             bool hubRoslynPinChanged = SyncRoslynDefaultSolutionSetting(hubDir, "disable");
@@ -1343,7 +1532,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 manifestPath,
                 MonocleWorkspaceSync.MiniJson.Serialize(manifestObj, pretty: true) + "\n");
 
-            return hubSettingsChanged || hubMarkerChanged || hubRoslynPinChanged || prunedAny || linksChanged || manifestChanged;
+            return hubSettingsChanged || hubMarkerChanged || hubTasksChanged || hubRoslynPinChanged || prunedAny || linksChanged || manifestChanged;
         }
 
         private static Dictionary<string, object> BuildZedUpmHubSettingsObject(
@@ -1767,6 +1956,582 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 }
             }
             return null;
+        }
+
+        private static string ResolveStagedOrPackageZedExtensionDir(string projectRoot)
+        {
+            if (!string.IsNullOrWhiteSpace(projectRoot))
+            {
+                string staged = Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir);
+                if (Directory.Exists(staged))
+                {
+                    return staged;
+                }
+            }
+
+            string pkgZedExt = MonocleWorkspaceSync.ResolveMonocleZedExtensionSourceDir(projectRoot);
+            return !string.IsNullOrEmpty(pkgZedExt) && Directory.Exists(pkgZedExt)
+                ? pkgZedExt
+                : (!string.IsNullOrWhiteSpace(projectRoot)
+                    ? Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir)
+                    : null);
+        }
+
+        private static void CopyFileIfBytesDiffer(string sourcePath, string destPath)
+        {
+            byte[] srcBytes = File.ReadAllBytes(sourcePath);
+            if (File.Exists(destPath))
+            {
+                var fi = new FileInfo(destPath);
+                if (fi.Length == srcBytes.LongLength)
+                {
+                    byte[] dstBytes = File.ReadAllBytes(destPath);
+                    if (srcBytes.AsSpan().SequenceEqual(dstBytes))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            File.WriteAllBytes(destPath, srcBytes);
+        }
+
+        private static Dictionary<string, string> ParseSimpleTomlScalars(
+            string tomlPath,
+            out List<string> authors,
+            out List<string> snippets)
+        {
+            var scalars = new Dictionary<string, string>(StringComparer.Ordinal);
+            authors = new List<string>();
+            snippets = new List<string>();
+            bool inSection = false;
+
+            foreach (string rawLine in File.ReadAllLines(tomlPath, Encoding.UTF8))
+            {
+                string line = rawLine.Trim();
+                if (string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                if (line.StartsWith("[", StringComparison.Ordinal))
+                {
+                    inSection = true;
+                    continue;
+                }
+
+                if (inSection) continue;
+
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+
+                string key = line.Substring(0, eq).Trim();
+                string val = line.Substring(eq + 1).Trim();
+
+                if (val.StartsWith("[", StringComparison.Ordinal) && val.EndsWith("]", StringComparison.Ordinal))
+                {
+                    List<string> targetList = key == "authors" ? authors : key == "snippets" ? snippets : null;
+                    if (targetList != null)
+                    {
+                        string inner = val.Substring(1, val.Length - 2);
+                        foreach (string item in inner.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            string cleaned = item.Trim().Trim('"', '\'').Trim();
+                            if (!string.IsNullOrEmpty(cleaned))
+                            {
+                                targetList.Add(cleaned);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                scalars[key] = val.Trim('"', '\'');
+            }
+
+            return scalars;
+        }
+
+        internal static string TryReadZedWasmApiVersion(string wasmPath)
+        {
+            try
+            {
+                if (!File.Exists(wasmPath)) return null;
+                byte[] bytes = File.ReadAllBytes(wasmPath);
+                byte[] marker = Encoding.ASCII.GetBytes("zed:api-version");
+                int idx = bytes.AsSpan().IndexOf(marker);
+                if (idx < 0 || idx + marker.Length + 6 > bytes.Length) return null;
+
+                int vOffset = idx + marker.Length;
+                int major = (bytes[vOffset] << 8) | bytes[vOffset + 1];
+                int minor = (bytes[vOffset + 2] << 8) | bytes[vOffset + 3];
+                int patch = (bytes[vOffset + 4] << 8) | bytes[vOffset + 5];
+                return $"{major}.{minor}.{patch}";
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool TryBuildZedExtensionWasmWithCargo(string sourceDir, string destWasmPath, out string error)
+        {
+            error = null;
+            string cargoBin = FindOnSystemPath(MonocleWorkspaceSync.IsWindows ? "cargo.exe" : "cargo");
+            string cargoToml = Path.Combine(sourceDir, "Cargo.toml");
+            if (string.IsNullOrEmpty(cargoBin) || !File.Exists(cargoToml))
+            {
+                error = "cargo not found on PATH";
+                return false;
+            }
+
+            string tempTargetDir = Path.Combine(Path.GetTempPath(), "monocle_zed_wasm_build");
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = cargoBin,
+                    Arguments = $"build --release --target wasm32-wasip2 --manifest-path \"{cargoToml}\" --target-dir \"{tempTargetDir}\"",
+                    WorkingDirectory = sourceDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using Process proc = Process.Start(psi);
+                if (proc == null || !proc.WaitForExit(120000) || proc.ExitCode != 0)
+                {
+                    error = proc == null ? "failed to start cargo" : proc.StandardError.ReadToEnd().Trim();
+                    return false;
+                }
+
+                string built = Path.Combine(tempTargetDir, "wasm32-wasip2", "release", "monocle_unity_zed.wasm");
+                if (!File.Exists(built))
+                {
+                    error = "compiled wasm32-wasip2 artifact not found";
+                    return false;
+                }
+
+                CopyFileIfBytesDiffer(built, destWasmPath);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        private static void UpsertZedExtensionIndexEntry(
+            string indexPath,
+            string extId,
+            string extName,
+            string extVersion,
+            long schemaVersion,
+            string extDescription,
+            string extRepository,
+            List<string> authors,
+            List<string> snippets,
+            string wasmApiVersion)
+        {
+            Dictionary<string, object> indexRoot = MonocleWorkspaceSync.LoadExistingJsonObject(indexPath);
+
+            if (!indexRoot.TryGetValue("extensions", out object extsObj) ||
+                extsObj is not Dictionary<string, object> extensions)
+            {
+                extensions = new Dictionary<string, object>();
+                indexRoot["extensions"] = extensions;
+            }
+
+            foreach (string topMapKey in new[] { "themes", "icon_themes", "languages" })
+            {
+                if (!indexRoot.TryGetValue(topMapKey, out object subObj) || subObj is not Dictionary<string, object>)
+                {
+                    indexRoot[topMapKey] = new Dictionary<string, object>();
+                }
+            }
+
+            var manifest = new Dictionary<string, object>
+            {
+                ["id"] = extId,
+                ["name"] = extName,
+                ["version"] = extVersion,
+                ["schema_version"] = schemaVersion,
+                ["description"] = extDescription,
+                ["repository"] = extRepository,
+                ["authors"] = authors.Cast<object>().ToList(),
+                ["lib"] = new Dictionary<string, object>
+                {
+                    ["kind"] = "Rust",
+                    ["version"] = wasmApiVersion
+                },
+                ["themes"] = new List<object>(),
+                ["icon_themes"] = new List<object>(),
+                ["languages"] = new List<object>(),
+                ["grammars"] = new Dictionary<string, object>(),
+                ["language_servers"] = new Dictionary<string, object>
+                {
+                    [MonocleZedLspId] = new Dictionary<string, object>
+                    {
+                        ["language"] = null,
+                        ["languages"] = new List<object> { "CSharp", "JSON" },
+                        ["language_ids"] = new Dictionary<string, object>(),
+                        ["code_action_kinds"] = null
+                    }
+                },
+                ["context_servers"] = new Dictionary<string, object>(),
+                ["slash_commands"] = new Dictionary<string, object>(),
+                ["snippets"] = snippets.Cast<object>().ToList(),
+                ["capabilities"] = new List<object>(),
+                ["debug_adapters"] = new Dictionary<string, object>(),
+                ["debug_locators"] = new Dictionary<string, object>()
+            };
+
+            extensions[extId] = new Dictionary<string, object>
+            {
+                ["manifest"] = manifest,
+                ["dev"] = false
+            };
+
+            string serialized = MonocleWorkspaceSync.MiniJson.Serialize(indexRoot, pretty: true) + "\n";
+            MonocleWorkspaceSync.WriteTextIfChanged(indexPath, serialized);
+        }
+
+        private static void ActivateMonocleLspInExistingZedSettings(string projectRoot, string userHomeOverride)
+        {
+            if (!MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out _, userHomeOverride)) return;
+
+            string projectSettingsPath = Path.Combine(projectRoot, ".zed", "settings.json");
+            if (File.Exists(projectSettingsPath))
+            {
+                Dictionary<string, object> settingsRoot = MonocleWorkspaceSync.LoadExistingJsonObject(projectSettingsPath);
+                EnableMonocleLspInSettingsDictionary(settingsRoot, includeProjectInitOptions: true);
+                MonocleWorkspaceSync.WriteTextIfChanged(
+                    projectSettingsPath,
+                    MonocleWorkspaceSync.MiniJson.Serialize(settingsRoot, pretty: true) + "\n");
+            }
+
+            string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(projectRoot);
+            string hubSettingsPath = Path.Combine(hubDir, ".zed", "settings.json");
+            if (File.Exists(hubSettingsPath))
+            {
+                Dictionary<string, object> hubSettings = MonocleWorkspaceSync.LoadExistingJsonObject(hubSettingsPath);
+                EnableMonocleLspInSettingsDictionary(hubSettings, includeProjectInitOptions: false);
+                MonocleWorkspaceSync.WriteTextIfChanged(
+                    hubSettingsPath,
+                    MonocleWorkspaceSync.MiniJson.Serialize(hubSettings, pretty: true) + "\n");
+            }
+        }
+
+        private static void EnableMonocleLspInSettingsDictionary(
+            Dictionary<string, object> settingsRoot,
+            bool includeProjectInitOptions)
+        {
+            if (!settingsRoot.TryGetValue("languages", out object langsObj) ||
+                langsObj is not Dictionary<string, object> languages)
+            {
+                languages = new Dictionary<string, object>();
+                settingsRoot["languages"] = languages;
+            }
+
+            if (!languages.TryGetValue("CSharp", out object csharpObj) ||
+                csharpObj is not Dictionary<string, object> csharpLang)
+            {
+                csharpLang = new Dictionary<string, object>();
+                languages["CSharp"] = csharpLang;
+            }
+
+            ConfigureLanguageServerList(
+                csharpLang,
+                primaryServer: "roslyn",
+                includeMonocleLsp: true,
+                disabledCompetingServers: new[] { "omnisharp", "csharp-ls" });
+            EnsureInlayHintsEnabled(csharpLang);
+
+            if (!languages.TryGetValue("JSON", out object jsonObj) ||
+                jsonObj is not Dictionary<string, object> jsonLang)
+            {
+                jsonLang = new Dictionary<string, object>();
+                languages["JSON"] = jsonLang;
+            }
+
+            ConfigureLanguageServerList(
+                jsonLang,
+                primaryServer: "json-language-server",
+                includeMonocleLsp: true);
+            EnsureInlayHintsEnabled(jsonLang);
+
+            if (includeProjectInitOptions)
+            {
+                if (!settingsRoot.TryGetValue("lsp", out object lspObj) ||
+                    lspObj is not Dictionary<string, object> lsp)
+                {
+                    lsp = new Dictionary<string, object>();
+                    settingsRoot["lsp"] = lsp;
+                }
+
+                if (!lsp.TryGetValue(MonocleZedLspId, out object mLspObj) ||
+                    mLspObj is not Dictionary<string, object> monocleLsp)
+                {
+                    monocleLsp = new Dictionary<string, object>();
+                    lsp[MonocleZedLspId] = monocleLsp;
+                }
+
+                if (!monocleLsp.TryGetValue("initialization_options", out object mInitObj) ||
+                    mInitObj is not Dictionary<string, object> mInitOpts)
+                {
+                    mInitOpts = new Dictionary<string, object>();
+                    monocleLsp["initialization_options"] = mInitOpts;
+                }
+
+                mInitOpts["unityProjectRoot"] = ".";
+            }
+        }
+
+        internal static bool SyncExternalEditableWorktreeZedFiles(
+            string projectRoot,
+            IEnumerable<MonocleMountedPackage> mountedPackages,
+            string mcpEntryRelativePath)
+        {
+            if (string.IsNullOrWhiteSpace(projectRoot)) return false;
+
+            string normProjectRoot = MonocleWorkspaceSync.NormalizePath(projectRoot);
+            var externalRoots = new HashSet<string>(MonocleWorkspaceSync.PathStringComparer);
+
+            if (mountedPackages != null)
+            {
+                foreach (MonocleMountedPackage pkg in mountedPackages)
+                {
+                    if (pkg == null || pkg.IsReadOnly || !pkg.IsExternalToProjectRoot) continue;
+                    if (string.IsNullOrWhiteSpace(pkg.ResolvedFullPath) || !Directory.Exists(pkg.ResolvedFullPath)) continue;
+                    string normPkg = MonocleWorkspaceSync.NormalizePath(pkg.ResolvedFullPath);
+                    if (!MonocleWorkspaceSync.IsSubPathOf(normPkg, normProjectRoot) &&
+                        !string.Equals(normPkg, normProjectRoot, MonocleWorkspaceSync.PathStringComparison))
+                    {
+                        externalRoots.Add(normPkg);
+                    }
+                }
+            }
+
+            // Also include any external writable Local UPM packages recorded in `Library/Monocle/upm-packages.json`
+            // even if listed in `excludedPackages` (for example `com.moritzwundke.monocle` itself when linked via `file:`
+            // and opened alongside the Unity project in Zed).
+            string upmIndexPath = Path.Combine(normProjectRoot, MonocleWorkspaceSync.UpmIndexRelativePath);
+            if (File.Exists(upmIndexPath))
+            {
+                try
+                {
+                    Dictionary<string, object> root = MonocleWorkspaceSync.LoadExistingJsonObject(upmIndexPath, backupOnParseError: false);
+                    if (root.TryGetValue("packages", out object pkgsObj) && pkgsObj is List<object> pkgs)
+                    {
+                        foreach (object item in pkgs)
+                        {
+                            if (item is not Dictionary<string, object> pkgDict) continue;
+                            bool isReadOnly = pkgDict.TryGetValue("isReadOnly", out object roObj) && roObj is bool rob && rob;
+                            if (isReadOnly) continue;
+
+                            string resolvedPath = pkgDict.TryGetValue("resolvedPath", out object rpObj) ? rpObj?.ToString() ?? string.Empty : string.Empty;
+                            if (string.IsNullOrWhiteSpace(resolvedPath) || !Directory.Exists(resolvedPath)) continue;
+
+                            string normPkg = MonocleWorkspaceSync.NormalizePath(resolvedPath);
+                            if (!MonocleWorkspaceSync.IsSubPathOf(normPkg, normProjectRoot) &&
+                                !string.Equals(normPkg, normProjectRoot, MonocleWorkspaceSync.PathStringComparison))
+                            {
+                                externalRoots.Add(normPkg);
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Best-effort UPM index read
+                }
+            }
+
+            bool anyChanged = false;
+            foreach (string extRoot in externalRoots)
+            {
+                try
+                {
+                    string extZedDir = Path.Combine(extRoot, ".zed");
+                    Directory.CreateDirectory(extZedDir);
+
+                    string extTasksPath = Path.Combine(extZedDir, "tasks.json");
+                    List<object> existingTasks = MonocleWorkspaceSync.LoadExistingJsonArray(extTasksPath);
+                    List<object> mergedTasks = MergeMonocleZedTasks(existingTasks, mcpEntryRelativePath, normProjectRoot);
+                    anyChanged |= MonocleWorkspaceSync.WriteTextIfChanged(
+                        extTasksPath,
+                        MonocleWorkspaceSync.MiniJson.Serialize(mergedTasks, pretty: true) + "\n");
+
+                    string extMarkerPath = Path.Combine(extZedDir, "monocle-project.json");
+                    var markerObj = new Dictionary<string, object>
+                    {
+                        ["projectRoot"] = normProjectRoot
+                    };
+                    anyChanged |= MonocleWorkspaceSync.WriteTextIfChanged(
+                        extMarkerPath,
+                        MonocleWorkspaceSync.MiniJson.Serialize(markerObj, pretty: true) + "\n");
+
+                    EnsureGitInfoExcludeForExternalZedWorktree(extRoot);
+                }
+                catch
+                {
+                    // Best-effort sync for external package directory
+                }
+            }
+
+            return anyChanged;
+        }
+
+        internal static void EnsureGitInfoExcludeForExternalZedWorktree(string externalPkgRoot)
+        {
+            if (string.IsNullOrWhiteSpace(externalPkgRoot)) return;
+
+            string current = MonocleWorkspaceSync.NormalizePath(externalPkgRoot);
+            string gitWorkTreeRoot = null;
+            var infoDirs = new List<string>();
+
+            while (!string.IsNullOrEmpty(current))
+            {
+                string dotGitPath = Path.Combine(current, ".git");
+                if (Directory.Exists(dotGitPath))
+                {
+                    gitWorkTreeRoot = current;
+                    infoDirs.Add(Path.Combine(dotGitPath, "info"));
+                    break;
+                }
+
+                if (File.Exists(dotGitPath))
+                {
+                    gitWorkTreeRoot = current;
+                    try
+                    {
+                        foreach (string rawLine in File.ReadAllLines(dotGitPath, Encoding.UTF8))
+                        {
+                            string line = rawLine.Trim();
+                            if (!line.StartsWith("gitdir:", StringComparison.OrdinalIgnoreCase)) continue;
+                            string rawGitDir = line.Substring("gitdir:".Length).Trim();
+                            if (string.IsNullOrEmpty(rawGitDir)) break;
+
+                            string resolvedGitDir = Path.IsPathRooted(rawGitDir)
+                                ? MonocleWorkspaceSync.NormalizePath(rawGitDir)
+                                : MonocleWorkspaceSync.NormalizePath(Path.GetFullPath(Path.Combine(current, rawGitDir)));
+
+                            infoDirs.Add(Path.Combine(resolvedGitDir, "info"));
+
+                            string commonDirFile = Path.Combine(resolvedGitDir, "commondir");
+                            if (File.Exists(commonDirFile))
+                            {
+                                string relCommon = File.ReadAllText(commonDirFile, Encoding.UTF8).Trim();
+                                if (!string.IsNullOrEmpty(relCommon))
+                                {
+                                    string resolvedCommon = Path.IsPathRooted(relCommon)
+                                        ? MonocleWorkspaceSync.NormalizePath(relCommon)
+                                        : MonocleWorkspaceSync.NormalizePath(Path.GetFullPath(Path.Combine(resolvedGitDir, relCommon)));
+                                    if (!string.Equals(resolvedCommon, resolvedGitDir, MonocleWorkspaceSync.PathStringComparison))
+                                    {
+                                        infoDirs.Add(Path.Combine(resolvedCommon, "info"));
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore unreadable .git pointer file
+                    }
+                    break;
+                }
+
+                string parent = Path.GetDirectoryName(current);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, MonocleWorkspaceSync.PathStringComparison))
+                {
+                    break;
+                }
+                current = parent;
+            }
+
+            if (string.IsNullOrEmpty(gitWorkTreeRoot) || infoDirs.Count == 0) return;
+
+            string relPrefix = string.Empty;
+            string normWorkTree = MonocleWorkspaceSync.NormalizePath(gitWorkTreeRoot).TrimEnd('/');
+            string normPkg = MonocleWorkspaceSync.NormalizePath(externalPkgRoot).TrimEnd('/');
+            if (normPkg.Length > normWorkTree.Length &&
+                normPkg.StartsWith(normWorkTree + "/", MonocleWorkspaceSync.PathStringComparison))
+            {
+                relPrefix = normPkg.Substring(normWorkTree.Length + 1) + "/";
+            }
+
+            string[] requiredPatterns =
+            {
+                $"/{relPrefix}.zed/tasks.json",
+                $"/{relPrefix}.zed/monocle-project.json"
+            };
+
+            const string beginMarker = "# BEGIN MONOCLE:ZED-WORKTREE";
+            const string endMarker = "# END MONOCLE:ZED-WORKTREE";
+
+            foreach (string infoDir in infoDirs)
+            {
+                try
+                {
+                    Directory.CreateDirectory(infoDir);
+                    string excludePath = Path.Combine(infoDir, "exclude");
+                    string existing = File.Exists(excludePath) ? File.ReadAllText(excludePath, Encoding.UTF8) : string.Empty;
+
+                    int bIdx = existing.IndexOf(beginMarker, StringComparison.Ordinal);
+                    int eIdx = bIdx >= 0 ? existing.IndexOf(endMarker, bIdx, StringComparison.Ordinal) : -1;
+
+                    var blockEntries = new List<string>();
+                    var seenEntries = new HashSet<string>(StringComparer.Ordinal);
+
+                    if (bIdx >= 0 && eIdx > bIdx)
+                    {
+                        string inner = existing.Substring(bIdx + beginMarker.Length, eIdx - (bIdx + beginMarker.Length));
+                        foreach (string raw in inner.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            string trimmed = raw.Trim();
+                            if (!string.IsNullOrEmpty(trimmed) && seenEntries.Add(trimmed))
+                            {
+                                blockEntries.Add(trimmed);
+                            }
+                        }
+                    }
+
+                    foreach (string pat in requiredPatterns)
+                    {
+                        if (seenEntries.Add(pat))
+                        {
+                            blockEntries.Add(pat);
+                        }
+                    }
+
+                    var blockSb = new StringBuilder();
+                    blockSb.Append(beginMarker).Append('\n');
+                    foreach (string entry in blockEntries)
+                    {
+                        blockSb.Append(entry).Append('\n');
+                    }
+                    blockSb.Append(endMarker);
+
+                    string updated;
+                    if (bIdx >= 0 && eIdx > bIdx)
+                    {
+                        int afterEnd = eIdx + endMarker.Length;
+                        updated = existing.Substring(0, bIdx) + blockSb + existing.Substring(afterEnd);
+                    }
+                    else
+                    {
+                        string prefix = existing.Length == 0
+                            ? string.Empty
+                            : (existing.EndsWith("\n", StringComparison.Ordinal) ? existing + "\n" : existing + "\n\n");
+                        updated = prefix + blockSb + "\n";
+                    }
+
+                    MonocleWorkspaceSync.WriteTextIfChanged(excludePath, updated);
+                }
+                catch
+                {
+                    // Best-effort .git/info/exclude update
+                }
+            }
         }
     }
 }

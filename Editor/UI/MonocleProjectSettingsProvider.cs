@@ -1648,20 +1648,31 @@ namespace MoritzWundke.Monocle.Editor
                 bool canSync = MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.WorkspaceSync);
                 bool canOpen = MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.MultiRootCliOpen);
                 bool canVsix = MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.VsixExtension);
+                bool canCompanionExt = canVsix || MonocleIdeRouter.HasCapability(MonocleIdeCapabilities.CompanionExtension);
+                bool isZedActive = string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase);
                 bool analyzersBusy = MonocleWorkspaceSync.IsAnalyzerInstallInProgress;
 
                 _btnHeroSync.SetEnabled(canSync);
                 _btnHeroOpenIde.SetEnabled(canOpen);
                 _btnHeroRegenCsproj.SetEnabled(snap.IsIdeEnabled);
-                _btnHeroInstallVsix.SetEnabled(canVsix);
-                _btnHeroInstallVsix.text = snap.ExtensionStatus == MonocleExtensionInstallStatus.UpdateAvailable
-                    ? $"Update Extension (v{snap.ShippedExtensionVersion})"
-                    : "Install / Update Extension (.vsix)";
+                _btnHeroInstallVsix.SetEnabled(canCompanionExt);
+                string extBtnText = isZedActive
+                    ? "Install / Update Zed Extension"
+                    : snap.ExtensionStatus == MonocleExtensionInstallStatus.UpdateAvailable
+                        ? $"Update Extension (v{snap.ShippedExtensionVersion})"
+                        : "Install / Update Extension (.vsix)";
+                _btnHeroInstallVsix.text = extBtnText;
 
                 _btnGridSync?.SetEnabled(canSync);
                 _btnGridOpenIde?.SetEnabled(canOpen);
                 _btnGridRegenCsproj?.SetEnabled(snap.IsIdeEnabled);
-                _btnGridInstallVsix?.SetEnabled(canVsix);
+                if (_btnGridInstallVsix != null)
+                {
+                    _btnGridInstallVsix.SetEnabled(canCompanionExt);
+                    _btnGridInstallVsix.text = isZedActive
+                        ? "Install / Update Zed Extension"
+                        : "Install / Update Extension (.vsix)";
+                }
                 _btnGridBroadcastVsix?.SetEnabled(canVsix);
                 if (_btnGridInstallAnalyzers != null)
                 {
@@ -1820,7 +1831,9 @@ namespace MoritzWundke.Monocle.Editor
                     var itemRow = new VisualElement();
                     itemRow.AddToClassList("monocle-pending-item");
 
-                    itemRow.Add(MonocleUiToolkitHelper.CreateStatusDot(pending.Severity));
+                    var dot = MonocleUiToolkitHelper.CreateStatusDot(pending.Severity);
+                    dot.style.marginTop = 4;
+                    itemRow.Add(dot);
 
                     var textCol = new VisualElement();
                     textCol.AddToClassList("monocle-component-main");
@@ -1831,15 +1844,19 @@ namespace MoritzWundke.Monocle.Editor
                     itemReason.AddToClassList("monocle-detail");
                     textCol.Add(itemTitle);
                     textCol.Add(itemReason);
-                    itemRow.Add(textCol);
 
                     bool busy = IsActionBusy(actionId);
-                    var actBtn = CreateSmallButton(
+                    var pendingActionsBox = new VisualElement();
+                    pendingActionsBox.AddToClassList("monocle-component-actions");
+                    var actBtn = CreateInlineButton(
                         busy ? "Working..." : pending.ButtonLabel,
                         pending.Reason,
                         () => ExecuteAction(actionId));
                     actBtn.SetEnabled(!busy);
-                    itemRow.Add(actBtn);
+                    pendingActionsBox.Add(actBtn);
+                    textCol.Add(pendingActionsBox);
+
+                    itemRow.Add(textCol);
 
                     callout.Add(itemRow);
                 }
@@ -1916,36 +1933,41 @@ namespace MoritzWundke.Monocle.Editor
                         mainCol.Add(detailLbl);
                     }
 
+                    bool hasPrimary = !string.IsNullOrEmpty(comp.PrimaryActionId) && !string.IsNullOrEmpty(comp.PrimaryActionLabel);
+                    bool hasSecondary = !string.IsNullOrEmpty(comp.SecondaryActionId) && !string.IsNullOrEmpty(comp.SecondaryActionLabel);
+                    if (hasPrimary || hasSecondary)
+                    {
+                        var actionsBox = new VisualElement();
+                        actionsBox.AddToClassList("monocle-component-actions");
+
+                        if (hasPrimary)
+                        {
+                            string priId = comp.PrimaryActionId;
+                            bool priBusy = IsActionBusy(priId);
+                            var priBtn = CreateInlineButton(
+                                priBusy ? "Working..." : comp.PrimaryActionLabel,
+                                comp.PrimaryActionLabel,
+                                () => ExecuteAction(priId));
+                            priBtn.SetEnabled(!priBusy);
+                            actionsBox.Add(priBtn);
+                        }
+
+                        if (hasSecondary)
+                        {
+                            string secId = comp.SecondaryActionId;
+                            bool secBusy = IsActionBusy(secId);
+                            var secBtn = CreateInlineButton(
+                                secBusy ? "Working..." : comp.SecondaryActionLabel,
+                                comp.SecondaryActionLabel,
+                                () => ExecuteAction(secId));
+                            secBtn.SetEnabled(!secBusy);
+                            actionsBox.Add(secBtn);
+                        }
+
+                        mainCol.Add(actionsBox);
+                    }
+
                     row.Add(mainCol);
-
-                    var actionsBox = new VisualElement();
-                    actionsBox.AddToClassList("monocle-row");
-
-                    if (!string.IsNullOrEmpty(comp.SecondaryActionId) && !string.IsNullOrEmpty(comp.SecondaryActionLabel))
-                    {
-                        string secId = comp.SecondaryActionId;
-                        bool secBusy = IsActionBusy(secId);
-                        var secBtn = CreateSmallButton(
-                            secBusy ? "Working..." : comp.SecondaryActionLabel,
-                            comp.SecondaryActionLabel,
-                            () => ExecuteAction(secId));
-                        secBtn.SetEnabled(!secBusy);
-                        actionsBox.Add(secBtn);
-                    }
-
-                    if (!string.IsNullOrEmpty(comp.PrimaryActionId) && !string.IsNullOrEmpty(comp.PrimaryActionLabel))
-                    {
-                        string priId = comp.PrimaryActionId;
-                        bool priBusy = IsActionBusy(priId);
-                        var priBtn = CreateSmallButton(
-                            priBusy ? "Working..." : comp.PrimaryActionLabel,
-                            comp.PrimaryActionLabel,
-                            () => ExecuteAction(priId));
-                        priBtn.SetEnabled(!priBusy);
-                        actionsBox.Add(priBtn);
-                    }
-
-                    row.Add(actionsBox);
                     _componentsListContainer.Add(row);
                 }
             }
@@ -2042,9 +2064,24 @@ namespace MoritzWundke.Monocle.Editor
                         break;
 
                     case MonocleProjectStateInspector.ActionInstallVsix:
-                        MonocleWorkspaceSync.InstallVsCodeExtensionMenu();
-                        RefreshState(forceReloadConfig: false);
-                        ShowFeedback($"Ran companion VSIX installer (v{_snapshot?.ShippedExtensionVersion}). Reload your IDE window to activate.", HelpBoxMessageType.Info);
+                    case MonocleProjectStateInspector.ActionInstallZedExtension:
+                        if (string.Equals(MonocleIdeRouter.CurrentBackend?.Id, "zed", StringComparison.OrdinalIgnoreCase))
+                        {
+                            MonocleIdeRouter.RequestExtensionInstall();
+                            bool ok = MonocleWorkspaceSync.IsMonocleZedExtensionInstalled(out string zedVer);
+                            RefreshState(forceReloadConfig: false);
+                            ShowFeedback(
+                                ok
+                                    ? $"Installed companion Zed extension 'monocle-unity' v{zedVer} and enabled monocle-unity-lsp in .zed/settings.json. Run 'zed: reload extensions' (or restart Zed) if Zed is already open."
+                                    : "Could not install Zed extension 'monocle-unity' automatically — check the Unity Console for details.",
+                                ok ? HelpBoxMessageType.Info : HelpBoxMessageType.Warning);
+                        }
+                        else
+                        {
+                            MonocleWorkspaceSync.InstallVsCodeExtensionMenu();
+                            RefreshState(forceReloadConfig: false);
+                            ShowFeedback($"Ran companion VSIX installer (v{_snapshot?.ShippedExtensionVersion}). Reload your IDE window to activate.", HelpBoxMessageType.Info);
+                        }
                         break;
 
                     case MonocleProjectStateInspector.ActionBroadcastVsix:
@@ -2054,12 +2091,10 @@ namespace MoritzWundke.Monocle.Editor
                         break;
 
                     case MonocleProjectStateInspector.ActionRevealZedExtension:
-                        MonocleWorkspaceSync.SyncZedSupportingBundles(projectRoot);
-                        MonocleIdeRouter.CurrentBackend?.InstallOrUpdateExtension(MonocleIdeRouter.CurrentTarget, projectRoot);
-                        string zedExtPath = Path.Combine(projectRoot, MonocleWorkspaceSync.ZedExtensionBundleRelativeDir);
+                        string zedExtPath = MonocleWorkspaceSync.RevealZedExtensionBundle(projectRoot);
                         RefreshState(forceReloadConfig: false);
                         ShowFeedback(
-                            $"Copied '{zedExtPath}' to clipboard and revealed in Finder/Explorer. In Zed, run 'zed: install dev extension' and select that folder, then click 'Sync Workspace Now'.",
+                            $"Copied '{zedExtPath}' to clipboard and revealed in Finder/Explorer.",
                             HelpBoxMessageType.Info);
                         break;
 
@@ -2228,6 +2263,17 @@ namespace MoritzWundke.Monocle.Editor
                     tooltip = tooltip
                 };
                 btn.AddToClassList("monocle-btn--small");
+                return btn;
+            }
+
+            private static Button CreateInlineButton(string text, string tooltip, Action onClick)
+            {
+                var btn = new Button(onClick)
+                {
+                    text = text,
+                    tooltip = tooltip
+                };
+                btn.AddToClassList("monocle-btn--inline");
                 return btn;
             }
 

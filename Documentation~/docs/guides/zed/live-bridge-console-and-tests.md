@@ -18,7 +18,7 @@ When your project is open in the Unity Editor, `MonocleBridgeServer` runs an aut
 
 As soon as **Zed** is selected in Unity External Tools, `ZedIdeBackend` non-destructively syncs **13 shell-safe `[Monocle]` tasks** into `<ProjectRoot>/.zed/tasks.json` (preserving any custom tasks you define).
 
-Press **`Option+Shift+T`** on macOS / **`Alt+Shift+T`** on Windows & Linux (or open the Command Palette → **`task: spawn`**, and **`Option+T`** / **`Alt+T`** → **`task: rerun`** to repeat the last task):
+Press **`Option+Shift+R`** on macOS / **`Alt+Shift+T`** on Windows & Linux to open Zed's **`Run`** modal (or open the Command Palette with **`Option+Shift+P`** / **`Ctrl+Shift+P`** → **`task: spawn`**, and run **`task: rerun`** to repeat the last task):
 
 | Zed Task Label | What It Does |
 | :--- | :--- |
@@ -32,9 +32,9 @@ Press **`Option+Shift+T`** on macOS / **`Alt+Shift+T`** on Windows & Linux (or o
 | **`[Monocle] Refresh & Compile Unity Editor`** | Triggers `AssetDatabase.Refresh()` + `.csproj`/`.slnx` regeneration in Unity and prints structured `CS####` compiler diagnostics. |
 | **`[Monocle] Show Unity Console Errors & Warnings`** | Prints recent Errors, Exceptions (e.g. `NullReferenceException: TargetArmor profile missing on BossTurret!`), and Warnings from Unity's 500-entry ring buffer with resolved `path:line` links across `Assets/` (`Assets/Scripts/Combat/BossTurretController.cs:47`) and virtual `Packages/<id>/...` UPM paths (`Packages/com.studio.gameplay/Runtime/CombatDirector.cs:84`)—`Cmd+Click` any path in Zed's task terminal to jump straight to the exact line! |
 | **`[Monocle] Find Scene & Prefab YAML Usages (Current Script)`** | Lists every `.unity` scene, `.prefab`, `.asset`, and `.controller` referencing the active C# script with full GameObject Hierarchy paths. |
-| **`[Monocle] List UPM Packages & Dependency Tree`** | Prints all installed UPM packages, versions, disk paths, read-only flags, and dependencies. |
-| **`[Monocle] Inspect .asmdef Assembly Graph`** | Audits all workspace `.asmdef` / `.asmref` assemblies for cycles, platform leaks, and missing UPM dependencies. |
-| **`[Monocle] Verify Unity Style Guide & .meta Pairing`** | Runs unified `MONOCLE001`–`MONOCLE005` topology/`.meta`/`rootNamespace`, optional Rigor CLI, and Unity compiler checks. |
+| **`[Monocle] List UPM Packages & Dependency Tree`** | Outputs structured JSON (`unity_list_upm_packages`) listing all installed UPM packages, versions, disk paths, read-only flags, and dependencies. |
+| **`[Monocle] Inspect .asmdef Assembly Graph`** | Outputs structured JSON (`unity_inspect_assemblies`) auditing all workspace `.asmdef` / `.asmref` assemblies for cycles, platform leaks, and missing UPM dependencies. |
+| **`[Monocle] Verify Unity Style Guide & .meta Pairing`** | Outputs structured JSON (`unity_verify_style`) running unified `MONOCLE001`–`MONOCLE005` topology/`.meta`/`rootNamespace`, optional Rigor CLI, and Unity compiler checks. |
 
 Zed executes tasks through your interactive shell (e.g. `/bin/zsh -i -c`), which normally glob-expands `[UPM]` or `(...)` in file paths and strips unescaped JSON quotes. `ZedIdeBackend` invokes `monocle-mcp.js` with pure shell-safe flags (`--from-zed-cursor`, `--from-zed-file`, `--test-mode`, `--action`, `--format human`) so `monocle-mcp.js` reads `ZED_FILE`, `ZED_SYMBOL`, and `ZED_ROW` directly from `process.env` without shell corruption.
 

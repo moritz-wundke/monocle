@@ -54,8 +54,8 @@ Monocle non-destructively merges `file_scan_exclusions` in `<ProjectRoot>/.zed/s
 
 To inspect resolved versions (including UPM upgrades such as `com.unity.inputsystem` `1.11.0 → 1.11.2`), package sources (`Local`, `Embedded`, `Registry`, `Git`, `BuiltIn`), `.asmdef` ownership, and dependency chains on demand:
 
-1. **Via Zed Task (`Option+Shift+T` / `Alt+Shift+T` or `Cmd+Shift+P` → `task: spawn`):**
-   Run **`[Monocle] List UPM Packages & Dependency Tree`**. Monocle prints all registered packages from `Library/Monocle/upm-packages.json` (automatically falling back to `Packages/manifest.json` + `packages-lock.json` if Unity has not opened yet).
+1. **Via Zed Task (`Option+Shift+R` / `Alt+Shift+T` or `Option+Shift+P` / `Ctrl+Shift+P` → `task: spawn`):**
+   Run **`[Monocle] List UPM Packages & Dependency Tree`**. Monocle outputs the full package list and dependency metadata (`unity_list_upm_packages`) as structured JSON from `Library/Monocle/upm-packages.json` (automatically falling back to `Packages/manifest.json` + `packages-lock.json` if Unity has not opened yet).
 2. **Via Zed Agent Panel (`Cmd+?` / `Ctrl+?`):**
    Ask the assistant using the pre-configured `monocle-unity` MCP server (`unity_list_upm_packages` tool or `monocle://project/upm-packages` resource).
 
@@ -85,6 +85,6 @@ Zed's current extension/LSP protocol does not emit an interceptable `willDeleteF
   ```
 
 ### 3. Auditing Missing, Orphaned, or Duplicate `.meta` Files
-If leftover `.meta` files accumulate from external shell commands or Git branch switches (such as `Assets/Scripts/Legacy/OldSpawner.cs.meta`, `Assets/Art/VFX/DeprecatedSmoke.mat.meta`, or `../../packages/com.studio.gameplay/Runtime/ObsoleteBuffs.meta`), run **`task: spawn`** (`Option+Shift+T` / `Alt+Shift+T`) → **`[Monocle] Verify Unity Style Guide & .meta Pairing`**. Monocle scans `Assets/` and every writable `Embedded` and `Local` package for:
+If leftover `.meta` files accumulate from external shell commands or Git branch switches (such as `Assets/Scripts/Legacy/OldSpawner.cs.meta`, `Assets/Art/VFX/DeprecatedSmoke.mat.meta`, or `../../packages/com.studio.gameplay/Runtime/ObsoleteBuffs.meta`), open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) → **`[Monocle] Verify Unity Style Guide & .meta Pairing`**. Monocle scans `Assets/` and every writable `Embedded` and `Local` package for:
 - **`MONOCLE002`:** Missing companion `.meta` files or orphaned `.meta` files whose asset no longer exists on disk.
 - **`MONOCLE003`:** Duplicate `guid:` collisions across two `.meta` files.

@@ -93,7 +93,7 @@ Monocle requires zero external binaries out of the box. When your team is ready 
 
 Run verification anytime in Zed in one of three ways:
 
-1. **Zed Task (`Option+Shift+T` / `Alt+Shift+T` → `task: spawn`):**
+1. **Zed Task (`Option+Shift+R` / `Alt+Shift+T` → `Run` / `task: spawn`):**
    Select **`[Monocle] Verify Unity Style Guide & .meta Pairing`**.
 2. **Zed Agent Panel (`Cmd+?` / `Ctrl+?`):**
    Ask the agent to run `unity_verify_style` before completing edits.

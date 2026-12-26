@@ -2,9 +2,10 @@
 .DS_Store
 Thumbs.db
 
-# Packaged VSIX & npm tarball artifacts
+# Packaged VSIX, Rust Wasm build cache & npm tarball artifacts
 *.vsix
 *.tgz
+ZedExtension~/target/
 
 # Docusaurus dependencies & build output
 Documentation~/node_modules/

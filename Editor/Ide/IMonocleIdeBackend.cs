@@ -27,7 +27,8 @@ namespace MoritzWundke.Monocle.Editor
         ClaimsExternalCodeEditor = 1 << 4,
         CustomSettingsGui = 1 << 5,
         MultiRootCliOpen = 1 << 6,
-        McpContextServer = 1 << 7
+        McpContextServer = 1 << 7,
+        CompanionExtension = 1 << 8
     }
 
     /// <summary>

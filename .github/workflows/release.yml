@@ -61,6 +61,22 @@ jobs:
                   f"Version mismatch: package.json ({version}) != VSCodeExtension~/package.json ({ext_version})"
               )
 
+          zed_toml = (root / "ZedExtension~" / "extension.toml").read_text(encoding="utf-8")
+          zed_ver_m = re.search(r'^version\s*=\s*"([^"]+)"', zed_toml, re.MULTILINE)
+          zed_ver = zed_ver_m.group(1) if zed_ver_m else ""
+          if version != zed_ver:
+              errors.append(
+                  f"Version mismatch: package.json ({version}) != ZedExtension~/extension.toml ({zed_ver})"
+              )
+
+          zed_wasm = root / "ZedExtension~" / "extension.wasm"
+          if not zed_wasm.is_file():
+              errors.append("Missing precompiled ZedExtension~/extension.wasm binary")
+          else:
+              wasm_head = zed_wasm.read_bytes()[:8].hex()
+              if wasm_head != "0061736d0d000100":
+                  errors.append(f"Invalid Wasm Component header in ZedExtension~/extension.wasm: {wasm_head}")
+
           ref = os.environ.get("GITHUB_REF", "")
           if ref.startswith("refs/tags/"):
               tag = ref[len("refs/tags/"):]
@@ -206,6 +222,10 @@ jobs:
               "package/VSCodeExtension~/schemas/asmdef.schema.json",
               "package/VSCodeExtension~/schemas/monocle-style.schema.json",
               "package/VSCodeExtension~/schemas/monocle-config.schema.json",
+              "package/ZedExtension~/extension.toml",
+              "package/ZedExtension~/extension.wasm",
+              "package/ZedExtension~/snippets/csharp.json",
+              "package/ZedExtension~/snippets/json.json",
           }
           missing = sorted(required - names)
           forbidden = sorted(
