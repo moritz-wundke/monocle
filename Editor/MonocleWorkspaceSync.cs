@@ -1744,9 +1744,9 @@ namespace MoritzWundke.Monocle.Editor
             if (!target.IsEmpty)
             {
                 string configuredCli = ResolveEditorCliFromAppPath(target.RawInstallationPath);
-                if (!string.IsNullOrEmpty(configuredCli) && triedBinaries.Add(configuredCli))
+                if (TryRegisterTriedEditorBinary(triedBinaries, configuredCli, out string resolvedConfiguredCli))
                 {
-                    if (TryRunCliInstall(configuredCli, vsixPath))
+                    if (TryRunCliInstall(resolvedConfiguredCli, vsixPath))
                     {
                         string displayLabel = !string.IsNullOrEmpty(target.NormalizedBinaryName)
                             ? target.NormalizedBinaryName
@@ -1783,15 +1783,9 @@ namespace MoritzWundke.Monocle.Editor
 
                 foreach (string bin in binaries)
                 {
-                    if (string.IsNullOrWhiteSpace(bin) || !triedBinaries.Add(bin)) continue;
-                    bool isRootedOrRelativePath =
-                        Path.IsPathRooted(bin) ||
-                        bin.IndexOf(Path.DirectorySeparatorChar) >= 0 ||
-                        bin.IndexOf(Path.AltDirectorySeparatorChar) >= 0;
+                    if (!TryRegisterTriedEditorBinary(triedBinaries, bin, out string resolvedBin)) continue;
 
-                    if (isRootedOrRelativePath && !File.Exists(bin)) continue;
-
-                    if (TryRunCliInstall(bin, vsixPath))
+                    if (TryRunCliInstall(resolvedBin, vsixPath))
                     {
                         installed.Add(label);
                         break;
@@ -2068,37 +2062,226 @@ namespace MoritzWundke.Monocle.Editor
             };
         }
 
+        internal static string ResolveEditorCliExecutablePath(string binary, string pathEnvOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(binary)) return null;
+            string trimmed = binary.Trim().Trim('"');
+            if (string.IsNullOrEmpty(trimmed)) return null;
+
+            bool hasDirSeparator =
+                Path.IsPathRooted(trimmed) ||
+                trimmed.IndexOf(Path.DirectorySeparatorChar) >= 0 ||
+                trimmed.IndexOf(Path.AltDirectorySeparatorChar) >= 0;
+
+            if (hasDirSeparator)
+            {
+                return File.Exists(trimmed) ? NormalizePath(trimmed) : null;
+            }
+
+            string pathEnv = pathEnvOverride ?? Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            bool hasExt = !string.IsNullOrEmpty(Path.GetExtension(trimmed));
+            string[] winExts = IsWindows && !hasExt
+                ? new[] { ".cmd", ".bat", ".exe", string.Empty }
+                : new[] { string.Empty };
+
+            foreach (string rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string dir = rawDir.Trim().Trim('"');
+                if (string.IsNullOrEmpty(dir)) continue;
+                foreach (string ext in winExts)
+                {
+                    try
+                    {
+                        string candidate = Path.Combine(dir, trimmed + ext);
+                        if (File.Exists(candidate))
+                        {
+                            return NormalizePath(candidate);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore malformed PATH entries
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        internal static bool TryRegisterTriedEditorBinary(
+            HashSet<string> triedBinaries,
+            string rawCandidate,
+            out string resolvedPath,
+            string pathEnvOverride = null)
+        {
+            resolvedPath = ResolveEditorCliExecutablePath(rawCandidate, pathEnvOverride);
+            if (string.IsNullOrEmpty(resolvedPath))
+            {
+                return false;
+            }
+
+            string physicalPath = MonocleWorktreeManager.ResolvePhysicalRealpath(resolvedPath);
+            if (triedBinaries.Contains(rawCandidate) ||
+                triedBinaries.Contains(resolvedPath) ||
+                (!string.IsNullOrEmpty(physicalPath) && triedBinaries.Contains(physicalPath)))
+            {
+                return false;
+            }
+
+            triedBinaries.Add(rawCandidate);
+            triedBinaries.Add(resolvedPath);
+            if (!string.IsNullOrEmpty(physicalPath))
+            {
+                triedBinaries.Add(physicalPath);
+            }
+
+            return true;
+        }
+
+        internal static bool RequiresRscodeNodeCliBootstrap(string binary, string resolvedPath)
+        {
+            static bool IsRscodeStem(string candidate)
+            {
+                if (string.IsNullOrWhiteSpace(candidate)) return false;
+                string stem = Path.GetFileNameWithoutExtension(candidate.Trim().Trim('"')).ToLowerInvariant();
+                return stem is "rscode" or "rscode-insiders" or "rscode - insiders";
+            }
+
+            string physicalPath = !string.IsNullOrEmpty(resolvedPath)
+                ? MonocleWorktreeManager.ResolvePhysicalRealpath(resolvedPath)
+                : null;
+
+            if (!IsRscodeStem(binary) && !IsRscodeStem(resolvedPath) && !IsRscodeStem(physicalPath))
+            {
+                return false;
+            }
+
+            string checkPath = !string.IsNullOrEmpty(resolvedPath) ? resolvedPath : binary.Trim().Trim('"');
+            string ext = Path.GetExtension(checkPath).ToLowerInvariant();
+            if (ext is ".cmd" or ".bat" or ".ps1" or ".sh")
+            {
+                return false;
+            }
+
+            string inspectFile = !string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath)
+                ? physicalPath
+                : checkPath;
+
+            if (!File.Exists(inspectFile))
+            {
+                return false;
+            }
+
+            try
+            {
+                byte[] header = new byte[4];
+                int read;
+                using (var fs = new FileStream(inspectFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    read = fs.Read(header, 0, header.Length);
+                }
+
+                // Windows PE executable ('MZ')
+                if (read >= 2 && header[0] == (byte)'M' && header[1] == (byte)'Z')
+                {
+                    return true;
+                }
+
+                if (read < 4)
+                {
+                    return false;
+                }
+
+                // Linux ELF executable (0x7F 'E' 'L' 'F')
+                if (header[0] == 0x7F && header[1] == (byte)'E' && header[2] == (byte)'L' && header[3] == (byte)'F')
+                {
+                    return true;
+                }
+
+                // macOS Mach-O (32/64-bit, big/little endian) and Universal/Fat binaries
+                uint magicBe = ((uint)header[0] << 24) | ((uint)header[1] << 16) | ((uint)header[2] << 8) | header[3];
+                return magicBe is
+                    0xFEEDFACEu or
+                    0xCEFAEDFEu or
+                    0xFEEDFACFu or
+                    0xCFFAEDFEu or
+                    0xCAFEBABEu or
+                    0xBEBAFECAu or
+                    0xCAFEBABFu or
+                    0xBFBAFECAu;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static ProcessStartInfo BuildEditorCliStartInfo(
+            string binary,
+            string arguments,
+            string workingDirectory,
+            bool redirectOutput,
+            string pathEnvOverride = null)
+        {
+            string resolvedPath = ResolveEditorCliExecutablePath(binary, pathEnvOverride) ?? binary.Trim().Trim('"');
+            bool useRscodeNodeCli = RequiresRscodeNodeCliBootstrap(binary, resolvedPath);
+
+            string effectiveArgs = useRscodeNodeCli
+                ? (string.IsNullOrWhiteSpace(arguments) ? "\"app/out/cli.js\"" : $"\"app/out/cli.js\" {arguments}")
+                : (arguments ?? string.Empty);
+
+            ProcessStartInfo psi;
+            if (IsWindows &&
+                (resolvedPath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                 resolvedPath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
+            {
+                // On Windows, .cmd/.bat launchers must run through cmd.exe when UseShellExecute is false
+                psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = string.IsNullOrWhiteSpace(effectiveArgs)
+                        ? $"/d /s /c \"\"{resolvedPath}\"\""
+                        : $"/d /s /c \"\"{resolvedPath}\" {effectiveArgs}\"",
+                    WorkingDirectory = !string.IsNullOrEmpty(workingDirectory) ? workingDirectory : string.Empty,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = redirectOutput,
+                    RedirectStandardError = redirectOutput,
+                    CreateNoWindow = true
+                };
+            }
+            else
+            {
+                psi = new ProcessStartInfo
+                {
+                    FileName = resolvedPath,
+                    Arguments = effectiveArgs,
+                    WorkingDirectory = !string.IsNullOrEmpty(workingDirectory) ? workingDirectory : string.Empty,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = redirectOutput,
+                    RedirectStandardError = redirectOutput,
+                    CreateNoWindow = true
+                };
+            }
+
+            if (useRscodeNodeCli)
+            {
+                psi.Environment["ELECTRON_RUN_AS_NODE"] = "1";
+            }
+
+            return psi;
+        }
+
         internal static bool TryLaunchDetachedProcess(string binary, string arguments, string workingDirectory)
         {
             if (string.IsNullOrWhiteSpace(binary)) return false;
 
             try
             {
-                ProcessStartInfo psi;
-                if (IsWindows &&
-                    (binary.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
-                     binary.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
-                {
-                    psi = new ProcessStartInfo
-                    {
-                        FileName = "cmd.exe",
-                        Arguments = $"/d /s /c \"\"{binary}\" {arguments}\"",
-                        WorkingDirectory = !string.IsNullOrEmpty(workingDirectory) ? workingDirectory : string.Empty,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                }
-                else
-                {
-                    psi = new ProcessStartInfo
-                    {
-                        FileName = binary,
-                        Arguments = arguments ?? string.Empty,
-                        WorkingDirectory = !string.IsNullOrEmpty(workingDirectory) ? workingDirectory : string.Empty,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                }
+                ProcessStartInfo psi = BuildEditorCliStartInfo(
+                    binary,
+                    arguments,
+                    workingDirectory,
+                    redirectOutput: false);
 
                 Process proc = Process.Start(psi);
                 return proc != null;
@@ -2113,37 +2296,18 @@ namespace MoritzWundke.Monocle.Editor
         {
             try
             {
-                ProcessStartInfo psi;
-                if (IsWindows &&
-                    (binary.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
-                     binary.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
-                {
-                    // On Windows, .cmd/.bat launchers must run through cmd.exe when UseShellExecute is false
-                    psi = new ProcessStartInfo
-                    {
-                        FileName = "cmd.exe",
-                        Arguments = $"/d /s /c \"\"{binary}\" --install-extension \"{vsixPath}\" --force\"",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true
-                    };
-                }
-                else
-                {
-                    psi = new ProcessStartInfo
-                    {
-                        FileName = binary,
-                        Arguments = $"--install-extension \"{vsixPath}\" --force",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true
-                    };
-                }
+                ProcessStartInfo psi = BuildEditorCliStartInfo(
+                    binary,
+                    $"--install-extension \"{vsixPath}\" --force",
+                    workingDirectory: null,
+                    redirectOutput: true);
 
                 using Process proc = Process.Start(psi);
                 if (proc == null) return false;
+                proc.OutputDataReceived += (_, _) => { };
+                proc.ErrorDataReceived += (_, _) => { };
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
                 if (!proc.WaitForExit(15000))
                 {
                     try { proc.Kill(); } catch { }

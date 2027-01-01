@@ -2170,7 +2170,14 @@ namespace MoritzWundke.Monocle.Editor
                         {
                             MonocleWorkspaceSync.InstallVsCodeExtensionMenu();
                             RefreshState(forceReloadConfig: false);
-                            ShowFeedback($"Ran companion VSIX installer (v{_snapshot?.ShippedExtensionVersion}). Reload your IDE window to activate.", HelpBoxMessageType.Info);
+                            bool vsixOk = _snapshot == null ||
+                                          _snapshot.ExtensionStatus == MonocleExtensionInstallStatus.InstalledUpToDate ||
+                                          _snapshot.ExtensionStatus == MonocleExtensionInstallStatus.Unverified;
+                            ShowFeedback(
+                                vsixOk
+                                    ? $"Installed companion extension 'monocle-vscode' v{_snapshot?.ShippedExtensionVersion}. Run 'Developer: Reload Window' in your editor to activate."
+                                    : $"Packaged companion VSIX (v{_snapshot?.ShippedExtensionVersion}), but automatic CLI install did not complete — check the Unity Console for details.",
+                                vsixOk ? HelpBoxMessageType.Info : HelpBoxMessageType.Warning);
                         }
                         break;
 
