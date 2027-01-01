@@ -15,7 +15,10 @@ const {
   computeProjectRootHash,
   inspectGitWorktreeState
 } = require('../src/worktree/worktreeUtils');
-const { runWorktreeInit } = require('../src/worktree/worktreeInit');
+const {
+  runWorktreeInit,
+  rewriteRootPrefixesInText
+} = require('../src/worktree/worktreeInit');
 const {
   isWslBashPath,
   resolveGitBashOnWindows,
@@ -419,8 +422,26 @@ test('Cloned Library/Monocle/bridge.json from Path A is fenced and unlinked in P
 });
 
 test('monocle-mcp.js --worktree-init sanitizes paths in < 200ms, locks shared file:../packages/core, activates MONOCLE001, and flags nested depth with exit code 2', async (t) => {
-  const tmp = makeTempDir(t);
+  // Resolve physical realpath on tmp so macOS and Linux both test identical physical prefix paths
+  // (e.g. `/.../Outpost` vs sibling `/.../Outpost-feat-ai` where `mainReal` is a string prefix of `linkedWt`)
+  const tmp = resolvePhysicalRealpath(makeTempDir(t));
   const mcpScript = path.resolve(__dirname, '..', 'monocle-mcp.js');
+
+  // Verify boundary-safe prefix rewriting never corrupts sibling worktree names on duplicate origins or re-runs
+  const sampleSiblingRewrite = rewriteRootPrefixesInText(
+    JSON.stringify({
+      mcp: '/tmp/work/Outpost/Library/Monocle/mcp/monocle-mcp.js',
+      alreadyTarget: '/tmp/work/Outpost-feat-ai/Library/Monocle/mcp/monocle-mcp.js',
+      rootOnly: '/tmp/work/Outpost'
+    }),
+    ['/tmp/work/Outpost', '/tmp/work/Outpost', '/tmp/work/Outpost/'],
+    '/tmp/work/Outpost-feat-ai'
+  );
+  assert.deepEqual(JSON.parse(sampleSiblingRewrite), {
+    mcp: '/tmp/work/Outpost-feat-ai/Library/Monocle/mcp/monocle-mcp.js',
+    alreadyTarget: '/tmp/work/Outpost-feat-ai/Library/Monocle/mcp/monocle-mcp.js',
+    rootOnly: '/tmp/work/Outpost-feat-ai'
+  });
 
   // Layout:
   //   <tmp>/packages/core   (external shared `file:../../packages/core` from Packages/manifest.json? Note: from <repo>/Packages, `../` is <repo>, `../../packages/core` is <tmp>/packages/core! Wait: let's also test `file:../../packages/core`!)
@@ -621,15 +642,34 @@ test('monocle-mcp.js --worktree-init sanitizes paths in < 200ms, locks shared fi
   assert.match(coreFolder.name, /\[SHARED-WT 🔒\]/);
   assert.equal(wsJson.settings['files.readonlyInclude']['../packages/core/**'], true);
   const uguiFolder = wsJson.folders.find((f) => f.name.includes('com.unity.ugui'));
-  assert.ok(!uguiFolder.path.includes(mainReal));
+  assert.equal(uguiFolder.path, 'Library/PackageCache/com.unity.ugui@2.0.0');
 
-  // .zed/settings.json, .mcp.json, and agent-context.md rewritten
+  // .zed/settings.json, .mcp.json, upm-packages.json, and agent-context.md rewritten without double-suffix corruption
   const zedText = fs.readFileSync(path.join(linkedWt, '.zed/settings.json'), 'utf8');
   assert.ok(!zedText.includes(path.join(mainReal, 'Library')));
-  assert.ok(JSON.parse(zedText).read_only_files.includes('../packages/core/**'));
+  assert.ok(!zedText.includes('Outpost-feat-ai-feat-ai'));
+  const zedParsed = JSON.parse(zedText);
+  assert.equal(
+    zedParsed.context_servers['monocle-unity'].args[0],
+    path.join(linkedWt, 'Library/Monocle/mcp/monocle-mcp.js')
+  );
+  assert.ok(zedParsed.read_only_files.includes('../packages/core/**'));
 
   const mcpText = fs.readFileSync(path.join(linkedWt, '.mcp.json'), 'utf8');
   assert.ok(!mcpText.includes(path.join(mainReal, 'Library')));
+  assert.ok(!mcpText.includes('Outpost-feat-ai-feat-ai'));
+  assert.equal(
+    JSON.parse(mcpText).mcpServers['monocle-unity'].args[0],
+    path.join(linkedWt, 'Library/Monocle/mcp/monocle-mcp.js')
+  );
+
+  // Re-running `--worktree-init` on an already-initialized sibling worktree must be 100% idempotent
+  const secondInit = runWorktreeInit(linkedWt);
+  assert.equal(secondInit.ok, true);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(linkedWt, '.mcp.json'), 'utf8')).mcpServers['monocle-unity'].args[0],
+    path.join(linkedWt, 'Library/Monocle/mcp/monocle-mcp.js')
+  );
 
   const agentCtxText = fs.readFileSync(
     path.join(linkedWt, 'Library/Monocle/agent-context.md'),

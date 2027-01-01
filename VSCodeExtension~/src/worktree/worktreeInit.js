@@ -6,6 +6,8 @@ const { execFileSync } = require('child_process');
 const {
   readJsonSafe,
   writeTextIfChanged,
+  IS_CASE_INSENSITIVE_FS,
+  toPathKey,
   normalizeFsPath,
   pathsEqual,
   isPathInside,
@@ -80,9 +82,22 @@ function isFileTrackedByGit(repoRoot, fileName) {
   }
 }
 
+function escapeRegExp(literal) {
+  return String(literal).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function replaceAtPathBoundary(text, needle, replacement) {
+  if (!text || !needle || needle === replacement) return text;
+  const flags = IS_CASE_INSENSITIVE_FS ? 'gi' : 'g';
+  const pattern = new RegExp(`${escapeRegExp(needle)}(?=$|[/\\\\"'\`\\r\\n])`, flags);
+  return text.replace(pattern, () => replacement);
+}
+
 /**
  * Replace all occurrences of stale `originRoots` prefixes with `targetRoot` inside a string
  * (handling native path separators, POSIX forward slashes, and JSON-escaped backslashes).
+ * Matches strictly on path/token boundaries so sibling worktree folders sharing `origin` as a string prefix
+ * (e.g. `/repos/Outpost` -> `/repos/Outpost-feat-ai`) are never double-rewritten across duplicate roots or re-runs.
  *
  * @param {string} rawText
  * @param {string[]} originRoots
@@ -90,28 +105,41 @@ function isFileTrackedByGit(repoRoot, fileName) {
  * @returns {string}
  */
 function rewriteRootPrefixesInText(rawText, originRoots, targetRoot) {
-  if (!rawText || typeof rawText !== 'string') return rawText;
-  let out = rawText;
-  const targetPosix = targetRoot.replace(/\\/g, '/');
-  const targetJsonEscaped = targetRoot.replace(/\\/g, '\\\\');
+  if (!rawText || typeof rawText !== 'string' || !Array.isArray(originRoots)) {
+    return rawText;
+  }
 
+  const seenKeys = new Set();
+  const uniqueOrigins = [];
   for (const rawOrigin of originRoots) {
-    if (!rawOrigin || pathsEqual(rawOrigin, targetRoot)) continue;
+    if (!rawOrigin || typeof rawOrigin !== 'string') continue;
     const cleanOrigin = rawOrigin.replace(/[\\/]+$/, '');
-    if (!cleanOrigin || cleanOrigin.length < 2) continue;
+    if (!cleanOrigin || cleanOrigin.length < 2 || pathsEqual(cleanOrigin, targetRoot)) {
+      continue;
+    }
+    const key = IS_CASE_INSENSITIVE_FS ? cleanOrigin.toLowerCase() : cleanOrigin;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    uniqueOrigins.push(cleanOrigin);
+  }
 
+  // Replace longer/more-specific origin paths first
+  uniqueOrigins.sort((a, b) => b.length - a.length);
+
+  let out = rawText;
+  const targetClean = String(targetRoot || '').replace(/[\\/]+$/, '');
+  const targetPosix = targetClean.replace(/\\/g, '/');
+  const targetJsonEscaped = targetClean.replace(/\\/g, '\\\\');
+
+  for (const cleanOrigin of uniqueOrigins) {
     const originPosix = cleanOrigin.replace(/\\/g, '/');
     const originWin = cleanOrigin.replace(/\//g, '\\');
     const originJsonEscaped = originWin.replace(/\\/g, '\\\\');
 
-    if (out.includes(originJsonEscaped)) {
-      out = out.split(originJsonEscaped).join(targetJsonEscaped);
-    }
-    if (out.includes(originPosix)) {
-      out = out.split(originPosix).join(targetPosix);
-    }
-    if (originWin !== originPosix && out.includes(originWin)) {
-      out = out.split(originWin).join(targetRoot);
+    out = replaceAtPathBoundary(out, originJsonEscaped, targetJsonEscaped);
+    out = replaceAtPathBoundary(out, originPosix, targetPosix);
+    if (originWin !== originPosix) {
+      out = replaceAtPathBoundary(out, originWin, targetClean);
     }
   }
   return out;
@@ -337,6 +365,7 @@ function sanitizeCodeWorkspaceFiles(
   }
 
   // Ensure root folder display name matches target worktree folder
+  const targetCache = normalizeFsPath(path.join(targetRoot, 'Library', 'PackageCache'));
   let hasDotRoot = false;
   for (const folder of wsObj.folders) {
     if (!folder || typeof folder !== 'object') continue;
@@ -344,8 +373,15 @@ function sanitizeCodeWorkspaceFiles(
       folder.name = `${targetFolderName} (Unity)`;
       hasDotRoot = true;
     } else if (typeof folder.path === 'string') {
-      // Rewrite any relative or absolute path pointing into mainWorktreePath/Library/PackageCache/...
-      const resolvedFolder = path.resolve(targetRoot, folder.path);
+      // Normalize any relative or absolute path pointing into targetRoot or mainWorktreePath Library/PackageCache/...
+      const resolvedFolder = normalizeFsPath(path.resolve(targetRoot, folder.path));
+      if (isPathInside(resolvedFolder, targetCache)) {
+        const suffix = path.relative(targetCache, resolvedFolder).replace(/\\/g, '/');
+        folder.path = suffix
+          ? `Library/PackageCache/${suffix}`
+          : 'Library/PackageCache';
+        continue;
+      }
       for (const origin of originRoots) {
         if (!origin || pathsEqual(origin, targetRoot)) continue;
         const originCache = normalizeFsPath(path.join(origin, 'Library', 'PackageCache'));
@@ -354,6 +390,7 @@ function sanitizeCodeWorkspaceFiles(
           folder.path = suffix
             ? `Library/PackageCache/${suffix}`
             : 'Library/PackageCache';
+          break;
         }
       }
     }
