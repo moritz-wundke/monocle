@@ -1,55 +1,61 @@
 ---
 id: multi-repo-git
-title: Multi-Repo Worktree Git Integration (Zed)
-description: Work across your Unity project, Embedded packages, and external Local monorepo packages using Zed's native per-worktree Git Panel, gutter diffs, and inline blame with zero duplicate folders.
-sidebar_label: Multi-Repo Git
+title: Multi-Repo Git & Parallel Worktrees (Zed)
+description: Work across your Unity project, Embedded packages, and external Local monorepo packages in Zed's Git Panel without duplicate folders, and orchestrate parallel Copy-on-Write Git worktrees (uwt) via Zed tasks.
+sidebar_label: Multi-Repo Git & Worktrees
 sidebar_position: 3
 ---
 
-# Multi-Repo Worktree Git Integration in Zed
+# Multi-Repo Git & Parallel Worktrees in Zed
 
-Modular Unity teams commonly store shared UPM packages (`"com.studio.gameplay": "file:../../packages/com.studio.gameplay"`) in separate Git repositories or parent monorepos (`studio-monorepo`) outside the Unity project folder. Monocle structures Zed's multi-root workspace so every editable repository gets first-class Git support without duplicate workspace folders.
+Modular Unity projects often store shared UPM packages (`"com.studio.gameplay": "file:../../packages/com.studio.gameplay"`) in external Git repositories or parent monorepos, or run parallel Copy-on-Write Git worktrees for concurrent tasks. Monocle configures Zed's multi-root workspace and `.zed/tasks.json` for both workflows.
 
 ![Zed Git Panel docked on the right showing Changes / History tabs, Tracked and Untracked files in com.studio.gameplay, and the Select a repository picker switching between ApexArena and com.studio.gameplay](/img/screenshots/zed-multi-repo-git.png)
 
 ---
 
-## How Monocle Mounts Multi-Repo Worktrees in Zed
+## Multi-Repo Worktree Layout in Zed
 
-When Unity opens or syncs your project in Zed mode (`ZedIdeBackend`), Monocle separates **editable external packages** from **cached read-only packages**:
+When Unity opens or syncs your project in Zed mode (`ZedIdeBackend`), Monocle separates editable repositories from cached read-only packages:
 
-1. **Main Unity Project Root (`ApexArena`):** Mounted as the primary Zed worktree—driving `.zed/settings.json`, `.zed/tasks.json`, `.zed/debug.json`, and your main Unity repository (plus any `Embedded` packages under `Packages/com.studio.ui`).
-2. **External Editable `Local` (`file:`) Packages (`com.studio.gameplay`):** Each writable `Local` UPM package located outside `<ProjectRoot>` (e.g. `/Users/dev/studio-monorepo/packages/com.studio.gameplay`) is passed as its **own top-level Zed worktree root** alongside `ApexArena`.
-   - Zed natively discovers enclosing `.git` directories (including parent monorepo roots like `/Users/dev/studio-monorepo`, Git submodules, and `git worktree` checkouts) for every top-level worktree.
-   - **Zero Duplicate Folders:** Because Monocle mounts only the specific UPM package directories (`studio-monorepo/packages/com.studio.gameplay`) rather than mounting the entire `studio-monorepo` root, sibling uninstalled packages in the monorepo never pollute Zed's File Finder (`Cmd+P`) or Roslyn diagnostics—and every package file appears once.
-3. **Symlinked `UPM Packages` Hub (Isolated from Git Clutter):** Read-only `Library/PackageCache` and `BuiltInPackages` directories live inside the external `UPM Packages` symlink/junction hub (outside any `.git` repository), keeping Zed's Git Panel clean and focused strictly on your editable repositories.
+1. **Main Unity Project Root (`ApexArena`):** Primary Zed worktree containing `.zed/settings.json`, `.zed/tasks.json`, `.zed/debug.json`, `Assets/`, and any `Embedded` packages (`Packages/com.studio.ui`).
+2. **External Editable `Local` (`file:`) Packages (`com.studio.gameplay`):** Each writable `Local` package outside `<ProjectRoot>` is mounted as its own top-level Zed worktree root.
+   - Zed discovers enclosing `.git` directories (including parent monorepos, submodules, and linked Git worktrees) automatically.
+   - Mounting only the specific UPM package folder (`studio-monorepo/packages/com.studio.gameplay`) rather than the entire `studio-monorepo` root keeps uninstalled sibling packages out of `Cmd+P` and Roslyn, with zero duplicate files.
+3. **Symlinked `UPM Packages` Hub:** Read-only `Library/PackageCache` and `BuiltInPackages` symlinks live in an external app-data hub outside any `.git` repository, keeping Zed's Git Panel focused on editable repositories.
 
----
+### Zed's Git Panel Across Repositories
 
-## Using Zed's Native Git Panel Across Repositories
+Open Zed's **Git Panel** (`Cmd+Shift+G` / `Ctrl+Shift+G`):
 
-Open Zed's **Git Panel** (`Cmd+Shift+G` on macOS / `Ctrl+Shift+G` on Windows & Linux, or `git panel: toggle focus` from the Command Palette via `Option+Shift+P` / `Ctrl+Shift+P`):
-
-- **Per-Worktree Repository Switcher (`Select a repository...`):** Click the repository name in the **`⑂ <repo> / <branch>`** bar above the commit message box in Zed's Git Panel to switch between `ApexArena` and external `Local` package repositories like `com.studio.gameplay` (`com.studio.gameplay / feat/combat`)—or let Zed follow whichever worktree owns the active editor tab.
-- **Stage, Diff, History & Commit Per Package:** Inspect **`Changes`** (`± View Diff` with per-file `+N −M` line counts across **`Tracked`** and **`Untracked`** groups) and **`History`**, toggle individual file checkboxes or **`Stage All`**, write or generate commit messages (`Commit Tracked` / `Commit`), and `Fetch` / `Pull` / `Push` directly from Zed's Git Panel.
-- **Live Gutter Diffs & Inline Git Blame Across Packages:**
-  - Modified, added, and deleted lines across `Assets/`, `Packages/com.studio.ui`, and external `com.studio.gameplay` files render live gutter bars with inline hunk diff previews and one-click hunk revert.
-  - Run **`git: blame`** (`Cmd+Shift+B` / `Alt+G B` depending on keymap) inside `CombatDirector.cs` or any project script to inspect inline commit authors, timestamps, and commit hover cards.
-- **Terminal at Any Package Root:** Right-click `com.studio.gameplay` in Zed's Project Panel and select **`Open in Terminal`** to run monorepo-level Git or CLI commands right from that directory.
+- **Repository Switcher:** Click **`⑂ <repo> / <branch>`** above the commit box to switch between `ApexArena` and external `Local` package repositories (`com.studio.gameplay / feat/combat`), or let Zed follow the active editor tab.
+- **Stage, Diff & Commit:** Review **`Changes`** and **`History`**, stage individual files or **`Stage All`**, commit, and `Fetch` / `Pull` / `Push` per repository.
+- **Gutter Diffs & Blame:** Gutter change bars and **`git: blame`** (`Cmd+Shift+B` / `Alt+G B`) work across `Assets/`, `Embedded` packages, and external `Local` worktrees.
+- **Local Repositories Without Remotes:** Set `"registerGitRepositoriesWithoutRemotes": true` in `ProjectSettings/Monocle.json` to include scratch `git init` package repositories without remotes in `Library/Monocle/upm-packages.json` and `agent-context.md`.
 
 ---
 
-## Authoritative Git Topology & Local-Only Repositories (`Monocle.json`)
+## Parallel Copy-on-Write Worktrees (`unity-worktree-cow` / `uwt`)
 
-During workspace sync, `MonocleWorkspaceSync` walks upward from every writable `Local` and `Embedded` package and records full Git topology metadata in `Library/Monocle/upm-packages.json` (schema v2) and `Library/Monocle/agent-context.md`:
+Monocle integrates [`unity-worktree-cow`](https://github.com/Unity-Technologies/unity-worktree-cow) (`uwt`) so you can spin up parallel Git worktrees with `Library/` block-cloned on Copy-on-Write filesystems (macOS APFS, Windows 11 ReFS Dev Drive, Linux `btrfs` / `XFS` / `ZFS`).
 
-- `gitRepoRoot` (e.g. `/Users/dev/studio-monorepo`) and `gitRepoRelativePath` (`packages/com.studio.gameplay`)
-- `gitHasRemote` — By default, Monocle skips recording scratch `git init` package repositories that have no configured Git remote (`origin`, etc.). To include local-only repositories without remotes in Monocle's exported Git topology, enable in **`ProjectSettings/Monocle.json`**:
-  ```json
-  {
-    "registerGitRepositories": true,
-    "registerGitRepositoriesWithoutRemotes": true
-  }
-  ```
+### Worktree Safety in Zed
 
-This ensures AI coding agents in **Zed's Agent Panel** (`monocle-unity` MCP) immediately know which packages share a parent monorepo vs. live inside your main Unity repository before staging changes or creating commits.
+- **Per-Worktree IPC Isolation (`bridge.json` v2):** `Library/Monocle/bridge.json` carries a canonical `projectRootHash` over resolved `realpath`. Zed tasks, `monocle-unity-lsp`, and `monocle-mcp.js` reject and unlink stale `bridge.json` files cloned from `.git/uwt/golden` so parallel worktrees never cross-talk with another worktree's Unity Editor.
+- **Headless `.zed/` & MCP Sanitizer (`--worktree-init`):** Rewrites cloned `.zed/settings.json`, `.zed/tasks.json`, `.zed/debug.json`, MCP configs, `upm-packages.json`, `agent-context.md`, and `.monocle/topology.json` paths for the new worktree in `< 200 ms` without opening Unity, and exits with code `2` if nested worktree paths break relative `file:../` UPM dependencies (`UWT004`).
+- **Shared External `file:` Package Write-Locks (`[SHARED-WT 🔒]`):** In linked worktrees, unbranched external `file:../` packages shared across worktrees are prefixed with `[SHARED-WT 🔒]`, added to Zed's `read_only_files`, and guarded by `MONOCLE001` during `unity_verify_style` when `worktrees.sharedLocalPackagesPolicy` is `"readonly"`.
+
+### `[Monocle] Worktrees:` Tasks in Zed
+
+Press **`Option+Shift+R`** / **`Alt+Shift+T`** (`task: spawn`) to run any of the 8 synced worktree tasks:
+
+| Zed Task Label | Behavior |
+| :--- | :--- |
+| **`[Monocle] Worktrees: Install unity-worktree-cow Skill`** | Installs `Unity-Technologies/unity-worktree-cow` into `.agents/skills/`, sets `*.sh text eol=lf` in `.gitattributes`, and wires Claude Code / Cursor hooks. |
+| **`[Monocle] Worktrees: Create CoW Worktree (uwt new)`** | Prompts for a branch, validates `UWT004` `file:` path depth, clones a sibling CoW worktree via `uwt new`, runs `--worktree-init`, and opens it in Zed. |
+| **`[Monocle] Worktrees: Switch / Open Worktree`** | Lists active Git and CoW worktrees and launches Zed on the chosen worktree. |
+| **`[Monocle] Worktrees: Remove CoW Worktree (uwt remove)`** | Checks that no Unity Editor holds `Temp/UnityLockfile` in the target worktree before running `uwt remove`. |
+| **`[Monocle] Worktrees: List Active Git & CoW Worktrees`** | Prints all linked worktrees, branches, CoW status, and live Unity Editor bridge status. |
+| **`[Monocle] Worktrees: Diagnose CoW & uwt Status (UWT001-004)`** | Checks `uwt` skill & Bash runtime (`UWT001`), CoW filesystem support (`UWT002`), golden snapshot drift (`UWT003`), and `file:` UPM relative path compatibility (`UWT004`). |
+| **`[Monocle] Worktrees: Refresh Golden Snapshot (uwt seed)`** | Coordinates a clean Unity shutdown (`prepareForExternalShutdown` + `Temp/UnityLockfile` wait), runs `uwt seed` into `.git/uwt/golden`, and reopens Unity if configured. |
+| **`[Monocle] Worktrees: Sanitize Current Worktree (--worktree-init)`** | Runs `monocle-mcp.js --worktree-init` on the current worktree to purge stale `bridge.json` files and rewrite cloned project paths. |

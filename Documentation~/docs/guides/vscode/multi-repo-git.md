@@ -1,77 +1,68 @@
 ---
 id: multi-repo-git
-title: Multi-Repo Git Integration (VS Code & VSIX)
-description: Connect external Local UPM packages and parent monorepos headlessly to Source Control with zero duplicate workspace folders and package-scoped Git actions in VS Code and VSIX editors.
-sidebar_label: Multi-Repo Git
+title: Multi-Repo Git & Parallel Worktrees (VS Code & VSIX)
+description: Connect external Local UPM package repositories without duplicate workspace folders, and orchestrate parallel Copy-on-Write Git worktrees (unity-worktree-cow / uwt) in VS Code and VSIX editors.
+sidebar_label: Multi-Repo Git & Worktrees
 sidebar_position: 3
 ---
 
-# Multi-Repo Git Integration
+# Multi-Repo Git & Parallel Worktrees
 
-Modular Unity teams commonly store shared UPM packages (`file:../../packages/com.studio.gameplay`) in separate Git repositories or parent monorepos outside the Unity project folder. Monocle connects all of those Git repositories cleanly to your VSIX editor's Source Control without duplicating workspace folders.
+Modular Unity projects often reference external `Local` UPM packages (`file:../../packages/com.studio.gameplay`) stored in separate Git repositories or parent monorepos, or run parallel Git worktrees for concurrent feature branches and AI agents. Monocle manages both workflows without duplicate workspace folders or cross-worktree Unity collisions.
 
 ![Headless Multi-Repo Git integration showing branch badges, monorepo vs package dirty counts, and Git actions](/img/screenshots/multi-repo-git.png)
 
 ---
 
-## Why Headless Git Registration Matters
+## Headless Multi-Repo Git Registration
 
-In a standard `.code-workspace`, your IDE's built-in Git extension only discovers repositories for folders mounted at the workspace root. If two `Local` UPM packages live inside subfolders of a shared monorepo (`studio-monorepo/packages/pkg-a` and `studio-monorepo/packages/pkg-b`), traditional workspace generators mount `[UPM-Git] studio-monorepo` as an extra workspace folder—causing **every file in those packages to appear twice** in Explorer, Quick Open, and search results.
+In a standard `.code-workspace`, the built-in Git extension only discovers `.git` roots mounted directly as workspace folders. When multiple `Local` packages live inside subfolders of a parent monorepo (`studio-monorepo/packages/pkg-a` and `pkg-b`), mounting `studio-monorepo` as an extra workspace folder causes every package file to appear twice in Explorer, Quick Open, and search.
 
-Monocle solves this completely:
+Monocle avoids duplicate folders:
 
-1. **Unity Git Root Discovery (`MonocleWorkspaceSync`):** Walks upward from every writable `Local` and `Embedded` package to find its enclosing `.git` directory or Git worktree/submodule file (`gitRepoRoot` + `gitRepoRelativePath`), recording whether a remote is configured (`gitHasRemote`).
-2. **Headless `vscode.git` Registration (`GitBridge`):** Calls the built-in `vscode.git` API (`openRepository`) headlessly in the background and sets `"git.openRepositoryInParentFolders": "always"` in `.code-workspace`.
-3. **Zero Duplicate Folders:** Each package appears **once** in your workspace while full Git blame, gutter diffs, branch switching, and Source Control staging work out of the box.
+1. **Git Root Discovery (`MonocleWorkspaceSync`):** Walks upward from each writable `Local` and `Embedded` package to locate its enclosing `.git` directory, worktree, or submodule (`gitRepoRoot` + `gitRepoRelativePath`) and checks whether a remote is configured (`gitHasRemote`).
+2. **Headless `vscode.git` Registration:** Opens parent repositories via the `vscode.git` API (`openRepository`) and sets `"git.openRepositoryInParentFolders": "always"` in `.code-workspace`.
+3. **Single-Copy Workspace:** Each package is mounted once while Git blame, gutter diffs, branch switching, and Source Control staging remain active.
 
----
+### Branch Badges & Package-Scoped Git Actions
 
-## Live Branch Badges & Monorepo-Aware Hover Cards
+Editable Git-backed packages in **UPM Packages / Unity Explorer** show `⎇ <branch>`, ahead/behind counters (`↑1 ↓2`), file status badges (`M`, `U`), and hover details comparing package-scoped dirty counts against total monorepo changes (for example `2 modified/staged (5 total across monorepo)`).
 
-In the **UPM Packages / Unity Explorer** view, every editable package backed by a Git repository displays live status directly on the package row:
+Right-click a Git-backed editable package (or click its inline **Source Control** icon):
 
-- **Inline Branch & Sync Status:** Shows `⎇ <branch>` plus ahead/behind commit counters (`↑1 ↓2`) whenever your local branch diverges from upstream.
-- **Package-Scoped Dirty Counts & File Badges:** Modified (`M`) and untracked (`U`) badges highlight changed files inside the package, even when multiple packages share a single monorepo.
-- **Rich Hover Breakdown:** Hover any editable package node to inspect:
-  - Active Git branch (and whether the repository is local-only without a remote)
-  - **Package-scoped modified/staged file count** alongside total monorepo changes—for example: `2 modified/staged (5 total across monorepo)`
-  - Resolved Git repository root path (noting `*(parent monorepo)*` when applicable)
-
----
-
-## Package-Scoped Git Actions
-
-Right-click any Git-backed editable package in **UPM Packages** (or click the inline **Source Control** icon on the package row) to run Git operations without leaving the tree:
-
-| Context Menu Action | What It Does |
+| Action | Behavior |
 | :--- | :--- |
-| **Git: Show in Source Control** | Focuses your IDE's native Source Control sidebar for the repository. |
-| **Git: Stage Package Changes** | Stages **only** modified/untracked files belonging to *this specific UPM package's folder*—leaving sibling packages in the same monorepo untouched. |
-| **Git: Unstage Package Changes** | Unstages **only** staged changes inside *this specific UPM package's folder*. |
-| **Git: Checkout Branch...** | Opens a branch QuickPick for the package's enclosing Git repository and checks out the selected branch. |
-| **Git: Pull Repository** | Runs `git pull` on the enclosing repository *(shown when a Git remote is configured)*. |
-| **Git: Push Repository** | Runs `git push` on the enclosing repository *(shown when a Git remote is configured)*. |
-| **Git: Open Terminal at Repository Root** | Opens an integrated terminal `cd`'d directly to the enclosing `gitRepoRoot` (ideal for monorepo-level Git or CLI commands). |
+| **Git: Show in Source Control** | Focuses the Source Control panel for the package's repository. |
+| **Git: Stage / Unstage Package Changes** | Stages or unstages changes strictly inside that package's directory, leaving sibling monorepo packages untouched. |
+| **Git: Checkout Branch...** | Switches branches on the enclosing repository. |
+| **Git: Pull / Push Repository** | Runs `git pull` or `git push` when a remote is configured. |
+| **Git: Open Terminal at Repository Root** | Opens a terminal at `gitRepoRoot`. |
+
+### Including Local Repositories Without Remotes
+
+By default, Monocle skips opening writable package Git repositories that have no configured remote (`origin`, etc.). To include local-only repositories, set `"registerGitRepositoriesWithoutRemotes": true` in `ProjectSettings/Monocle.json` (or `"monocle.registerGitRepositoriesWithoutRemotes": true` in IDE settings).
 
 ---
 
-## Filtering Local-Only Repositories Without Remotes
+## Parallel Copy-on-Write Worktrees (`unity-worktree-cow` / `uwt`)
 
-By default, Monocle skips opening writable package Git repositories that have **no configured Git remote** (`origin`, etc.) so temporary local `git init` scratch folders don't clutter your Source Control panel.
+Monocle integrates [`unity-worktree-cow`](https://github.com/Unity-Technologies/unity-worktree-cow) (`uwt`) so you can create parallel Git worktrees with `Library/` block-cloned on Copy-on-Write filesystems (macOS APFS, Windows 11 ReFS Dev Drive, Linux `btrfs` / `XFS` / `ZFS`) without waiting for a full Unity reimport.
 
-If you develop local-only Git repositories without remotes and want them registered in Source Control automatically, enable:
+### What Monocle Handles Automatically in Linked Worktrees
 
-- In Unity's **`ProjectSettings/Monocle.json`**:
-  ```json
-  {
-    "registerGitRepositories": true,
-    "registerGitRepositoriesWithoutRemotes": true
-  }
-  ```
-- Or in your IDE settings:
-  ```json
-  {
-    "monocle.registerGitRepositories": true,
-    "monocle.registerGitRepositoriesWithoutRemotes": true
-  }
-  ```
+- **Per-Worktree IPC Isolation (`bridge.json` v2):** Stamps `Library/Monocle/bridge.json` with a canonical `projectRootHash` (16-char SHA-256 over resolved `realpath`). Cloned `bridge.json` files from a golden `Library/` snapshot are detected and unlinked so an IDE or MCP client in worktree B never connects to Unity running in worktree A.
+- **Fast Headless Worktree Sanitizer (`--worktree-init`):** Rewrites cloned `.code-workspace`, `.zed/*`, MCP configs, `upm-packages.json`, `agent-context.md`, and `.monocle/topology.json` paths for the new worktree in `< 200 ms` without booting Unity, while leaving `Library/ArtifactDB` and `ShaderCache` untouched. Exits with code `2` if a nested worktree path (such as `.worktrees/feat`) breaks relative `file:../` UPM dependencies (`UWT004`).
+- **Shared External `file:` Package Write-Locks (`[SHARED-WT 🔒]`):** External `file:../` packages outside the repository are shared on disk across linked worktrees. When `worktrees.sharedLocalPackagesPolicy` is `"readonly"` (default), linked worktrees mount those folders as `[SHARED-WT 🔒]`, lock them via `files.readonlyInclude`, and flag edits as `MONOCLE001` during `unity_verify_style`.
+- **Worktree Status Bar Pill:** When working in a linked worktree or `uwt`-enabled repo, the status bar displays `WT: <branch> [CoW]` with golden snapshot drift status and cached `uwt measure` disk savings.
+- **Cursor & Claude Code Hooks:** When `uwt` is detected and `worktrees.autoConfigureAgentHooks` is `true`, Monocle generates `.monocle/hooks/worktree-setup.sh` and `.monocle/hooks/claude-worktree-create.sh` and wires `.cursor/worktrees.json` and `.claude/settings.json` (`WorktreeCreate`) non-destructively.
+
+### Worktree Commands in VS Code & VSIX Editors
+
+| Command | Purpose |
+| :--- | :--- |
+| **`Monocle: Install unity-worktree-cow (uwt) Skill`** | Installs `Unity-Technologies/unity-worktree-cow` into `.agents/skills/`, configures `*.sh text eol=lf` in `.gitattributes`, and wires agent worktree hooks. |
+| **`Monocle: Refresh Worktree Golden Snapshot (uwt seed)`** | Coordinates a clean Unity shutdown (`prepareForExternalShutdown` scene-save prompt + `Temp/UnityLockfile` wait), runs `uwt seed` into `.git/uwt/golden`, records `.git/uwt/monocle-golden-meta.json`, and optionally reopens Unity. |
+| **`Monocle: Create CoW Worktree (uwt new)`** | Checks `UWT004` relative `file:` UPM depth compatibility, clones a sibling CoW worktree via `uwt new`, runs `--worktree-init`, and opens the new `.code-workspace`. |
+| **`Monocle: Switch / Open Worktree...`** | Lists active Git and CoW worktrees (with live Unity Editor PID/status badges) and opens the selected worktree. |
+| **`Monocle: Remove CoW Worktree`** | Verifies no Unity Editor holds `Temp/UnityLockfile` in the target worktree before removing it via `uwt remove`. |
+| **`Monocle: Diagnose AI Agents & Worktrees`** | Runs `UWT001`–`UWT004` checks (skill/Bash runtime, CoW filesystem support, golden snapshot drift, and `file:` UPM path depth). |

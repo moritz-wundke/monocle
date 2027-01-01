@@ -1,7 +1,7 @@
 ---
 id: supported-ides
 title: Supported IDEs, Feature Matrix & Setup
-description: Supported code editors (VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium, Zed, and the Neovim plugin sample), compact feature matrix, and tabbed setup guides for each IDE.
+description: Supported code editors (VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium, Zed, and the Neovim plugin sample), feature matrix, and setup guides for each IDE.
 sidebar_label: Supported IDEs & Setup
 sidebar_position: 3
 ---
@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 # Supported IDEs, Feature Matrix & Setup
 
-Monocle adapts automatically to whichever **External Script Editor** you select in Unity (**Edit > Preferences > External Tools**, or **Unity > Settings > External Tools** on macOS)—giving you full `.vsix` UI parity in **VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, and VSCodium** (**[VS Code & VSIX Guides →](/docs/guides/vscode)**), native `.zed/`, `monocle-unity-lsp` & multi-root worktrees in **Zed** (**[Zed Guides →](/docs/guides/zed)**), and an importable **Neovim / Neovide** plugin sample (**[Custom IDE Plugins →](./guides/multi-ide-and-plugins.md)**).
+Monocle routes from Unity's **External Script Editor** setting (**Edit > Preferences > External Tools**, or **Unity > Settings > External Tools** on macOS) across **VS Code and VSIX forks** (**[Guides →](/docs/guides/vscode)**), **Zed** (**[Guides →](/docs/guides/zed)**), and custom `IMonocleIdeBackend` plugins such as the included **Neovim** sample (**[Custom Plugins →](./guides/multi-ide-and-plugins.md)**).
 
 ---
 
@@ -26,37 +26,35 @@ Monocle adapts automatically to whichever **External Script Editor** you select 
 | **Multi-Root UPM Workspace** | ✅ `.code-workspace` | ✅ `UPM Packages` Hub | ✅ `.nvim.lua` paths |
 | **UPM Explorer, Search & Lifecycle** | ✅ Sidebar & QuickPick | ⚡ Task + MCP | ⚡ `:UnityPackages` |
 | **`.meta` Hiding & Safe Moves** | ✅ Live Rename Hooks | ⚙️ Excludes + `monocle-unity` LSP | ⚡ Excludes + MCP |
-| **Multi-Repo Git** | ✅ Headless SCM | ✅ Per-Worktree | ⚙️ Git Plugins |
+| **Multi-Repo Git & CoW Worktrees (`uwt`)** | ✅ Headless SCM + Commands | ✅ Per-Worktree + 8 Tasks | ⚙️ Git Plugins + CLI |
 | **Scaffolding & `.asmdef` Hints** | ✅ Menus & Inlay Hints | ⚙️ Schemas + `monocle-unity` LSP | ⚡ MCP / CLI |
-| **Live Refresh, Play, Console & Tests** | ✅ Toolbar, Panel & Gutter | ✅ 13 Tasks + `monocle-unity` LSP | ⚡ `:Unity*` & RPC |
+| **Live Refresh, Play, Console & Tests** | ✅ Toolbar, Panel & Gutter | ✅ Tasks + `monocle-unity` LSP | ⚡ `:Unity*` & RPC |
 | **YAML Asset Usages & C# Helpers** | ✅ CodeLens & Fixes | ⚙️ `monocle-unity` LSP + Tasks | ⚡ MCP / CLI |
 | **Roslyn C#, `UNT*` & Style Rules** | ✅ Full Roslyn | ✅ `roslyn` LSP | ✅ `roslyn.nvim` |
 | **Unity Debugging (`F5`) & MCP** | ✅ Auto Attach & MCP | ✅ DAP & MCP | ⚙️ `nvim-dap` & MCP |
 
 </div>
 
-¹ **VSIX Editors** include **VS Code**, **RSCode**, **Antigravity**, **Cursor**, **Windsurf**, **GrokCode**, **VSCodium**, and other VSIX forks (`^1.85.0`).
+¹ **VSIX Editors** include **VS Code**, **RSCode**, **Antigravity**, **Cursor**, **Windsurf**, **GrokCode**, **VSCodium**, and other VSIX editors (`^1.85.0`).
 
 :::note Rider, Visual Studio & Terminal AI Agents
-- **Dormant Mode:** Selecting **Rider**, **Visual Studio**, or Unity's internal opener pauses Monocle cleanly without modifying or deleting your `.code-workspace`, `.zed/`, or `.nvim.lua` files.
-- **Standalone CLI Agents (Claude Code, Codex):** Monocle automatically syncs project-root `.mcp.json`, `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `.agents/skills/`, `Library/Monocle/agent-context.md`, and `.monocle/topology.json`.
+- **Dormant Mode:** Selecting **Rider**, **Visual Studio**, or Unity's internal opener pauses Monocle without altering existing `.code-workspace`, `.zed/`, or `.nvim.lua` files.
+- **CLI Agents (Claude Code, Codex):** Monocle syncs `.mcp.json`, `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `.agents/skills/`, `Library/Monocle/agent-context.md`, `.monocle/topology.json`, and optional `WorktreeCreate` hooks.
 :::
 
 ---
 
-## Shared Unity Setup (Once per Project)
+## Shared Unity Setup
 
 1. **Install `com.moritzwundke.monocle`:** Add via OpenUPM (`openupm add com.moritzwundke.monocle`) or Git URL (see **[Installation](./installation.md)**).
 2. **Configure `Edit > Preferences > External Tools`:**
-   - Ensure **`Visual Studio Editor`** (`com.unity.ide.visualstudio` `2.0.22+`) is installed (remove deprecated `com.unity.ide.vscode` if present).
-   - Pick your IDE under **External Script Editor**, check **Embedded packages** + **Local packages** under **Generate .csproj files for**, and click **Regenerate project files**.
-3. *(Optional)* Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers** for `UNT0001`–`UNT0039` diagnostics in every Roslyn editor.
+   - Ensure **`Visual Studio Editor`** (`com.unity.ide.visualstudio` `2.0.22+`) is installed and remove deprecated `com.unity.ide.vscode` if present.
+   - Select your IDE under **External Script Editor**, check **Embedded packages** and **Local packages** under **Generate .csproj files for**, and click **Regenerate project files**.
+3. *(Optional)* Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers** for `UNT0001`–`UNT0039` diagnostics.
 
 ---
 
-## Per-IDE Stack & Setup
-
-Select your editor below to view its recommended extensions, debugger config, MCP wiring, and setup steps:
+## Per-IDE Setup
 
 <div className="monocle-ide-tabs">
 <Tabs groupId="monocle-ide" queryString>
@@ -64,29 +62,29 @@ Select your editor below to view its recommended extensions, debugger config, MC
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | One-click `Assets > Monocle > Install or Update IDE Extension` (`code`) |
+| **Monocle Install** | `Assets > Monocle > Install or Update IDE Extension` (`code`) |
 | **C# Extension** | **C# Dev Kit** (`ms-dotnettools.csdevkit`) or **DotRush** (`nromanov.dotrush`) |
 | **Unity Debugger** | **Unity** (`visualstudiotoolsforunity.vstuc`) or **DotRush** (`unity`) |
-| **MCP & AI Rules** | Auto-wired `.vscode/mcp.json`, `.github/copilot-instructions.md` & `AGENTS.md` |
-| **Feature Guides** | **[Browse All VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
+| **MCP & AI Rules** | `.vscode/mcp.json`, `.github/copilot-instructions.md` & `AGENTS.md` |
+| **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `code --install-extension Temp/monocle-vscode-0.8.0.vsix --force`), then run **`Developer: Reload Window`**.
-2. **Install C# & Debugger:** Install **[C# Dev Kit](https://marketplace.visualstudio.com/items?itemName=ms-dotnettools.csdevkit)** + **[Unity](https://marketplace.visualstudio.com/items?itemName=VisualStudioToolsForUnity.vstuc)** from the VS Code Marketplace *(or **DotRush** for a lightweight open-source alternative)*. Press **`F5`** or click any gutter **Debug Test** icon to attach immediately.
-3. **AI & MCP:** Requires Node.js `18+` on `PATH`; GitHub Copilot Agent Mode picks up `.vscode/mcp.json` automatically.
+1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `code --install-extension Temp/monocle-vscode-<version>.vsix --force`), then run **`Developer: Reload Window`**.
+2. **Install C# & Debugger:** Install **[C# Dev Kit](https://marketplace.visualstudio.com/items?itemName=ms-dotnettools.csdevkit)** + **[Unity](https://marketplace.visualstudio.com/items?itemName=VisualStudioToolsForUnity.vstuc)** from the VS Code Marketplace (or **DotRush**). Press **`F5`** or click a gutter **Debug Test** icon to attach.
+3. **AI & MCP:** Requires Node.js `18+` on `PATH`; GitHub Copilot Agent Mode reads `.vscode/mcp.json` automatically.
 
 </TabItem>
 <TabItem value="rscode" label="RSCode">
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | Auto-discovered in Unity External Tools + one-click `.vsix` install (`rscode`) |
+| **Monocle Install** | Auto-discovered in External Tools + `.vsix` install (`rscode`) |
 | **C# Extension** | **DotRush** (`nromanov.dotrush` via Open VSX) |
-| **Unity Debugger** | **DotRush** (`"type": "unity"` auto-injected at `.code-workspace` root) |
-| **MCP & AI Rules** | Auto-wired `.vscode/mcp.json`, `.mcp.json`, `AGENTS.md` & `.agents/skills/` |
-| **Feature Guides** | **[Browse All VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
+| **Unity Debugger** | **DotRush** (`"type": "unity"` auto-injected in `.code-workspace`) |
+| **MCP & AI Rules** | `.vscode/mcp.json`, `.mcp.json`, `AGENTS.md` & `.agents/skills/` |
+| **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Select & Install:** Pick **RSCode** under **Edit > Preferences > External Tools** in Unity, run **Assets > Monocle > Install or Update IDE Extension** (or `rscode --install-extension Temp/monocle-vscode-0.8.0.vsix --force`), and reload RSCode.
-2. **Install Open VSX C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** in RSCode. Monocle runs unmodified on RSCode's Bun extension host with 100% UI parity, injects `"type": "unity"` automatically for **`F5`** and **Debug Test**, and skips Microsoft C# Dev Kit warnings.
+1. **Select & Install:** Pick **RSCode** under **Edit > Preferences > External Tools**, run **Assets > Monocle > Install or Update IDE Extension** (or `rscode --install-extension Temp/monocle-vscode-<version>.vsix --force`), and reload RSCode.
+2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** in RSCode. Monocle runs on RSCode's Bun extension host and injects `"type": "unity"` launch configs automatically for **`F5`** and **Debug Test**.
 3. **AI & MCP:** Ensure Node.js `18+` is on `PATH` for `.vscode/mcp.json` / `.mcp.json`.
 
 </TabItem>
@@ -94,48 +92,48 @@ Select your editor below to view its recommended extensions, debugger config, MC
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | One-click `Assets > Monocle > Install or Update IDE Extension` (`antigravity`) |
+| **Monocle Install** | `Assets > Monocle > Install or Update IDE Extension` (`antigravity`) |
 | **C# Extension** | **DotRush** (`nromanov.dotrush` via Open VSX) |
 | **Unity Debugger** | **DotRush** (`"type": "unity"`, auto-detected on Debug Test) |
-| **MCP & AI Rules** | Auto-wired `.agents/plugins/monocle-unity/`, `AGENTS.md` & native `.agents/skills/` |
-| **Feature Guides** | **[Browse All VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
+| **MCP & AI Rules** | `.agents/plugins/monocle-unity/`, `AGENTS.md` & `.agents/skills/` |
+| **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `antigravity --install-extension Temp/monocle-vscode-0.8.0.vsix --force`), then run **`Developer: Reload Window`**.
-2. **Install C# & Debugger (Open VSX):** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)**. Gutter **Debug Test** auto-detects DotRush; for **`F5`** attachment, add `"type": "unity"` under `"launch.configurations"` in `<ProjectName>.code-workspace` (preserved across syncs):
+1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `antigravity --install-extension Temp/monocle-vscode-<version>.vsix --force`), then run **`Developer: Reload Window`**.
+2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)**. Gutter **Debug Test** auto-detects DotRush; for **`F5`**, add `"type": "unity"` under `"launch.configurations"` in `<ProjectName>.code-workspace`:
    ```json
    { "name": "Attach to Unity Editor", "type": "unity", "request": "attach" }
    ```
-3. **AI Plugin & Skills:** Zero config needed—Antigravity natively loads `.agents/plugins/monocle-unity/` (Node.js `18+`) and harvested UPM skills in `.agents/skills/`.
+3. **AI Plugin & Skills:** Antigravity loads `.agents/plugins/monocle-unity/` (requires Node.js `18+`) and harvested UPM skills in `.agents/skills/` automatically.
 
 </TabItem>
 <TabItem value="cursor" label="Cursor">
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | One-click `Assets > Monocle > Install or Update IDE Extension` (`cursor`) |
+| **Monocle Install** | `Assets > Monocle > Install or Update IDE Extension` (`cursor`) |
 | **C# Extension** | **DotRush** (`nromanov.dotrush`) or **Cursor C#** (`anysphere.csharp`) |
 | **Unity Debugger** | **DotRush** (`"type": "unity"`, auto-detected on Debug Test) |
-| **MCP & AI Rules** | Auto-wired `.cursor/mcp.json`, `.cursor/rules/*.mdc`, `AGENTS.md` & `.agents/skills/` |
-| **Feature Guides** | **[Browse All VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
+| **MCP & AI Rules** | `.cursor/mcp.json`, `.cursor/rules/*.mdc`, `.cursor/worktrees.json`, `AGENTS.md` |
+| **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `cursor --install-extension Temp/monocle-vscode-0.8.0.vsix --force`), then reload Cursor.
-2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** *(recommended—bundles Roslyn C# + Unity debugging)* and add `{ "name": "Attach to Unity Editor", "type": "unity", "request": "attach" }` in `<ProjectName>.code-workspace` for **`F5`**.
-3. **MCP & `.mdc` Rules:** Enable `monocle-unity` under **Cursor Settings > MCP** if prompted on first open (requires Node.js `18+`). Active [Style Guides](./guides/vscode/style-guides-and-verification.md) automatically emit path-scoped `.cursor/rules/monocle-unity-style.mdc`.
+1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `cursor --install-extension Temp/monocle-vscode-<version>.vsix --force`), then reload Cursor.
+2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** and add `{ "name": "Attach to Unity Editor", "type": "unity", "request": "attach" }` in `<ProjectName>.code-workspace` for **`F5`**.
+3. **MCP, Rules & Worktrees:** Enable `monocle-unity` under **Cursor Settings > MCP** if prompted (requires Node.js `18+`). Active [Style Guides](./guides/vscode/style-guides-and-verification.md) emit `.cursor/rules/monocle-unity-style.mdc`, and `uwt` detection wires `.cursor/worktrees.json`.
 
 </TabItem>
 <TabItem value="windsurf" label="Windsurf">
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | One-click `Assets > Monocle > Install or Update IDE Extension` (`windsurf`) |
+| **Monocle Install** | `Assets > Monocle > Install or Update IDE Extension` (`windsurf`) |
 | **C# Extension** | **DotRush** (`nromanov.dotrush` via Open VSX) |
 | **Unity Debugger** | **DotRush** (`"type": "unity"`, auto-detected on Debug Test) |
-| **MCP & AI Rules** | Global `~/.codeium/windsurf/mcp_config.json`, `.windsurf/rules/monocle-style.md` |
-| **Feature Guides** | **[Browse All VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
+| **MCP & AI Rules** | `~/.codeium/windsurf/mcp_config.json`, `.windsurf/rules/monocle-style.md` |
+| **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `windsurf --install-extension Temp/monocle-vscode-0.8.0.vsix --force`), then reload Windsurf.
-2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** from Open VSX and add `{ "name": "Attach to Unity Editor", "type": "unity", "request": "attach" }` in `<ProjectName>.code-workspace` for **`F5`**.
-3. **Cascade MCP Config:** Windsurf reads MCP servers from `~/.codeium/windsurf/mcp_config.json`—add your project's synced `monocle-mcp.js` path (Node.js `18+`):
+1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `windsurf --install-extension Temp/monocle-vscode-<version>.vsix --force`), then reload Windsurf.
+2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** and add `{ "name": "Attach to Unity Editor", "type": "unity", "request": "attach" }` in `<ProjectName>.code-workspace` for **`F5`**.
+3. **Cascade MCP Config:** Add your project's `monocle-mcp.js` path to `~/.codeium/windsurf/mcp_config.json` (requires Node.js `18+`):
    ```json
    {
      "mcpServers": {
@@ -152,14 +150,14 @@ Select your editor below to view its recommended extensions, debugger config, MC
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | One-click `Assets > Monocle > Install or Update IDE Extension` (`grokcode`) |
+| **Monocle Install** | `Assets > Monocle > Install or Update IDE Extension` (`grokcode`) |
 | **C# Extension** | **DotRush** (`nromanov.dotrush` via Open VSX) |
 | **Unity Debugger** | **DotRush** (`"type": "unity"`, auto-detected on Debug Test) |
-| **MCP & AI Rules** | Auto-wired `.mcp.json`, `AGENTS.md` & `.agents/skills/` |
-| **Feature Guides** | **[Browse All VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
+| **MCP & AI Rules** | `.mcp.json`, `AGENTS.md` & `.agents/skills/` |
+| **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `grokcode --install-extension Temp/monocle-vscode-0.8.0.vsix --force`), then reload GrokCode.
-2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** from Open VSX and add `{ "name": "Attach to Unity Editor", "type": "unity", "request": "attach" }` to `<ProjectName>.code-workspace` for **`F5`**.
+1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `grokcode --install-extension Temp/monocle-vscode-<version>.vsix --force`), then reload GrokCode.
+2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** and add `{ "name": "Attach to Unity Editor", "type": "unity", "request": "attach" }` to `<ProjectName>.code-workspace` for **`F5`**.
 3. **AI & MCP:** Project-root `.mcp.json`, `AGENTS.md`, and `.agents/skills/` sync automatically (requires Node.js `18+`).
 
 </TabItem>
@@ -167,31 +165,31 @@ Select your editor below to view its recommended extensions, debugger config, MC
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | One-click `Assets > Monocle > Install or Update IDE Extension` (`codium`) |
+| **Monocle Install** | `Assets > Monocle > Install or Update IDE Extension` (`codium`) |
 | **C# Extension** | **DotRush** (`nromanov.dotrush`) or **OmniSharp** (`muhammad-sammy.csharp`) |
-| **Unity Debugger** | **DotRush** (`"type": "unity"` auto-injected into `.code-workspace`) |
-| **MCP & AI Rules** | Auto-wired `.mcp.json`, `.vscode/mcp.json`, `AGENTS.md` & `CLAUDE.md` |
-| **Feature Guides** | **[Browse All VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
+| **Unity Debugger** | **DotRush** (`"type": "unity"` auto-injected in `.code-workspace`) |
+| **MCP & AI Rules** | `.mcp.json`, `.vscode/mcp.json`, `AGENTS.md` & `CLAUDE.md` |
+| **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `codium --install-extension Temp/monocle-vscode-0.8.0.vsix --force`), then reload VSCodium.
-2. **Install Open-Source C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** from Open VSX. Monocle automatically injects `"type": "unity"` into `<ProjectName>.code-workspace` when VSCodium is your External Script Editor so **`F5`** and **Debug Test** work out of the box.
-3. **AI Extensions (Continue, Cline, Roo Code):** `.mcp.json`, `.vscode/mcp.json`, and `AGENTS.md` are synced automatically.
+1. **Install Extension:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity (or `codium --install-extension Temp/monocle-vscode-<version>.vsix --force`), then reload VSCodium.
+2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** from Open VSX. Monocle injects `"type": "unity"` into `<ProjectName>.code-workspace` automatically when VSCodium is selected in External Tools.
+3. **AI Extensions (Continue, Cline, Roo Code):** `.mcp.json`, `.vscode/mcp.json`, and `AGENTS.md` sync automatically.
 
 </TabItem>
 <TabItem value="zed" label="Zed">
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Activation** | Select **Zed** in External Tools + optional **`monocle-unity`** Zed extension |
-| **C# & Unity LSP** | Zed **C#** (`roslyn`) + Monocle **`monocle-unity-lsp`** & `.asmdef` JSON schemas |
+| **Monocle Activation** | Select **Zed** in External Tools + **`monocle-unity`** Zed extension |
+| **C# & Unity LSP** | Zed **C#** (`roslyn`) + **`monocle-unity-lsp`** & JSON schemas |
 | **Unity Debugger** | Zed **Unity Debugger** DAP extension (`.zed/debug.json` auto-synced) |
-| **MCP & Tasks** | `.zed/settings.json` (`context_servers`), 13 `[Monocle]` `.zed/tasks.json` & `AGENTS.md` |
-| **Feature Guides** | **[Browse All Zed Usage Guides →](/docs/guides/zed)** |
+| **MCP & Tasks** | `.zed/settings.json` (`context_servers`), 21 `[Monocle]` `.zed/tasks.json` & `AGENTS.md` |
+| **Feature Guides** | **[Zed Usage Guides →](/docs/guides/zed)** |
 
-1. **Select Zed in Unity:** Choose **Zed** (or **Zed Preview** / **Zed Nightly**) under **Edit > Preferences > External Tools**. Double-clicking scripts or running **Assets > Monocle > Open Workspace in IDE** launches Zed with your Unity project, any external editable `Local` (`file:`) packages, `.asmdef`/`.asmref`/`Monocle.json` JSON schemas, and a synced **`UPM Packages`** multi-root worktree hub mounting `[UPM] <Package>` (editable) and `[UPM] 🔒 <Package>` (cached read-only, locked via Zed's native `read_only_files`).
-2. **Install Zed Extensions:** In Zed (`Cmd+Shift+X` / `Ctrl+Shift+X`), install **C#** (`roslyn`) and optionally **Unity Debugger**, and ensure **Node.js `18+`** is on `PATH`. Monocle automatically configures `languages.CSharp.language_servers` to run `roslyn` exclusively (`"!omnisharp"`, `"!csharp-ls"` so Zed never spawns legacy OmniSharp alongside Roslyn on `.slnx` projects), disables `.NET 10` single-file `FileBasedPrograms` fallback on Unity scripts, and aligns generated `.csproj` files with Unity's `CompilationPipeline` (`<LangVersion>`, exact `<HintPath>` reference resolution preventing legacy `Unity.Tasks`/`mscorlib` `CS0433` collisions, Unity Source Generators, and `UnityCompilerBaseline.globalconfig` silencing generic non-Unity `.NET` `IDE*` style hints unless enabled by `.editorconfig` or Monocle Style Guide).
-3. **Run Unity Tests, Play Mode & MCP Out of the Box:** Open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) in Zed to execute **`[Monocle] Run Unity Test Under Cursor`** (`$ZED_SYMBOL` / `$ZED_ROW`, auto-detecting `EditMode` vs `PlayMode`), **`Run Unity Tests in Current Script`**, **`Run Unity EditMode / PlayMode Tests`**, **`Unity: Play / Stop`**, **`Pause / Unpause`**, **`Step Single Frame`**, **`Refresh & Compile`**, **`Find Scene & Prefab YAML Usages`**, **`Show Unity Console`**, **`Inspect .asmdef`**, or **`Verify Unity Style Guide`**—and use all 14 `monocle-unity` MCP tools in Zed's Agent Panel.
-4. *(Optional, One-Click — Zero Rust Required)* **Install Companion `monocle-unity` Zed Extension (`monocle-unity-lsp` + Snippets):** In Unity, open **Edit > Project Settings > Monocle** and click **Install Zed Extension** (or run **Assets > Monocle > Install or Update IDE Extension**). Monocle installs the precompiled universal `wasm32-wasip2` `monocle-unity` extension directly into Zed's local extensions directory, updates Zed's `index.json`, and automatically activates `"monocle-unity-lsp"` in `.zed/settings.json` (if Zed is already open, run **`zed: reload extensions`** from Zed's Command Palette via `Option+Shift+P` / `Ctrl+Shift+P` or restart Zed)—enabling inline NUnit test `Cmd+.` Code Actions, `.asmdef` GUID Inlay Hints & diagnostics, Scene/Prefab YAML usage hints, safe `[FormerlySerializedAs]` refactors, lifecycle event generation, Magic-String completions, `.meta` rename sync, and Unity snippets.
+1. **Select Zed in Unity:** Pick **Zed** (or **Zed Preview** / **Zed Nightly**) under **Edit > Preferences > External Tools**. Opening scripts or running **Assets > Monocle > Open Workspace in IDE** launches Zed with your project, external `Local` (`file:`) packages, JSON schemas, and a **`UPM Packages`** multi-root worktree hub (`[UPM] <Package>` and `[UPM] 🔒 <Package>` locked via `read_only_files`).
+2. **Install Zed Extensions:** In Zed (`Cmd+Shift+X` / `Ctrl+Shift+X`), install **C#** (`roslyn`) and optionally **Unity Debugger**, and ensure **Node.js `18+`** is on `PATH`. Monocle configures `roslyn` exclusively (`"!omnisharp"`, `"!csharp-ls"`), disables `.NET 10` `FileBasedPrograms` fallback, and aligns `.csproj` references, `<LangVersion>`, and source generators with Unity's `CompilationPipeline`.
+3. **Tasks & MCP:** Open **`Run`** / **`task: spawn`** (`Option+Shift+R` / `Alt+Shift+T`) to run any of the 21 `[Monocle]` tasks (NUnit test runners, Play Mode controls, Console errors, YAML usages, UPM & `.asmdef` checks, style verification, and `uwt` worktree commands), or use the 14 `monocle-unity` MCP tools in Zed's Agent Panel.
+4. **Install Companion `monocle-unity` Extension:** In Unity, open **Edit > Project Settings > Monocle** and click **Install Zed Extension** (or run **Assets > Monocle > Install or Update IDE Extension**), then run **`zed: reload extensions`** in Zed (`Option+Shift+P` / `Ctrl+Shift+P`). This enables `Cmd+.` test Code Actions, `.asmdef` GUID inlay hints and diagnostics, YAML usage hints, `[FormerlySerializedAs]` refactors, lifecycle method generation, string completions, `.meta` rename sync, and Unity snippets.
 
 </TabItem>
 <TabItem value="neovim" label="Neovim (Sample)">
@@ -199,28 +197,28 @@ Select your editor below to view its recommended extensions, debugger config, MC
 | Layer | Configuration |
 | :--- | :--- |
 | **Monocle Activation** | Import **Neovim** UPM sample + select **Neovide** / **Neovim** in External Tools |
-| **C# Plugin** | [`seblyng/roslyn.nvim`](https://github.com/seblyng/roslyn.nvim) (auto-pinned in `.nvim.lua`) |
+| **C# Plugin** | [`seblyng/roslyn.nvim`](https://github.com/seblyng/roslyn.nvim) (pinned in `.nvim.lua`) |
 | **Unity Commands** | `:UnityRefresh`, `:UnityPackages`, `:UnityTests*`, `:UnityConsole`, `:UnityVerifyStyle` |
 | **Navigation & MCP** | Single-instance RPC socket (`--server`), `.mcp.json` & `AGENTS.md` |
 | **Architecture Guide** | **[Custom IDE Plugins & Neovim Sample →](./guides/multi-ide-and-plugins.md)** |
 
-1. **Import Sample in Unity:** Open **Window > Package Manager > Monocle > Samples** and click **Import** next to **Custom IDE Plugin — Neovim (Roslyn & Neovide)** *(or copy `Samples~/NeovimIdePlugin/Editor/` into a standalone `com.<studio>.monocle.neovim` package)*.
-2. **Select in External Tools:** Pick **Neovide**, **Neovim**, **Neovim Qt**, or **Goneovim** under **Edit > Preferences > External Tools**. Script opens and Console stack traces jump instantaneously inside one running session via `Temp/monocle-nvim.sock` (or Windows named pipe).
-3. **Enable `.nvim.lua` & `roslyn.nvim`:** Install [`seblyng/roslyn.nvim`](https://github.com/seblyng/roslyn.nvim) (plus Node.js `18+`), add `vim.o.exrc = true` to your global `init.lua`, and run `:trust` once in the project to load `.nvim.lua` (`roslyn.nvim` solution pinning, `monocle_upm_packages`, `.meta` `wildignore`, and `:Unity*` split-terminal commands).
+1. **Import Sample:** Open **Window > Package Manager > Monocle > Samples** and click **Import** next to **Custom IDE Plugin — Neovim (Roslyn & Neovide)** (or copy `Samples~/NeovimIdePlugin/Editor/` into a standalone UPM package).
+2. **Select in External Tools:** Pick **Neovide**, **Neovim**, **Neovim Qt**, or **Goneovim** under **Edit > Preferences > External Tools**. Script opens reuse a single running instance via `Temp/monocle-nvim.sock` (or Windows named pipe).
+3. **Enable `.nvim.lua`:** Install [`seblyng/roslyn.nvim`](https://github.com/seblyng/roslyn.nvim) and Node.js `18+`, set `vim.o.exrc = true` in your `init.lua`, and run `:trust` once in the project root.
 
 </TabItem>
 <TabItem value="other" label="Other Forks">
 
 | Layer | Configuration |
 | :--- | :--- |
-| **Monocle Install** | `Extensions: Install from VSIX...` (`Temp/monocle-vscode-0.8.0.vsix`) |
+| **Monocle Install** | `Extensions: Install from VSIX...` (`Temp/monocle-vscode-<version>.vsix`) |
 | **External Tools Args** | `"$(ProjectPath)" -g "$(File)":$(Line):$(Column)` |
 | **C# & Debugger** | **DotRush** (`nromanov.dotrush` via Open VSX / `.vsix`) |
 | **Custom IDE Plugins** | Author a standalone UPM plugin via **[Custom IDE Plugins](./guides/multi-ide-and-plugins.md)** |
 
-1. **Install VSIX Manually:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity to build `Temp/monocle-vscode-<version>.vsix`, then run **`Extensions: Install from VSIX...`** in your editor and reload.
-2. **Unity External Editor Args:** If browsing to a custom binary in Unity External Tools shows an **External Script Editor Args** field, set `"$(ProjectPath)" -g "$(File)":$(Line):$(Column)`—Monocle's `monocle.autoSwitch` automatically upgrades single-folder opens into `<ProjectName>.code-workspace`.
-3. **Non-VSIX Editors (Helix, Emacs, Fleet):** See **[Multi-IDE Architecture & Custom IDE Plugins](./guides/multi-ide-and-plugins.md)** to add a new editor in a single UPM Editor plugin package.
+1. **Install VSIX:** Run **Assets > Monocle > Install or Update IDE Extension** in Unity to generate `Temp/monocle-vscode-<version>.vsix`, then install it via **`Extensions: Install from VSIX...`** and reload.
+2. **External Editor Args:** If browsing to a custom binary in External Tools exposes **External Script Editor Args**, set `"$(ProjectPath)" -g "$(File)":$(Line):$(Column)`. `monocle.autoSwitch` upgrades single-folder opens into `<ProjectName>.code-workspace`.
+3. **Non-VSIX Editors (Helix, Emacs, Fleet):** Implement `IMonocleIdeBackend` in an Editor `.asmdef` — see **[Custom IDE Plugins](./guides/multi-ide-and-plugins.md)**.
 
 </TabItem>
 </Tabs>
@@ -228,8 +226,8 @@ Select your editor below to view its recommended extensions, debugger config, MC
 
 ---
 
-## Troubleshooting & Health Checks
+## Troubleshooting
 
-- **Verify Solution & IDE Status (in Unity):** Run **Assets > Monocle > Diagnose Solution & IDE Integration** (or check **Edit > Project Settings > Monocle**).
-- **Clear Stale C# Squiggles (in VSIX Editors):** Run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** from the Command Palette (or run **`zed: restart language server`** in Zed).
-- **Check MCP, Unity CLI & Safe Mode:** Run **`Monocle: Diagnose AI Agents, Unity CLI & Safe Mode`** (or `node Library/Monocle/mcp/monocle-mcp.js --tool unity_cli_doctor` in Zed).
+- **Check Solution & IDE Status (Unity):** Run **Assets > Monocle > Diagnose Solution & IDE Integration** or open **Edit > Project Settings > Monocle**.
+- **Clear Stale C# Diagnostics:** Run **`Monocle: Reset C# Dev Kit & Roslyn Workspace Cache`** in VSIX editors, or **`zed: restart language server`** (`roslyn`) in Zed.
+- **Check MCP, Unity CLI, Worktrees & Safe Mode:** Run **`Monocle: Diagnose AI Agents, Unity CLI & Safe Mode`** / **`Monocle: Diagnose AI Agents & Worktrees`**, or `node Library/Monocle/mcp/monocle-mcp.js --tool unity_cli_doctor` from the terminal.

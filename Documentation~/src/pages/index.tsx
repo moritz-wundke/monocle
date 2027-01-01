@@ -74,54 +74,52 @@ function HeroSection(): React.ReactElement {
           <div className={styles.heroCopy}>
             <div className={styles.eyebrow}>
               <span className={styles.eyebrowDot} />
-              Unity 2021.3+ &amp; Unity 6 · VS Code, RSCode, Zed, Antigravity, Cursor, Windsurf &amp; Custom IDE Plugins
+              Unity 2021.3+ &amp; Unity 6 · VS Code, RSCode, Zed, Antigravity, Cursor, Windsurf &amp; Custom Plugins
             </div>
             <Heading as="h1" className={styles.heroTitle}>
-              Zero blind spots across{' '}
+              Unity workspace, package &amp; Editor tooling for{' '}
               <span className={styles.heroAccent}>
-                your entire Unity project.
+                modern code editors.
               </span>
             </Heading>
             <p className={styles.heroSubtitle}>
-              Monocle connects Unity with your favorite code editor through a
-              lightweight <strong>UPM Editor package</strong> and companion{' '}
-              <strong>IDE extension</strong>—giving you a complete UPM &amp;
-              Unity Explorer, assembly &amp; script scaffolding,{' '}
-              <code>.asmdef</code> GUID intelligence, live Play Mode, Unity
-              Console &amp; Test Runner, Scene/Prefab YAML usage CodeLenses,
-              cross-project Style Guides, zero-config AI agent MCP tools, and
-              duplicate-free multi-repo Git across <strong>VS Code forks</strong>,{' '}
-              <strong>RSCode</strong>, <strong>Zed</strong>, and custom IDE plugins.
+              Monocle pairs a <strong>UPM Editor package</strong> with companion{' '}
+              <strong>IDE extensions</strong> to bring UPM package management,{' '}
+              <code>.asmdef</code> GUID hints, script &amp; package scaffolding,
+              live Play Mode, Console &amp; NUnit Test Runner, YAML scene usage
+              indexing, Copy-on-Write Git worktrees, Style Guides, and MCP tools
+              to <strong>VS Code forks</strong>, <strong>RSCode</strong>,{' '}
+              <strong>Zed</strong>, and custom IDEs.
             </p>
 
             <div className={styles.ctaRow}>
               <Link
                 className={clsx('button button--primary button--lg', styles.primaryCta)}
                 to="/docs/getting-started">
-                Get Started — 2 min ⏱️
+                Get Started
               </Link>
               <Link
                 className={clsx('button button--secondary button--lg', styles.secondaryCta)}
                 to="/docs">
-                Explore Docs
+                Read the Docs
               </Link>
               <GitHubStarButton />
             </div>
 
             <div className={styles.statRow}>
               <div className={styles.statItem}>
-                <strong>100% UPM</strong>
-                <span>Direct, transitive &amp; built-in vision</span>
+                <strong>UPM Graph</strong>
+                <span>Direct, transitive &amp; built-in packages</span>
               </div>
               <div className={styles.statDivider} />
               <div className={styles.statItem}>
-                <strong>0 Duplicates</strong>
-                <span>Headless multi-repo Git sync</span>
+                <strong>Multi-Repo &amp; CoW</strong>
+                <span>External Git packages &amp; uwt worktrees</span>
               </div>
               <div className={styles.statDivider} />
               <div className={styles.statItem}>
                 <strong>Live Bridge</strong>
-                <span>Play, Console &amp; NUnit Tests</span>
+                <span>Play Mode, Console &amp; NUnit Tests</span>
               </div>
             </div>
           </div>
@@ -178,17 +176,17 @@ type FeatureItem = {
 const FEATURES: FeatureItem[] = [
   {
     badge: 'UPM & Unity Explorer',
-    title: 'Complete Package Vision & .meta Protection',
+    title: 'Package Tree & .meta File Sync',
     description:
-      'Browse every local, embedded, registry, Git, transitive, and built-in package via the UPM / Unity Explorer tree in VSIX editors or the multi-root UPM Packages worktree hub in Zed—paired with automatic companion .meta rename syncing.',
+      'Browse local, embedded, registry, Git, transitive, and built-in packages via the UPM / Unity Explorer tree in VSIX editors or the multi-root UPM Packages worktree hub in Zed, with automatic .meta sync on rename.',
     vscodeGuideUrl: '/docs/guides/vscode/upm-and-unity-explorer',
     zedGuideUrl: '/docs/guides/zed/upm-and-unity-explorer',
   },
   {
     badge: 'Scaffolding & .asmdef',
-    title: 'Assemblies, Templates, Snippets & GUID Intelligence',
+    title: 'Assemblies, Templates, Snippets & GUID Hints',
     description:
-      'Scaffold Runtime, Editor, and Test .asmdefs, UPM packages, and C#/Shader/UI templates or Zed snippets—paired with pre-wired JSON schemas, inline GUID inlay hints, assembly hover cards, Name/GUID converters, and 7-rule diagnostics.',
+      'Create Runtime, Editor, and Test .asmdefs, UPM packages, C#/Shader/UI templates, and Zed snippets, backed by JSON schemas, inline GUID inlay hints, hover cards, Name/GUID converters, and 7-rule diagnostics.',
     vscodeGuideUrl: '/docs/guides/vscode/scaffolding-and-templates',
     zedGuideUrl: '/docs/guides/zed/scaffolding-and-templates',
   },
@@ -196,31 +194,31 @@ const FEATURES: FeatureItem[] = [
     badge: 'Live Unity Bridge',
     title: 'Auto-Refresh, Play Mode, Console & Test Runner',
     description:
-      'Eliminate Cmd+Tab: background AssetDatabase.Refresh() and .csproj updates run automatically, with Play/Pause/Step controls, clickable Unity Console stack traces, and EditMode & PlayMode NUnit test execution in VSIX editors and Zed.',
+      'Trigger background AssetDatabase.Refresh() and .csproj updates automatically, control Play/Pause/Step, jump through clickable Unity Console stack traces, and run EditMode & PlayMode NUnit tests.',
     vscodeGuideUrl: '/docs/guides/vscode/live-bridge-console-and-tests',
     zedGuideUrl: '/docs/guides/zed/live-bridge-console-and-tests',
   },
   {
-    badge: 'YAML & C# Intelligence',
-    title: 'Scene/Prefab Usages, Safe Renames & Unity-Faithful Roslyn',
+    badge: 'YAML & C# Tooling',
+    title: 'Scene/Prefab Usages, Safe Renames & Roslyn',
     description:
-      'Worker-thread YAML indexing surfaces Scene, Prefab, and UnityEvent usages (click to highlight GameObjects in Unity), safe [FormerlySerializedAs] field renames, Unity event generators, TagManager magic-string completions, and Microsoft.Unity.Analyzers.',
+      'Background YAML indexing shows Scene, Prefab, and UnityEvent usages with click-to-highlight in Unity, plus [FormerlySerializedAs] field renames, Unity event generators, string completions, and Microsoft.Unity.Analyzers.',
     vscodeGuideUrl: '/docs/guides/vscode/yaml-usages-and-csharp-intelligence',
     zedGuideUrl: '/docs/guides/zed/yaml-usages-and-csharp-intelligence',
   },
   {
-    badge: 'Safe Customization & OpenUPM',
-    title: 'Read-Only Protection, Live Registry Search & Samples~',
+    badge: 'Multi-Repo & Worktrees',
+    title: 'External Git Packages & Copy-on-Write Worktrees',
     description:
-      'Search Unity Registry & OpenUPM live with automatic scopedRegistries wiring, lock cached packages via files.readonlyInclude and Zed read_only_files, Embed or Un-Embed copies, or import Samples~ directly into Assets/Samples/.',
-    vscodeGuideUrl: '/docs/guides/vscode/package-lifecycle-and-samples',
-    zedGuideUrl: '/docs/guides/zed/package-lifecycle-and-samples',
+      'Mount external file: package repositories without duplicate workspace folders, lock cached and shared packages, search OpenUPM, and orchestrate parallel unity-worktree-cow (uwt) Git worktrees.',
+    vscodeGuideUrl: '/docs/guides/vscode/multi-repo-git',
+    zedGuideUrl: '/docs/guides/zed/multi-repo-git',
   },
   {
-    badge: 'AI Agents, Style Guides & MCP',
-    title: 'Zero-Config MCP Server, MonocleStyle~ Packs & Rigor',
+    badge: 'AI Agents, Style & MCP',
+    title: 'Built-in MCP Server, MonocleStyle~ Packs & Rigor',
     description:
-      'Syncs a zero-dependency monocle-unity MCP server (14 tools for VSIX editors & Zed Agent Panel), UPM MonocleStyle~ style packs & multi-agent rule fan-out (AGENTS.md, CLAUDE.md, .mdc), .monocle/topology.json Rigor verification, and harvested UPM Skills~.',
+      'Syncs a standalone monocle-unity MCP server (14 tools), UPM MonocleStyle~ packs, multi-agent rules (AGENTS.md, CLAUDE.md, .mdc), .monocle/topology.json Rigor checks, and harvested UPM Skills~.',
     vscodeGuideUrl: '/docs/guides/vscode/style-guides-and-verification',
     zedGuideUrl: '/docs/guides/zed/style-guides-and-verification',
   },
@@ -232,10 +230,10 @@ function FeaturesSection(): React.ReactElement {
       <div className="container">
         <div className={styles.sectionHeader}>
           <Heading as="h2" className={styles.sectionTitle}>
-            Built for modular Unity teams—whatever code editor you run
+            Built for modular Unity projects across editors
           </Heading>
           <p className={styles.sectionSubtitle}>
-            First-class documentation and workflows across VS Code &amp; VSIX editors, Zed, and custom IDE plugins.
+            Dedicated workflows and guides for VS Code &amp; VSIX editors, Zed, and custom IDE plugins.
           </p>
         </div>
         <div className={styles.featureGrid}>
@@ -270,12 +268,12 @@ openupm add com.moritzwundke.monocle
 #    or in Packages/manifest.json:
 #    "com.moritzwundke.monocle": "https://github.com/moritz-wundke/monocle.git#v0.8.0"
 
-# 2. In Unity Editor, install the companion IDE extension in one click:
+# 2. In Unity Editor, install the companion IDE extension:
 #    Assets > Monocle > Install or Update IDE Extension
 
 # 3. Reload your editor (VS Code, RSCode, Antigravity, GrokCode, Cursor,
 #    Windsurf, VSCodium) — or select Zed in Unity External Tools for
-#    automatic .zed/ Roslyn, MCP & multi-root worktree sync!`;
+#    automatic .zed/ Roslyn, MCP & multi-root worktree sync.`;
 
 function QuickInstallSection(): React.ReactElement {
   return (
@@ -284,11 +282,12 @@ function QuickInstallSection(): React.ReactElement {
         <div className={styles.quickCard}>
           <div className={styles.quickCopy}>
             <Heading as="h2" className={styles.quickTitle}>
-              Ready in under two minutes
+              Quick Installation
             </Heading>
             <p className={styles.quickDesc}>
-              Install the Unity package via OpenUPM or Git, trigger the built-in VSIX installer from Unity&apos;s{' '}
-              <code>Assets &gt; Monocle</code> menu, and get instant visibility in your configured External Script Editor and any VSIX-compatible IDE.
+              Install the Unity package via OpenUPM or Git, then run{' '}
+              <code>Assets &gt; Monocle &gt; Install or Update IDE Extension</code>{' '}
+              in Unity to set up your configured External Script Editor.
             </p>
             <div className={styles.quickActions}>
               <Link className="button button--primary button--lg" to="/docs/installation">
@@ -314,7 +313,7 @@ export default function Home(): React.ReactElement {
   const {siteConfig} = useDocusaurusContext();
   return (
     <Layout
-      title="Super-Powered Unity Integration for Modern Code Editors"
+      title="Unity Integration for VS Code Forks, RSCode, Zed & Custom IDEs"
       description={siteConfig.tagline}>
       <HeroSection />
       <main>

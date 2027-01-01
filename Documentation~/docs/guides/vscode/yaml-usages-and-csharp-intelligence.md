@@ -1,109 +1,88 @@
 ---
 id: yaml-usages-and-csharp-intelligence
-title: Scene & Prefab YAML Usages & Unity C# Intelligence (VS Code & VSIX)
-description: Worker-thread Scene, Prefab & UnityEvent usage CodeLenses, safe [FormerlySerializedAs] field renames, 60+ Unity Event Function generator, magic-string completions, Unity Docs, and Roslyn analyzers in VS Code and VSIX editors.
-sidebar_label: YAML Usages & C# Intelligence
+title: Scene & Prefab YAML Usages & Unity C# Tools (VS Code & VSIX)
+description: Worker-thread Scene, Prefab & UnityEvent usage CodeLenses, [FormerlySerializedAs] field renames, Unity Event Function generator, string completions, Unity Docs, and Roslyn analyzers in VS Code and VSIX editors.
+sidebar_label: YAML Usages & C# Tools
 sidebar_position: 7
 ---
 
-# Scene & Prefab YAML Usages & Unity C# Intelligence
+# Scene & Prefab YAML Usages & Unity C# Tools
 
-Standard C# language servers only see `.cs` references—leaving `MonoBehaviour` classes with `0 C# references` even when attached to dozens of Prefabs, `UnityEvent` UI button callbacks appearing unused, serialized field renames silently wiping Inspector values, and magic strings (`CompareTag`, `LoadScene`, `StartCoroutine`) prone to typos. Monocle adds Unity-native YAML and C# intelligence across every VSIX editor.
+C# language servers only track `.cs` references: `MonoBehaviour` scripts attached to Prefabs show `0 references`, `UnityEvent` callbacks look unused, plain `F2` renames on serialized fields drop Inspector values, and string literals in `CompareTag` or `LoadScene` go unchecked. Monocle adds YAML asset indexing and Unity C# helpers across VSIX editors.
 
 ---
 
 ## Scene, Prefab & `UnityEvent` YAML Usage CodeLens
 
-When your project uses Unity's default **Force Text** asset serialization (`Edit > Project Settings > Editor > Asset Serialization > Mode: Force Text`), Monocle incrementally indexes `.unity` scenes, `.prefab` prefabs, `.asset` ScriptableObjects, and `.controller` / `.overridecontroller` animators in a background Node.js `worker_threads` worker—keeping your editor UI 100% responsive even on large projects.
+For projects using Unity's default **Force Text** serialization (`Edit > Project Settings > Editor > Asset Serialization > Mode: Force Text`), Monocle indexes `.unity` scenes, `.prefab` prefabs, `.asset` ScriptableObjects, and `.controller` / `.overridecontroller` animators on a background `worker_threads` worker.
 
 ![Scene, Prefab, and UnityEvent YAML Usage CodeLenses and Asset Usages QuickPick](/img/screenshots/yaml-usages-codelens.png)
 
-### What Monocle Indexes & Displays
-- **Class-Level Asset Usages:** Above every `MonoBehaviour`, `ScriptableObject`, and `StateMachineBehaviour`, Monocle matches the script's `.cs.meta` GUID against YAML `m_Script: {fileID: ..., guid: ...}` blocks and displays a breakdown such as:
-  ```text
-  4 asset usages (1 Scene, 3 Prefabs)
-  ```
-- **Method-Level `UnityEvent` Usages:** Above instance methods bound in Inspector `m_PersistentCalls` (`Button.onClick`, `Toggle.onValueChanged`, custom `UnityEvent` fields), Monocle displays:
-  ```text
-  2 UnityEvent usages (1 Scene, 1 Prefab)
-  ```
-- **Full GameObject Hierarchy Reconstruction:** Rather than showing raw file names alone, Monocle reconstructs the YAML `Transform` / `RectTransform` parent chain (including nested Prefab `PrefabInstance` modifications) to show exact Hierarchy paths like `Canvas/HUD/TopOverlay/HealthBarPanel`.
+- **Class Usages:** Matches each script's `.cs.meta` GUID against `m_Script: {fileID: ..., guid: ...}` entries and renders counts such as `4 asset usages (1 Scene, 3 Prefabs)` above `MonoBehaviour`, `ScriptableObject`, and `StateMachineBehaviour` classes.
+- **Method `UnityEvent` Usages:** Matches `m_PersistentCalls` bindings (`Button.onClick`, custom `UnityEvent` fields) and renders `2 UnityEvent usages (1 Scene, 1 Prefab)` above target methods.
+- **Hierarchy Paths:** Reconstructs YAML `Transform` / `RectTransform` parent chains (including `PrefabInstance` overrides) to show full paths like `Canvas/HUD/TopOverlay/HealthBarPanel`.
 
-### Highlighting GameObjects in Unity or Jumping to YAML
-Click any `asset usages` or `UnityEvent usages` CodeLens to open the searchable **Asset Usages QuickPick**:
+### Jumping to Unity or YAML
+Click an `asset usages` or `UnityEvent usages` CodeLens to open the **Asset Usages QuickPick**:
 
-- **Highlight in Unity Hierarchy (Live Bridge Connected):** Press **`Enter`** on any usage to select and yellow-ping the asset—or for `.unity` scenes, highlight the **exact GameObject inside Unity's Hierarchy window** when that scene is loaded!
-- **Jump Directly to YAML Line:** Click the **`Open YAML File in Editor`** file icon button on the right side of any row (or press `Enter` while Unity is offline) to open the `.unity` / `.prefab` / `.asset` file right at the referencing component line.
-- **Manual Rescan:** Run **`Monocle: Rebuild Unity Scene & Prefab Usage Index`** (`monocle.rebuildYamlIndex`) at any time to force a full rescan.
+- **Highlight in Unity:** Press **`Enter`** while connected to Unity to ping the asset—or highlight the specific GameObject in Unity's Hierarchy window if the scene is loaded.
+- **Open YAML Line:** Click the **`Open YAML File in Editor`** icon on any row (or press `Enter` while Unity is offline) to jump directly to the referencing YAML line.
+- **Manual Rescan:** Run **`Monocle: Rebuild Unity Scene & Prefab Usage Index`** (`monocle.rebuildYamlIndex`) to force a full re-index.
 
 ---
 
-## Safe `[FormerlySerializedAs]` Serialized Field Rename
+## Safe `[FormerlySerializedAs]` Field Rename
 
-Using a standard C# `F2` rename on a `[SerializeField]` or serialized `public` field updates your `.cs` code—but Unity scenes and prefabs still store the old field name in YAML, **resetting every configured Inspector value to default**!
+Renaming a `[SerializeField]` or serialized `public` field with a plain `F2` rename updates C# references, but scenes and prefabs still serialize the old field name and lose their Inspector values.
 
 ![Safe [FormerlySerializedAs] field rename refactoring and Generate Unity Event Functions QuickPick](/img/screenshots/safe-serialized-rename-and-events.png)
 
-### How to Rename a Serialized Field Safely
-1. Place your cursor on any `[SerializeField]` or serialized `public` field inside a `MonoBehaviour`, `ScriptableObject`, or `[Serializable]` class/struct.
-2. Press **`Cmd+.`** / **`Ctrl+.`** (Quick Fix / Refactor lightbulb), right-click in the editor, or open the Command Palette and choose:
-   **`Monocle: Rename Serialized Field Safely (Add [FormerlySerializedAs])...`**
+1. Place the cursor on a `[SerializeField]` or serialized `public` field in a `MonoBehaviour`, `ScriptableObject`, or `[Serializable]` type.
+2. Press **`Cmd+.`** / **`Ctrl+.`** (or open the Command Palette) and select **`Monocle: Rename Serialized Field Safely (Add [FormerlySerializedAs])...`**.
 3. Enter the new field name and press **`Enter`**.
 
-Monocle automatically:
-1. Executes a full **solution-wide C# rename** via your active C# language server (`vscode.executeDocumentRenameProvider`, with a class-scoped identifier fallback if no language server is running).
-2. Adds `using UnityEngine.Serialization;` to the top of the file if not already imported.
-3. Attaches `[FormerlySerializedAs("<oldFieldName>")]` to the field declaration (avoiding duplicates if `[FormerlySerializedAs("<oldFieldName>")]` already exists from an earlier rename).
+Monocle runs a solution-wide C# rename via your language server, adds `using UnityEngine.Serialization;` if missing, and attaches `[FormerlySerializedAs("<oldFieldName>")]` (skipping duplicates from earlier renames).
 
 ---
 
-## Generate Unity Event Functions & Implicit Usage Hints
+## Unity Event Generator & Implicit Usage Hints
 
-### Generating Lifecycle Callbacks (60+ Official Unity Messages)
-1. Place your cursor anywhere inside a `MonoBehaviour`, `ScriptableObject`, `StateMachineBehaviour`, `Editor`, `EditorWindow`, or `AssetPostprocessor` class.
+### Generating Lifecycle Methods
+1. Place the cursor inside a `MonoBehaviour`, `ScriptableObject`, `StateMachineBehaviour`, `Editor`, `EditorWindow`, or `AssetPostprocessor` class.
 2. Press **`Cmd+.`** / **`Ctrl+.`** (or right-click → **`Generate Unity Event Functions...`**).
-3. Monocle opens a **multi-select QuickPick** tailored to that base class (filtering out event methods already declared in the class):
-   - **`MonoBehaviour` (28 messages):** `Awake`, `OnEnable`, `Start`, `Update`, `FixedUpdate`, `LateUpdate`, `OnDisable`, `OnDestroy`, `OnValidate`, `Reset`, 3D & 2D `OnTrigger*` / `OnCollision*`, `OnDrawGizmos*`, `OnApplicationPause/Focus/Quit`, `OnBecameVisible/Invisible`, `OnAnimatorMove/IK`.
-   - **`ScriptableObject` (6 messages):** `Awake`, `OnEnable`, `OnDisable`, `OnDestroy`, `OnValidate`, `Reset`.
-   - **`StateMachineBehaviour` (5 messages):** `OnStateEnter`, `OnStateUpdate`, `OnStateExit`, `OnStateMove`, `OnStateIK`.
-   - **`Editor` (6 messages):** `OnEnable`, `OnDisable`, `OnInspectorGUI`, `CreateInspectorGUI` (UI Toolkit), `OnSceneGUI`, `HasPreviewGUI`.
-   - **`EditorWindow` (10 messages):** `CreateGUI` (UI Toolkit), `OnEnable`, `OnDisable`, `OnGUI`, `Update`, `OnInspectorUpdate`, `OnSelectionChange`, `OnFocus`, `OnLostFocus`, `OnDestroy`.
-   - **`AssetPostprocessor` (6 messages):** `OnPreprocessTexture/Model/Audio`, `OnPostprocessTexture/Model`, `OnPostprocessAllAssets`.
-4. Select as many callbacks as you need and press **`Enter`**—Monocle inserts properly indented method stubs before the class's closing brace and places your cursor inside the first generated method body.
-   - *Tip:* Enable `"monocle.csharp.includeEventXmlDocs": true` to include `/// <summary>...</summary>` comments above generated callbacks.
+3. Select from 60+ lifecycle callbacks filtered to that base class (excluding methods already declared) and press **`Enter`**. Enable `"monocle.csharp.includeEventXmlDocs": true` to include `<summary>` XML comments.
 
 ### Implicit `Unity event` & `Unity callback` CodeLenses
-When `monocle.csharp.implicitUsageHints` is `true`, Monocle renders non-intrusive CodeLens indicators above engine-invoked methods so you can distinguish Unity callbacks from dead code at a glance:
-- **`Unity event`** — Known lifecycle messages on Unity base classes (`Awake`, `OnTriggerEnter`, `CreateGUI`, etc.).
-- **`Unity callback`** — Methods decorated with `[RuntimeInitializeOnLoadMethod]`, `[InitializeOnLoadMethod]`, `[MenuItem]`, or `[ContextMenu]`.
+When `monocle.csharp.implicitUsageHints` is `true`, Monocle labels engine-invoked methods above their declarations:
+- **`Unity event`** — Lifecycle messages on Unity base classes (`Awake`, `OnTriggerEnter`, `CreateGUI`, etc.).
+- **`Unity callback`** — Methods marked with `[RuntimeInitializeOnLoadMethod]`, `[InitializeOnLoadMethod]`, `[MenuItem]`, or `[ContextMenu]`.
 
 ---
 
-## Magic-String IntelliSense, Unity Docs & Roslyn Analyzers
+## String Completions, Unity Docs & Roslyn Analyzers
 
 ![Magic-String IntelliSense from ProjectSettings, version-matched Unity Docs hover link, and Microsoft.Unity.Analyzers](/img/screenshots/magic-strings-docs-analyzers.png)
 
-### 1. ProjectSettings & Class Magic-String Completions (`monocle.csharp.magicStringCompletions`)
-Type **`"`** inside any of the following Unity APIs in C# to get live, typo-free IntelliSense completions sourced directly from your project's YAML `ProjectSettings/` and enclosing class:
+### 1. `ProjectSettings` & Method String Completions (`monocle.csharp.magicStringCompletions`)
+Type **`"`** inside supported Unity calls for completions read from `ProjectSettings/*.asset` and the enclosing class:
 
-| Unity API Context | Completion Source | Details Shown |
+| Unity API | Source | Details |
 | :--- | :--- | :--- |
-| `CompareTag("...")`, `FindWithTag("...")`, `FindGameObjectsWithTag("...")`, `.tag == "..."` | Unity built-in tags + `ProjectSettings/TagManager.asset` | Built-in vs custom project tag |
-| `LayerMask.NameToLayer("...")`, `LayerMask.GetMask("...", "...")` | `ProjectSettings/TagManager.asset` | Exact layer index (`Layer 8`) |
-| `SortingLayer.NameToID("...")`, `.sortingLayerName = "..."` | `ProjectSettings/TagManager.asset` | Sorting Layer order |
-| `SceneManager.LoadScene("...")`, `LoadSceneAsync`, `UnloadSceneAsync`, `GetSceneByName` | `ProjectSettings/EditorBuildSettings.asset` | Build Index & enabled/disabled status (`Assets/Scenes/...`) |
-| `Input.GetAxis("...")`, `GetAxisRaw`, `GetButton`, `GetButtonDown`, `GetButtonUp` | `ProjectSettings/InputManager.asset` | Configured Legacy Input Manager axes |
-| `StartCoroutine("...")`, `StopCoroutine("...")` | Enclosing C# class | Non-static `IEnumerator` coroutine methods |
-| `Invoke("...")`, `InvokeRepeating`, `CancelInvoke`, `IsInvoking` | Enclosing C# class | Non-static `void` methods |
+| `CompareTag("...")`, `FindWithTag("...")`, `FindGameObjectsWithTag("...")`, `.tag == "..."` | Built-in tags + `TagManager.asset` | Built-in vs custom tag |
+| `LayerMask.NameToLayer("...")`, `LayerMask.GetMask("...")` | `TagManager.asset` | Layer index (`Layer 8`) |
+| `SortingLayer.NameToID("...")`, `.sortingLayerName = "..."` | `TagManager.asset` | Sorting Layer order |
+| `SceneManager.LoadScene("...")`, `LoadSceneAsync`, `UnloadSceneAsync`, `GetSceneByName` | `EditorBuildSettings.asset` | Build index & enabled state |
+| `Input.GetAxis("...")`, `GetAxisRaw`, `GetButton*` | `InputManager.asset` | Legacy Input Manager axes |
+| `StartCoroutine("...")`, `StopCoroutine("...")` | Enclosing C# class | Instance `IEnumerator` methods |
+| `Invoke("...")`, `InvokeRepeating`, `CancelInvoke`, `IsInvoking` | Enclosing C# class | Instance `void` methods |
 
-### 2. Version-Matched Offline & Online Unity Scripting Reference
-- **Hover Links (`monocle.csharp.unityDocsHoverLink`):** Hover any common `UnityEngine` / `UnityEditor` type (`MonoBehaviour`, `AssetDatabase`, `Physics`, `SerializeField`, etc.), any `UnityEngine.*` / `UnityEditor.*` qualified member, or any Unity event function (`OnTriggerEnter` → `MonoBehaviour.OnTriggerEnter`) to click **`Open in Unity <major.minor> Scripting Reference ↗`**.
-- **Command / Context Menu (`monocle.openUnityDocs`):** Right-click any symbol in a `.cs` file (or run **`Monocle: Open Unity Scripting Reference`**) to look up the symbol under your cursor or enter an API query.
-- **Offline-First Resolution:** If local Unity Documentation was installed via Unity Hub alongside your Editor (`Documentation/en/ScriptReference/*.html`), Monocle opens the instant local HTML file; otherwise it opens the exact `<major.minor>` Scripting Reference search on `docs.unity3d.com`.
+### 2. Version-Matched Unity Scripting Reference
+- **Hover Links (`monocle.csharp.unityDocsHoverLink`):** Hover `UnityEngine` / `UnityEditor` types, qualified members, or lifecycle methods to click **`Open in Unity <major.minor> Scripting Reference ↗`**.
+- **Command (`monocle.openUnityDocs`):** Right-click a symbol or run **`Monocle: Open Unity Scripting Reference`**. Opens local Unity Hub HTML docs (`Documentation/en/ScriptReference/*.html`) when installed, or `docs.unity3d.com` for your project's `<major.minor>` version.
 
-### 3. One-Click `Microsoft.Unity.Analyzers` Roslyn Integration
-Bring all official open-source Unity Roslyn diagnostics and Quick Fixes (`UNT0001` through `UNT0039`—catching `UnityEngine.Object` `?.` / `??` lifetime bugs, `new MonoBehaviour()`, empty `Update()` methods, tag comparisons, and physics allocation anti-patterns) into **every** Roslyn-based VSIX editor (**C# Dev Kit**, **DotRush** on Open VSX / RSCode, **OmniSharp**):
+### 3. `Microsoft.Unity.Analyzers` Roslyn Integration
+To enable official Unity Roslyn rules and Quick Fixes (`UNT0001`–`UNT0039`):
 
-1. Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers** in Unity Editor, **or** run **`Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)`** (`monocle.installUnityAnalyzers`) from your IDE Command Palette while connected to Unity.
-2. Monocle downloads the latest stable `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/` (nothing binary is added to Git).
-3. Whenever `enableUnityRoslynAnalyzers` is `true` in `ProjectSettings/Monocle.json`, `MonocleWorkspaceSync.OnGeneratedCSProject` automatically injects `<Analyzer Include="..." />` strictly into editable `.csproj` assemblies (`Assets/` and writable `Embedded` / `Local` UPM packages, skipping `Library/PackageCache`).
+1. Run **Assets > Monocle > Install or Update Unity Roslyn Analyzers** in Unity, or **`Monocle: Install or Update Microsoft.Unity.Analyzers (Roslyn)`** from your IDE while connected.
+2. Monocle downloads `Microsoft.Unity.Analyzers.dll` from NuGet into `Library/Monocle/Analyzers/`.
+3. While `enableUnityRoslynAnalyzers` is `true`, `MonocleWorkspaceSync.OnGeneratedCSProject` injects `<Analyzer Include="..." />` into editable `.csproj` files (`Assets/` and writable `Embedded` / `Local` packages, skipping `Library/PackageCache`).

@@ -1,30 +1,30 @@
-# Monocle Unity — Companion Zed Extension (`monocle-unity`)
+# Monocle Unity — Zed Extension (`monocle-unity`)
 
-Companion [Zed](https://zed.dev) extension for **Monocle** (`com.moritzwundke.monocle`), attaching **`monocle-unity-lsp`** (`Library/Monocle/mcp/monocle-lsp.js`) alongside Zed's `roslyn` C# language server and `json-language-server`, plus bundling Unity C# & `.asmdef` snippets.
+Companion [Zed](https://zed.dev) extension for **Monocle** (`com.moritzwundke.monocle`). Attaches `monocle-unity-lsp` (`Library/Monocle/mcp/monocle-lsp.js`) alongside Zed's `roslyn` C# server and `json-language-server`, and bundles Unity C# and `.asmdef` snippets.
 
-## What `monocle-unity` Adds to Zed
+## Features
 
-- **Inline NUnit Test Execution (`Cmd+.` Code Actions):** Run the `[Test]`, `[TestCase]`, `[UnityTest]` method or `[TestFixture]` class under your cursor directly inside the connected Unity Editor (with automatic `EditMode` / `PlayMode` `.asmdef` detection).
-- **`.asmdef` & `.asmref` Intelligence:** Inline `/* Unity.TextMeshPro */` GUID Inlay Hints, 7-rule dependency/platform/cycle diagnostics, assembly completions, Hover details, and `Cmd+.` GUID ↔ Readable Name conversions.
-- **Force-Text Scene, Prefab & `UnityEvent` YAML Usages:** Background `worker_threads` YAML usage inlay hints, Hover hierarchy breakdowns (`Canvas/HUD/PlayButton`), and `Cmd+.` **Highlight in Unity Editor** actions.
-- **Unity C# Productivity:** Safe `[FormerlySerializedAs]` serialized field rename prep (`Cmd+.`), Unity lifecycle event function generator (`Awake`, `OnEnable`, `Start`, `Update`, `OnInspectorGUI`, etc.), Magic-String completions (Tags, Layers, Sorting Layers, Build Settings Scenes, Input Axes, Coroutines, `Invoke`), version-matched `docs.unity3d.com` hover links, and Unity C# / `.asmdef` snippets.
-- **`.meta` Rename Sync & Live Refresh:** Automatically moves companion `.meta` files when renaming/moving assets in Zed (`workspace/didRenameFiles`) and triggers background Unity `AssetDatabase.Refresh()`.
+- **Inline NUnit Test Actions (`Cmd+.`):** Run the `[Test]`, `[TestCase]`, or `[UnityTest]` method or `[TestFixture]` class under the cursor in the connected Unity Editor, auto-detecting `EditMode` vs `PlayMode`.
+- **`.asmdef` & `.asmref` Tooling:** Inline `/* AssemblyName */` GUID inlay hints, 7-rule dependency and platform diagnostics, reference completions, hover cards, and `Cmd+.` GUID/Name conversions.
+- **Scene, Prefab & `UnityEvent` YAML Usages:** Background worker-thread YAML usage inlay hints, hover hierarchy paths (`Canvas/HUD/PlayButton`), and `Cmd+.` **Highlight in Unity Editor** actions.
+- **Unity C# Helpers:** `[FormerlySerializedAs]` rename preparation (`Cmd+.`), Unity lifecycle method generator, string completions for Tags, Layers, Sorting Layers, Scenes, Input Axes, Coroutines, and `Invoke`, version-matched `docs.unity3d.com` hover links, and C#/`.asmdef` snippets.
+- **`.meta` Rename Sync & Auto-Refresh:** Moves companion `.meta` files when renaming or moving assets in Zed (`workspace/didRenameFiles`) and triggers background `AssetDatabase.Refresh()` in Unity.
 
-## One-Click Installation from Unity (Zero Rust Required)
+## Install from Unity
 
-Monocle ships `extension.wasm` precompiled for `wasm32-wasip2`, so end users do **not** need Rust or `rustup` installed:
+`extension.wasm` is precompiled for `wasm32-wasip2`, so Rust is not required:
 
 1. Select **Zed** under **Unity > Edit > Preferences > External Tools**.
-2. Open **Edit > Project Settings > Monocle** and click **Install Zed Extension** *(or run **Assets > Monocle > Install or Update IDE Extension**)*.
-3. Monocle installs `monocle-unity` directly into Zed's local extensions directory, updates Zed's `index.json`, and automatically enables `"monocle-unity-lsp"` in `.zed/settings.json`.
-4. If Zed is already running, open Zed's Command Palette (`Option+Shift+P` / `Ctrl+Shift+P`) and run **`zed: reload extensions`** (or restart Zed).
+2. Open **Edit > Project Settings > Monocle** and click **Install Zed Extension** (or run **Assets > Monocle > Install or Update IDE Extension**).
+3. Monocle installs `monocle-unity` into Zed's local extensions directory, updates `index.json`, and enables `"monocle-unity-lsp"` in `.zed/settings.json`.
+4. If Zed is already running, run **`zed: reload extensions`** from Zed's Command Palette (`Option+Shift+P` / `Ctrl+Shift+P`) or restart Zed.
 
-## Developing & Rebuilding `extension.wasm` From Source
+## Build from Source
 
-If you modify `src/lib.rs`, rebuild the bundled `extension.wasm` with:
+After editing `src/lib.rs`, rebuild `extension.wasm`:
 
 ```bash
 ./build-wasm.sh
 ```
 
-*(Requires `rustup target add wasm32-wasip2`. You can also click **Reveal Source** in Unity Project Settings and point Zed's **`zed: install dev extension`** at `Library/Monocle/zed-extension` during active Rust extension development.)*
+Requires `rustup target add wasm32-wasip2`. For local Rust development, click **Reveal Source** in Unity Project Settings and point **`zed: install dev extension`** at `Library/Monocle/zed-extension`.
