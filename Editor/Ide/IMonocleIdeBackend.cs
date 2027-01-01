@@ -134,6 +134,7 @@ namespace MoritzWundke.Monocle.Editor
         public bool IsReadOnly { get; }
         public bool IsDirectDependency { get; }
         public bool IsExternalToProjectRoot { get; }
+        public bool IsSharedAcrossWorktrees { get; }
 
         public MonocleMountedPackage(
             string name,
@@ -142,7 +143,8 @@ namespace MoritzWundke.Monocle.Editor
             string workspaceRelativePath,
             bool isReadOnly,
             bool isDirectDependency,
-            bool isExternalToProjectRoot)
+            bool isExternalToProjectRoot,
+            bool isSharedAcrossWorktrees = false)
         {
             Name = name ?? string.Empty;
             DisplayName = displayName ?? string.Empty;
@@ -151,6 +153,7 @@ namespace MoritzWundke.Monocle.Editor
             IsReadOnly = isReadOnly;
             IsDirectDependency = isDirectDependency;
             IsExternalToProjectRoot = isExternalToProjectRoot;
+            IsSharedAcrossWorktrees = isSharedAcrossWorktrees;
         }
     }
 

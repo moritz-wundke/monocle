@@ -1815,6 +1815,19 @@ namespace MoritzWundke.Monocle.Editor
                 ? MonocleWorkspaceSync.NormalizePath(Path.Combine(editorContentsRoot, "Resources", "PackageManager", "BuiltInPackages"))
                 : string.Empty;
 
+            MonocleGitWorktreeInfo wtInfo = MonocleWorktreeManager.InspectGitWorktree(projectRoot);
+            string sharedPolicy = config.worktrees != null &&
+                                  string.Equals(config.worktrees.sharedLocalPackagesPolicy, "writable", StringComparison.OrdinalIgnoreCase)
+                ? "writable"
+                : "readonly";
+            List<MonocleClassifiedFileDependency> classifiedFileDeps =
+                MonocleWorktreeManager.ClassifyManifestFileDependencies(projectRoot, wtInfo, sharedPolicy);
+            var lockedSharedPkgNames = new HashSet<string>(
+                classifiedFileDeps
+                    .Where(d => d.Kind == "external-shared" && d.IsReadOnly)
+                    .Select(d => d.PackageName),
+                StringComparer.OrdinalIgnoreCase);
+
             var editableRoots = new List<object>();
             if (config.styleGuide.scope.applyToAssets)
             {
@@ -1834,6 +1847,7 @@ namespace MoritzWundke.Monocle.Editor
                 {
                     if (pkg == null || string.IsNullOrEmpty(pkg.resolvedPath)) continue;
                     if (pkg.source != PackageSource.Embedded && pkg.source != PackageSource.Local) continue;
+                    if (lockedSharedPkgNames.Contains(pkg.name)) continue;
                     string resolved = MonocleWorkspaceSync.NormalizePath(pkg.resolvedPath);
                     if (!Directory.Exists(resolved)) continue;
                     if (!string.IsNullOrEmpty(packageCacheRoot) && MonocleWorkspaceSync.IsSubPathOf(resolved, packageCacheRoot)) continue;
@@ -1850,11 +1864,62 @@ namespace MoritzWundke.Monocle.Editor
                 }
             }
 
-            var readOnlyRoots = new List<object> { "Library/PackageCache", "ProjectSettings/Packages" };
+            var readOnlyRoots = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    ["path"] = "Library/PackageCache",
+                    ["reason"] = "upm-cache"
+                },
+                new Dictionary<string, object>
+                {
+                    ["path"] = "ProjectSettings/Packages",
+                    ["reason"] = "unity-package-settings"
+                }
+            };
             if (!string.IsNullOrEmpty(builtInPackagesRoot) && Directory.Exists(builtInPackagesRoot))
             {
-                readOnlyRoots.Add(MonocleWorkspaceSync.ToWorkspaceRelativePath(projectRoot, builtInPackagesRoot));
+                readOnlyRoots.Add(new Dictionary<string, object>
+                {
+                    ["path"] = MonocleWorkspaceSync.ToWorkspaceRelativePath(projectRoot, builtInPackagesRoot),
+                    ["reason"] = "unity-builtin-packages"
+                });
             }
+            foreach (MonocleClassifiedFileDependency dep in classifiedFileDeps)
+            {
+                if (dep.Kind == "external-shared" && dep.IsReadOnly)
+                {
+                    readOnlyRoots.Add(new Dictionary<string, object>
+                    {
+                        ["path"] = dep.RelativePath,
+                        ["packageName"] = dep.PackageName,
+                        ["reason"] = "shared-worktree-package",
+                        ["sharedAcrossWorktrees"] = true
+                    });
+                }
+            }
+
+            var brokenFileDeps = classifiedFileDeps
+                .Where(d => d.Kind == "broken-depth")
+                .Select(d => (object)new Dictionary<string, object>
+                {
+                    ["packageName"] = d.PackageName,
+                    ["spec"] = d.RawSpec,
+                    ["attemptedPath"] = d.ResolvedPath,
+                    ["mainResolvedPath"] = d.MainResolvedPath,
+                    ["message"] = d.Message
+                })
+                .ToList();
+
+            var worktreeBlock = new Dictionary<string, object>
+            {
+                ["isLinkedWorktree"] = wtInfo.IsLinkedWorktree,
+                ["projectRootHash"] = wtInfo.ProjectRootHash,
+                ["mainWorktreePath"] = wtInfo.MainWorktreePath,
+                ["branch"] = wtInfo.GitBranch,
+                ["sharedLocalPackagesPolicy"] = sharedPolicy,
+                ["brokenFileDependencies"] = brokenFileDeps
+            };
 
             // Build GUID -> Name map so assembly references in topology.json are always resolved to readable names
             var nameByGuid = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1974,6 +2039,7 @@ namespace MoritzWundke.Monocle.Editor
                 ["projectName"] = projectName,
                 ["projectRoot"] = ".",
                 ["solutionFile"] = slnFileName,
+                ["worktree"] = worktreeBlock,
                 ["editableRoots"] = editableRoots,
                 ["readOnlyRoots"] = readOnlyRoots,
                 ["assemblies"] = writableAssemblies,

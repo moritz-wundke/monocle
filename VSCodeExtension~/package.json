@@ -612,6 +612,42 @@
         "title": "Verify Style, .meta GUIDs, Assemblies & Rigor Invariants",
         "category": "Monocle",
         "icon": "$(verified)"
+      },
+      {
+        "command": "monocle.diagnoseWorktrees",
+        "title": "Diagnose AI Agents & Worktrees",
+        "category": "Monocle",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "monocle.installUwtSkill",
+        "title": "Install unity-worktree-cow (uwt) Skill",
+        "category": "Monocle",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "monocle.uwtSeedGolden",
+        "title": "Refresh Worktree Golden Snapshot (uwt seed)",
+        "category": "Monocle",
+        "icon": "$(database)"
+      },
+      {
+        "command": "monocle.uwtCreateWorktree",
+        "title": "Create CoW Worktree (uwt new)",
+        "category": "Monocle",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "monocle.uwtOpenWorktree",
+        "title": "Switch / Open Worktree...",
+        "category": "Monocle",
+        "icon": "$(repo-forked)"
+      },
+      {
+        "command": "monocle.uwtRemoveWorktree",
+        "title": "Remove CoW Worktree",
+        "category": "Monocle",
+        "icon": "$(trash)"
       }
     ],
     "menus": {
@@ -866,6 +902,30 @@
         },
         {
           "command": "monocle.verifyStyle",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.diagnoseWorktrees",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.installUwtSkill",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.uwtSeedGolden",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.uwtCreateWorktree",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.uwtOpenWorktree",
+          "when": "monocle.isUnityWorkspace"
+        },
+        {
+          "command": "monocle.uwtRemoveWorktree",
           "when": "monocle.isUnityWorkspace"
         },
         {

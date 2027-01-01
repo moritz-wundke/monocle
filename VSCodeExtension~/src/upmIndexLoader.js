@@ -421,6 +421,18 @@ function buildPackageEntryFromDisk({
  */
 function loadFallbackUpmIndex(projectRoot) {
   const packagesDir = path.join(projectRoot, 'Packages');
+  const normProjectRoot = normalizeFsPath(projectRoot);
+  const hostGitDirs = resolveGitDirs(normProjectRoot);
+  const isLinkedGitWorktree = Boolean(
+    hostGitDirs && !pathsEqual(hostGitDirs.gitDir, hostGitDirs.commonDir)
+  );
+  const monocleConfig = loadMonocleConfig(normProjectRoot);
+  const sharedLocalPolicy =
+    monocleConfig &&
+    monocleConfig.worktrees &&
+    String(monocleConfig.worktrees.sharedLocalPackagesPolicy || '').toLowerCase() === 'writable'
+      ? 'writable'
+      : 'readonly';
   const packageCacheRoot = normalizeFsPath(path.join(projectRoot, 'Library', 'PackageCache'));
   const manifest = readJsonSafe(path.join(packagesDir, 'manifest.json')) || {};
   const manifestDeps = manifest.dependencies || {};
@@ -509,14 +521,30 @@ function loadFallbackUpmIndex(projectRoot) {
     }
   }
 
-  const packages = Array.from(packagesByName.values()).sort((a, b) => {
-    const cmp = a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' });
-    return cmp !== 0 ? cmp : a.name.localeCompare(b.name);
-  });
+  const packages = Array.from(packagesByName.values())
+    .map((pkg) => {
+      if (
+        isLinkedGitWorktree &&
+        sharedLocalPolicy === 'readonly' &&
+        pkg.source === 'Local' &&
+        pkg.resolvedPath &&
+        !isPathInside(pkg.resolvedPath, normProjectRoot)
+      ) {
+        return {
+          ...pkg,
+          isReadOnly: true,
+          sharedAcrossWorktrees: true,
+          readOnlyReason: 'shared-worktree-package'
+        };
+      }
+      return pkg;
+    })
+    .sort((a, b) => {
+      const cmp = a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' });
+      return cmp !== 0 ? cmp : a.name.localeCompare(b.name);
+    });
 
-  const normProjectRoot = normalizeFsPath(projectRoot);
   const hostGitRepoRoot = findGitRepoRoot(normProjectRoot);
-  const monocleConfig = loadMonocleConfig(normProjectRoot);
 
   const gitReposByKey = new Map();
   for (const pkg of packages) {
@@ -583,7 +611,17 @@ function loadUpmIndex(projectRoot) {
   // Live fallback snapshot reconciles newly installed/removed packages before Unity finishes domain reload
   const liveFallback = loadFallbackUpmIndex(normRoot);
   const hostGitRepoRoot = findGitRepoRoot(normRoot);
+  const hostGitDirs = resolveGitDirs(normRoot);
+  const isLinkedGitWorktree = Boolean(
+    hostGitDirs && !pathsEqual(hostGitDirs.gitDir, hostGitDirs.commonDir)
+  );
   const monocleConfig = loadMonocleConfig(normRoot);
+  const sharedLocalPolicy =
+    monocleConfig &&
+    monocleConfig.worktrees &&
+    String(monocleConfig.worktrees.sharedLocalPackagesPolicy || '').toLowerCase() === 'writable'
+      ? 'writable'
+      : 'readonly';
 
   const gitReposByKey = new Map();
   const registerRepoDetail = (repoRoot, fallbackHasRemote = false) => {
@@ -649,7 +687,13 @@ function loadUpmIndex(projectRoot) {
     if (!rawPkg.resolvedPath || !fs.existsSync(rawPkg.resolvedPath)) continue;
 
     const resolvedPath = normalizeFsPath(rawPkg.resolvedPath);
-    const isReadOnly = Boolean(rawPkg.isReadOnly);
+    const isSharedExternalLocked =
+      Boolean(rawPkg.sharedAcrossWorktrees && rawPkg.isReadOnly) ||
+      (isLinkedGitWorktree &&
+        sharedLocalPolicy === 'readonly' &&
+        String(rawPkg.source || '') === 'Local' &&
+        !isPathInside(resolvedPath, normRoot));
+    const isReadOnly = Boolean(rawPkg.isReadOnly) || isSharedExternalLocked;
     let gitRepoRoot =
       rawPkg.gitRepoRoot && fs.existsSync(rawPkg.gitRepoRoot)
         ? normalizeFsPath(rawPkg.gitRepoRoot)
@@ -686,6 +730,9 @@ function loadUpmIndex(projectRoot) {
       isDirectDependency: isDirect,
       isModule: Boolean(rawPkg.isModule),
       isReadOnly,
+      sharedAcrossWorktrees: Boolean(rawPkg.sharedAcrossWorktrees) || isSharedExternalLocked,
+      readOnlyReason:
+        rawPkg.readOnlyReason || (isSharedExternalLocked ? 'shared-worktree-package' : null),
       hasAsmdef: Boolean(rawPkg.hasAsmdef),
       isInSolution: rawPkg.isInSolution !== false,
       gitRepoRoot,
@@ -774,6 +821,7 @@ module.exports = {
   pathsEqual,
   isPathInside,
   findGitRepoRoot,
+  resolveGitDirs,
   hasGitRemote,
   loadMonocleConfig,
   locateUnityProjectRoot,

@@ -134,6 +134,13 @@ namespace MoritzWundke.Monocle.Editor
             "None (Monocle topology, .meta & Roslyn checks only)"
         };
 
+        private static readonly string[] SharedWorktreePolicyValues = { "readonly", "writable" };
+        private static readonly List<string> SharedWorktreePolicyChoices = new List<string>
+        {
+            "Read-Only Guard [SHARED-WT 🔒] (Recommended — prevents parallel write races)",
+            "Writable (Allow edits to shared external file: packages across worktrees)"
+        };
+
         private static readonly (string id, string label)[] KnownAgentTargets =
         {
             ("agents-md", "AGENTS.md (Universal / Zed / Codex)"),
@@ -162,7 +169,8 @@ namespace MoritzWundke.Monocle.Editor
                     "VSCodium", "GrokCode", "Zed", "Neovim", "Bridge", "IPC", "Test", "Console",
                     "Roslyn", "Analyzers", "csproj", "Solution", "slnx", "AI", "Agents", "MCP",
                     "Skills", "Unity CLI", "Pipeline", "Style Guide", "EditorConfig", "AGENTS.md",
-                    "CLAUDE.md", "Rigor", "Topology", "Diagnostics", "Safe Mode"
+                    "CLAUDE.md", "Rigor", "Topology", "Diagnostics", "Safe Mode",
+                    "Worktree", "Worktrees", "uwt", "unity-worktree-cow", "Copy-on-Write", "Golden"
                 }),
                 activateHandler = (searchContext, rootElement) =>
                 {
@@ -307,6 +315,7 @@ namespace MoritzWundke.Monocle.Editor
             private VisualElement _readOnlyChildrenGroup;
             private VisualElement _gitChildrenGroup;
             private VisualElement _agentChildrenGroup;
+            private VisualElement _worktreeChildrenGroup;
             private VisualElement _agentTargetsGroup;
             private VisualElement _topologyPathWrapper;
             private VisualElement _rigorPathWrapper;
@@ -810,6 +819,9 @@ namespace MoritzWundke.Monocle.Editor
                 // Card 5: Unity Style Guide, Multi-Agent Rules & Rigor Verifier
                 container.Add(BuildStyleGuideSettingsCard());
 
+                // Card 6: Parallel CoW Git Worktrees (unity-worktree-cow / uwt)
+                container.Add(BuildWorktreesSettingsCard());
+
                 return container;
             }
 
@@ -1285,6 +1297,83 @@ namespace MoritzWundke.Monocle.Editor
                 return card;
             }
 
+            private VisualElement BuildWorktreesSettingsCard()
+            {
+                var (card, foldout) = CreateSettingsFoldoutCard("Parallel Copy-on-Write Worktrees & unity-worktree-cow (uwt)");
+
+                foldout.Add(CreateBoundToggle(
+                    foldout,
+                    "Enable Worktree Isolation & uwt Orchestration",
+                    "Enable per-worktree IPC bridge fencing, shared external file: UPM package read-only protection, and uwt worktree management.",
+                    () => _config.worktrees.enabled,
+                    v => _config.worktrees.enabled = v,
+                    "worktrees enabled uwt unity-worktree-cow cow"));
+
+                _worktreeChildrenGroup = new VisualElement();
+                _worktreeChildrenGroup.AddToClassList("monocle-indent");
+
+                _worktreeChildrenGroup.Add(CreateBoundDropdown(
+                    foldout,
+                    "Shared External file: UPM Policy",
+                    "Controls whether external local (file:) UPM packages outside the worktree are write-locked inside linked worktrees.",
+                    SharedWorktreePolicyValues,
+                    SharedWorktreePolicyChoices,
+                    () => string.Equals(_config.worktrees.sharedLocalPackagesPolicy, "writable", StringComparison.OrdinalIgnoreCase)
+                        ? "writable"
+                        : "readonly",
+                    v => _config.worktrees.sharedLocalPackagesPolicy = v,
+                    "sharedLocalPackagesPolicy shared-worktree-package readonly writable"));
+
+                _worktreeChildrenGroup.Add(CreateBoundTextField(
+                    foldout,
+                    "Default Worktree Parent Directory",
+                    "Keep '..' (sibling folders like '../Repo-feat') so relative 'file:../' UPM dependencies resolve at identical directory depth.",
+                    () => _config.worktrees.defaultParentDir ?? "..",
+                    v => _config.worktrees.defaultParentDir = string.IsNullOrWhiteSpace(v) ? ".." : v.Trim(),
+                    "defaultParentDir sibling worktree parent path"));
+
+                _worktreeChildrenGroup.Add(CreateBoundTextField(
+                    foldout,
+                    "Custom uwt Script Path",
+                    "Leave blank to auto-discover unity-worktree-cow.sh from .agents/skills/, .claude/skills/, .github/skills/, or PATH.",
+                    () => _config.worktrees.uwtScriptPath ?? string.Empty,
+                    v => _config.worktrees.uwtScriptPath = v?.Trim() ?? string.Empty,
+                    "uwtScriptPath unity-worktree-cow.sh script path"));
+
+                _worktreeChildrenGroup.Add(CreateBoundTextField(
+                    foldout,
+                    "Golden Snapshot Drift Commit Threshold",
+                    "Warn (UWT003) when .git/uwt/golden falls more than this many commits behind HEAD.",
+                    () => Math.Max(1, _config.worktrees.goldenDriftCommitThreshold).ToString(),
+                    v =>
+                    {
+                        if (int.TryParse(v, out int parsed) && parsed >= 1)
+                        {
+                            _config.worktrees.goldenDriftCommitThreshold = parsed;
+                        }
+                    },
+                    "goldenDriftCommitThreshold uwt003 golden seed commits"));
+
+                _worktreeChildrenGroup.Add(CreateBoundToggle(
+                    foldout,
+                    "Auto-Reopen Unity After uwt seed",
+                    "Automatically relaunch the Unity Editor on the main worktree after an IDE-coordinated 'uwt seed' refresh finishes.",
+                    () => _config.worktrees.autoReopenUnityAfterSeed,
+                    v => _config.worktrees.autoReopenUnityAfterSeed = v,
+                    "autoReopenUnityAfterSeed reopen relaunch seed"));
+
+                _worktreeChildrenGroup.Add(CreateBoundToggle(
+                    foldout,
+                    "Auto-Configure Claude Code & Cursor Worktree Hooks",
+                    "Generate .monocle/hooks/worktree-setup.sh and non-destructively wire .cursor/worktrees.json and .claude/settings.json when uwt is detected.",
+                    () => _config.worktrees.autoConfigureAgentHooks,
+                    v => _config.worktrees.autoConfigureAgentHooks = v,
+                    "autoConfigureAgentHooks cursor worktrees.json claude WorktreeCreate hooks"));
+
+                foldout.Add(_worktreeChildrenGroup);
+                return card;
+            }
+
             // -----------------------------------------------------------------
             // Control Factory Helpers (Two-Way Bound + Searchable)
             // -----------------------------------------------------------------
@@ -1562,6 +1651,7 @@ namespace MoritzWundke.Monocle.Editor
                 _readOnlyChildrenGroup?.SetEnabled(_config.includeReadOnlyPackages);
                 _gitChildrenGroup?.SetEnabled(_config.registerGitRepositories);
                 _agentChildrenGroup?.SetEnabled(_config.enableAgentIntegration);
+                _worktreeChildrenGroup?.SetEnabled(_config.worktrees != null && _config.worktrees.enabled);
 
                 string agentMode = (_config.styleGuide.agents.mode ?? "detected").Trim().ToLowerInvariant();
                 _agentTargetsGroup?.SetEnabled(agentMode != "off" && agentMode != "all");

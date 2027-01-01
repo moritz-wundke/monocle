@@ -11,12 +11,26 @@
  *   node Library/Monocle/mcp/monocle-mcp.js                         # Start MCP stdio server
  *   node Library/Monocle/mcp/monocle-mcp.js --list-tools            # Print available tools as JSON
  *   node Library/Monocle/mcp/monocle-mcp.js --tool <name> [--args '{}']
+ *   node Library/Monocle/mcp/monocle-mcp.js --worktree-init [targetWorktreePath] [--json] [--allow-shared-writes]
  */
 
+const path = require('path');
 const {
   resolveTargetUnityProjectRoot,
   MonocleMcpRuntime
 } = require('./src/agent/mcpTools');
+const {
+  isValidUnityProjectDirectory,
+  runWorktreeInit
+} = require('./src/worktree/worktreeInit');
+const { inspectGitWorktreeState } = require('./src/worktree/worktreeUtils');
+const {
+  diagnoseWorktreesAndUwt,
+  coordinateUwtSeedGolden
+} = require('./src/worktree/uwtManager');
+const {
+  inspectWorktreeLiveBridgeStatus
+} = require('./src/worktree/worktreeActions');
 
 const SERVER_NAME = 'monocle-unity';
 const SERVER_VERSION = '0.9.0';
@@ -36,7 +50,14 @@ function parseCliArgv(argv) {
     cliOverrides: {},
     fromZedCursor: false,
     fromZedFile: false,
-    outputFormat: 'json'
+    outputFormat: 'json',
+    worktreeInit: false,
+    worktreeInitTarget: null,
+    worktreeDoctor: false,
+    worktreeSeed: false,
+    worktreeList: false,
+    jsonOutput: false,
+    allowSharedWrites: false
   };
 
   const readVal = (idx, flag) => {
@@ -100,6 +121,25 @@ function parseCliArgv(argv) {
     } else if ((hit = readVal(i, '--scope')).matched) {
       opts.cliOverrides.scope = hit.value;
       i += hit.advance;
+    } else if (arg === '--worktree-init') {
+      opts.worktreeInit = true;
+      if (i + 1 < argv.length && !String(argv[i + 1]).startsWith('-')) {
+        opts.worktreeInitTarget = argv[i + 1];
+        i += 1;
+      }
+    } else if (arg.startsWith('--worktree-init=')) {
+      opts.worktreeInit = true;
+      opts.worktreeInitTarget = arg.slice('--worktree-init='.length);
+    } else if (arg === '--json') {
+      opts.jsonOutput = true;
+    } else if (arg === '--allow-shared-writes') {
+      opts.allowSharedWrites = true;
+    } else if (arg === '--worktree-doctor') {
+      opts.worktreeDoctor = true;
+    } else if (arg === '--worktree-seed') {
+      opts.worktreeSeed = true;
+    } else if (arg === '--worktree-list') {
+      opts.worktreeList = true;
     }
   }
   return opts;
@@ -583,9 +623,152 @@ function startMcpStdioServer(opts) {
   process.on('SIGTERM', shutdown);
 }
 
+function resolveWorktreeInitTargetPath(opts, scriptDir = __dirname) {
+  if (opts.worktreeInitTarget) {
+    return path.resolve(opts.worktreeInitTarget);
+  }
+  if (opts.projectPath) {
+    return path.resolve(opts.projectPath);
+  }
+  const cwd = process.cwd();
+  if (isValidUnityProjectDirectory(cwd)) {
+    return cwd;
+  }
+  // Inferred project root above <projectRoot>/Library/Monocle/mcp/monocle-mcp.js
+  const fromMcpDir = path.resolve(scriptDir, '..', '..', '..');
+  if (isValidUnityProjectDirectory(fromMcpDir)) {
+    return fromMcpDir;
+  }
+  return cwd;
+}
+
+function runWorktreeInitCli(opts, scriptDir = __dirname) {
+  const targetPath = resolveWorktreeInitTargetPath(opts, scriptDir);
+  const result = runWorktreeInit(targetPath, {
+    allowSharedWrites: Boolean(opts.allowSharedWrites)
+  });
+
+  if (opts.jsonOutput) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.exitCode;
+  }
+
+  if (!result.ok) {
+    process.stderr.write(`✗ [Monocle] --worktree-init failed: ${result.error}\n`);
+    return result.exitCode;
+  }
+
+  process.stdout.write(
+    `✓ [Monocle] Initialized worktree '${result.projectRoot}' (hash=${result.projectRootHash}, linked=${result.isLinkedWorktree}, policy=${result.sharedLocalPackagesPolicy}) in ${result.durationMs}ms.\n`
+  );
+  if (result.purgedStaleBridge) {
+    process.stdout.write(
+      `  • Purged stale cloned Library/Monocle/bridge.json (${result.purgedBridgeReason}).\n`
+    );
+  }
+  if (result.sharedExternalPackages.length > 0) {
+    for (const pkg of result.sharedExternalPackages) {
+      process.stdout.write(
+        `  • Shared external file: package '${pkg.packageName}' (${pkg.path}) -> ${pkg.readOnly ? 'READ-ONLY [SHARED-WT 🔒]' : 'writable'}\n`
+      );
+    }
+  }
+  if (result.brokenFileDependencies.length > 0) {
+    for (const broken of result.brokenFileDependencies) {
+      process.stderr.write(`⚠ [Monocle] ${broken.message}\n`);
+    }
+  }
+
+  return result.exitCode;
+}
+
+async function runWorktreeAdminCli(opts, scriptDir = __dirname) {
+  const targetPath = resolveWorktreeInitTargetPath(opts, scriptDir);
+  const isHuman = !opts.jsonOutput && opts.outputFormat === 'human';
+
+  if (opts.worktreeList) {
+    const wtState = inspectGitWorktreeState(targetPath, { runGitCli: true });
+    const entries = wtState.worktrees
+      .filter((w) => !w.bare)
+      .map((w) => ({
+        ...w,
+        liveBridge: inspectWorktreeLiveBridgeStatus(w.path)
+      }));
+    if (isHuman) {
+      process.stdout.write(
+        `[Monocle] Active Git Worktrees (${entries.length}) for '${wtState.mainWorktreePath}':\n`
+      );
+      for (const e of entries) {
+        const tag = e.isMain ? '[MAIN]' : '[CoW]';
+        const editorTag = e.liveBridge.unityRunning
+          ? `Unity Open${e.liveBridge.pid ? ` (PID ${e.liveBridge.pid})` : ''}`
+          : 'Unity Offline';
+        process.stdout.write(
+          `  • ${tag} ${e.branch || '(detached)'} -> ${e.path} (${editorTag})\n`
+        );
+      }
+    } else {
+      process.stdout.write(`${JSON.stringify({ worktrees: entries }, null, 2)}\n`);
+    }
+    return 0;
+  }
+
+  if (opts.worktreeDoctor) {
+    const report = await diagnoseWorktreesAndUwt(targetPath);
+    if (isHuman) {
+      process.stdout.write(
+        `[Monocle] Parallel Worktree & unity-worktree-cow Doctor (${report.projectRoot}, hash=${report.worktreeState.projectRootHash}):\n`
+      );
+      for (const d of report.diagnostics) {
+        process.stdout.write(
+          `  [${d.code}] ${d.severity.toUpperCase()}: ${d.message}\n`
+        );
+        if (d.quickFixTitle) {
+          process.stdout.write(`           -> Quick Fix: ${d.quickFixTitle}\n`);
+        }
+      }
+    } else {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    }
+    const hasError = report.diagnostics.some((d) => d.severity === 'error');
+    return hasError ? 1 : 0;
+  }
+
+  if (opts.worktreeSeed) {
+    const res = await coordinateUwtSeedGolden(targetPath, {
+      onProgress: isHuman
+        ? (msg) => process.stdout.write(`▶ [Monocle] ${msg}\n`)
+        : undefined,
+      onLine: isHuman
+        ? (line) => process.stdout.write(`  ${line}\n`)
+        : undefined
+    });
+    if (isHuman) {
+      if (res.ok) {
+        process.stdout.write(
+          `✓ [Monocle] Refreshed .git/uwt/golden snapshot${res.relaunchedUnity ? ' and relaunched Unity Editor' : ''}.\n`
+        );
+      } else {
+        process.stderr.write(
+          `✗ [Monocle] uwt seed failed: ${res.error || 'canceled'}\n`
+        );
+      }
+    } else {
+      process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    }
+    return res.ok ? 0 : 1;
+  }
+
+  return 0;
+}
+
 if (require.main === module) {
   const opts = parseCliArgv(process.argv.slice(2));
-  if (opts.listTools || opts.toolName) {
+  if (opts.worktreeInit) {
+    process.exit(runWorktreeInitCli(opts, __dirname));
+  } else if (opts.worktreeDoctor || opts.worktreeSeed || opts.worktreeList) {
+    runWorktreeAdminCli(opts, __dirname).then((code) => process.exit(code));
+  } else if (opts.listTools || opts.toolName) {
     runOneShotCli(opts).then((code) => process.exit(code));
   } else {
     startMcpStdioServer(opts);
@@ -599,5 +782,6 @@ module.exports = {
   parseToolArgsFlexible,
   buildEffectiveToolArgs,
   runOneShotCli,
+  runWorktreeInitCli,
   startMcpStdioServer
 };

@@ -3,8 +3,20 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { readJsonSafe, normalizeFsPath } = require('../upmIndexLoader');
+const { computeProjectRootHash } = require('../worktree/worktreeUtils');
 
 const BRIDGE_REL_PATH = path.join('Library', 'Monocle', 'bridge.json');
+const V1_VERIFY_RPC_ID = -9001;
+
+function tryUnlinkStaleBridgeFile(bridgePath) {
+  try {
+    if (bridgePath && fs.existsSync(bridgePath)) {
+      fs.unlinkSync(bridgePath);
+    }
+  } catch {
+    // Ignore EACCES / ENOENT
+  }
+}
 
 function isProcessAlive(pid) {
   if (!pid || typeof pid !== 'number' || pid <= 0) return true;
@@ -44,6 +56,7 @@ class UnityBridgeClient extends EventEmitter {
     this._reloadRetryMs = options.reloadRetryMs || 250;
 
     this._projectRoot = null;
+    this._expectedProjectRootHash = '';
     this._disposed = false;
 
     /** @type {'offline' | 'connecting' | 'connected' | 'reloading'} */
@@ -105,6 +118,7 @@ class UnityBridgeClient extends EventEmitter {
     this._closeWatchers();
     this._teardownSocket('Project changed');
     this._projectRoot = nextRoot;
+    this._expectedProjectRootHash = nextRoot ? computeProjectRootHash(nextRoot) : '';
 
     if (!nextRoot || this._disposed) {
       this._setStatus('offline');
@@ -247,7 +261,23 @@ class UnityBridgeClient extends EventEmitter {
       return;
     }
 
+    const expectedHash =
+      this._expectedProjectRootHash || computeProjectRootHash(this._projectRoot);
+    this._expectedProjectRootHash = expectedHash;
+
+    // 1. Schema v2 Worktree Fence: reject & purge cloned golden Library/Monocle/bridge.json from another worktree
+    const hasSchemaV2Hash =
+      typeof meta.projectRootHash === 'string' && meta.projectRootHash.trim().length > 0;
+    if (hasSchemaV2Hash && meta.projectRootHash.trim().toLowerCase() !== expectedHash) {
+      tryUnlinkStaleBridgeFile(bridgePath);
+      this._teardownSocket('Stale golden clone bridge.json from another worktree');
+      this._setStatus('offline');
+      return;
+    }
+
+    // 2. Process liveness gate before opening sockets or retry loops
     if (meta.pid && !isProcessAlive(Number(meta.pid))) {
+      tryUnlinkStaleBridgeFile(bridgePath);
       this._teardownSocket('Unity Editor process exited');
       this._setStatus('offline');
       return;
@@ -317,10 +347,21 @@ class UnityBridgeClient extends EventEmitter {
         const line = this._recvBuffer.slice(0, nlIdx).trim();
         this._recvBuffer = this._recvBuffer.slice(nlIdx + 1);
         if (!line) continue;
-        this._handleIncomingLine(sock, line, () => {
-          if (handshakeTimeout) {
-            clearTimeout(handshakeTimeout);
-            handshakeTimeout = null;
+        this._handleIncomingLine(sock, line, {
+          bridgePath,
+          expectedHash,
+          hasSchemaV2Hash,
+          fallbackMetaRoot:
+            typeof meta.projectRootRealpath === 'string' && meta.projectRootRealpath.trim()
+              ? meta.projectRootRealpath.trim()
+              : typeof meta.projectRoot === 'string' && meta.projectRoot.trim()
+                ? meta.projectRoot.trim()
+                : '',
+          onWelcomeVerified: () => {
+            if (handshakeTimeout) {
+              clearTimeout(handshakeTimeout);
+              handshakeTimeout = null;
+            }
           }
         });
       }
@@ -348,8 +389,14 @@ class UnityBridgeClient extends EventEmitter {
         const latestMeta = this._projectRoot
           ? readJsonSafe(path.join(this._projectRoot, BRIDGE_REL_PATH))
           : null;
+        const latestMatchesRoot =
+          latestMeta &&
+          (!latestMeta.projectRootHash ||
+            String(latestMeta.projectRootHash).trim().toLowerCase() ===
+              this._expectedProjectRootHash);
         if (
           latestMeta &&
+          latestMatchesRoot &&
           (latestMeta.status === 'domainReload' || latestMeta.status === 'restart') &&
           (!latestMeta.pid || isProcessAlive(Number(latestMeta.pid)))
         ) {
@@ -370,7 +417,7 @@ class UnityBridgeClient extends EventEmitter {
     }
   }
 
-  _handleIncomingLine(sock, line, onWelcomeReceived) {
+  _handleIncomingLine(sock, line, verifyCtx) {
     let msg;
     try {
       msg = JSON.parse(line);
@@ -379,9 +426,25 @@ class UnityBridgeClient extends EventEmitter {
     }
     if (!msg || typeof msg !== 'object') return;
 
+    const onWelcomeVerified =
+      typeof verifyCtx === 'function'
+        ? verifyCtx
+        : (verifyCtx && verifyCtx.onWelcomeVerified) || (() => {});
+
     // 1. Handshake responses
     if (msg.type === 'welcome') {
-      onWelcomeReceived();
+      if (verifyCtx && typeof verifyCtx === 'object' && !verifyCtx.hasSchemaV2Hash) {
+        // Legacy v1 bridge.json fallback: issue a single authenticated `ping` RPC and verify projectRoot realpath
+        sock._monoclePendingWelcomeState = msg.state || null;
+        this._sendRawLine(sock, {
+          id: V1_VERIFY_RPC_ID,
+          method: 'ping',
+          params: {}
+        });
+        return;
+      }
+
+      onWelcomeVerified();
       this._setStatus('connected');
       if (msg.state) {
         this._updateUnityState(msg.state);
@@ -391,6 +454,50 @@ class UnityBridgeClient extends EventEmitter {
 
     if (msg.type === 'error') {
       sock.destroy();
+      return;
+    }
+
+    // 1b. Legacy v1 `ping` project-root verification response
+    if (
+      Object.prototype.hasOwnProperty.call(msg, 'id') &&
+      Number(msg.id) === V1_VERIFY_RPC_ID
+    ) {
+      if (msg.error) {
+        sock.destroy();
+        return;
+      }
+      const pingState = msg.result && typeof msg.result === 'object' ? msg.result : {};
+      const welcomeState = sock._monoclePendingWelcomeState || {};
+      const remoteRoot =
+        pingState.projectRootRealpath ||
+        pingState.projectRoot ||
+        welcomeState.projectRootRealpath ||
+        welcomeState.projectRoot ||
+        (verifyCtx && verifyCtx.fallbackMetaRoot) ||
+        '';
+      const remoteHash = remoteRoot ? computeProjectRootHash(String(remoteRoot)) : '';
+
+      if (
+        verifyCtx &&
+        verifyCtx.expectedHash &&
+        (!remoteHash || remoteHash !== verifyCtx.expectedHash)
+      ) {
+        tryUnlinkStaleBridgeFile(verifyCtx.bridgePath);
+        if (this._socket === sock) {
+          this._socket = null;
+        }
+        try {
+          sock.destroy();
+        } catch {
+          // Ignore
+        }
+        this._setStatus('offline');
+        return;
+      }
+
+      onWelcomeVerified();
+      this._setStatus('connected');
+      this._updateUnityState({ ...welcomeState, ...pingState });
       return;
     }
 
@@ -577,6 +684,10 @@ class UnityBridgeClient extends EventEmitter {
     return this.request('verifyStyle', params, 25000);
   }
 
+  prepareForExternalShutdown(timeoutMs = 120000) {
+    return this.request('prepareForExternalShutdown', {}, timeoutMs);
+  }
+
   /**
    * Debounced background AssetDatabase.Refresh() trigger after structural IDE edits
    * (creating/deleting/renaming .cs, .asmdef, .asmref, package.json, or manifest.json).
@@ -612,5 +723,6 @@ class UnityBridgeClient extends EventEmitter {
 module.exports = {
   BRIDGE_REL_PATH,
   isProcessAlive,
+  tryUnlinkStaleBridgeFile,
   UnityBridgeClient
 };

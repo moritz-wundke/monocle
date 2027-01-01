@@ -47,6 +47,13 @@ namespace MoritzWundke.Monocle.Editor
         private static int _port;
         private static string _sessionToken;
         private static string _projectRoot;
+        private static string _projectRootRealpath;
+        private static string _projectRootHash;
+        private static bool _isLinkedWorktree;
+        private static string _gitBranch;
+        private static string _editorExecutablePath;
+        private static string _activeBuildTarget;
+        private static string _startedAtUtc;
         private static string _unityVersion;
         private static volatile bool _isPlaying;
         private static volatile bool _isPaused;
@@ -177,6 +184,12 @@ namespace MoritzWundke.Monocle.Editor
                 {
                     _projectRoot = MonocleWorkspaceSync.GetProjectRoot();
                     _unityVersion = Application.unityVersion;
+                    _startedAtUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+                    MonocleGitWorktreeInfo wtInfo = MonocleWorktreeManager.InspectGitWorktree(_projectRoot);
+                    _projectRootRealpath = wtInfo.ProjectRootRealpath;
+                    _projectRootHash = wtInfo.ProjectRootHash;
+                    _isLinkedWorktree = wtInfo.IsLinkedWorktree;
+                    _gitBranch = wtInfo.GitBranch;
                     RefreshCachedEditorFlags();
 
                     _sessionToken = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
@@ -259,8 +272,10 @@ namespace MoritzWundke.Monocle.Editor
                 string dir = Path.GetDirectoryName(bridgePath)!;
                 Directory.CreateDirectory(dir);
 
+                string nowIso = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
                 var meta = new Dictionary<string, object>
                 {
+                    ["schemaVersion"] = 2,
                     ["protocolVersion"] = 1,
                     ["status"] = status,
                     ["host"] = "127.0.0.1",
@@ -268,8 +283,14 @@ namespace MoritzWundke.Monocle.Editor
                     ["pid"] = Process.GetCurrentProcess().Id,
                     ["sessionToken"] = _sessionToken,
                     ["unityVersion"] = _unityVersion ?? string.Empty,
+                    ["editorExecutablePath"] = _editorExecutablePath ?? string.Empty,
                     ["projectRoot"] = _projectRoot,
-                    ["updatedAtUtc"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)
+                    ["projectRootRealpath"] = _projectRootRealpath ?? _projectRoot,
+                    ["projectRootHash"] = _projectRootHash ?? string.Empty,
+                    ["isLinkedWorktree"] = _isLinkedWorktree,
+                    ["gitBranch"] = _gitBranch,
+                    ["startedAtUtc"] = _startedAtUtc ?? nowIso,
+                    ["updatedAtUtc"] = nowIso
                 };
 
                 string json = MonocleWorkspaceSync.MiniJson.Serialize(meta, pretty: true) + "\n";
@@ -708,6 +729,61 @@ namespace MoritzWundke.Monocle.Editor
                     Dictionary<string, object> result = BuildCompilationStateResult();
                     result["projectRoot"] = root;
                     SendRpcResult(session, idObj, result);
+                    break;
+                }
+
+                case "prepareForExternalShutdown":
+                {
+                    if (EditorApplication.isPlaying)
+                    {
+                        EditorApplication.isPlaying = false;
+                    }
+
+                    bool canProceed = Application.isBatchMode ||
+                                      EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo();
+                    if (!canProceed)
+                    {
+                        SendRpcResult(session, idObj, new Dictionary<string, object>
+                        {
+                            ["ok"] = false,
+                            ["canceled"] = true
+                        });
+                        break;
+                    }
+
+                    AssetDatabase.SaveAssets();
+                    try
+                    {
+                        MonocleWorkspaceSync.SyncWorkspace(silent: true, slnPathOverride: null, slnContentOverride: null);
+                    }
+                    catch
+                    {
+                        // Best-effort workspace flush prior to shutdown
+                    }
+
+                    string editorPath = !string.IsNullOrEmpty(EditorApplication.applicationPath)
+                        ? EditorApplication.applicationPath
+                        : (_editorExecutablePath ?? string.Empty);
+                    string buildTarget = EditorUserBuildSettings.activeBuildTarget.ToString();
+                    int currentPid = Process.GetCurrentProcess().Id;
+
+                    SendRpcResult(session, idObj, new Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["canceled"] = false,
+                        ["pid"] = currentPid,
+                        ["editorPath"] = editorPath,
+                        ["buildTarget"] = buildTarget,
+                        ["unityVersion"] = Application.unityVersion ?? string.Empty
+                    });
+
+                    DeleteBridgeMetadataFile();
+
+                    EditorApplication.delayCall += () =>
+                    {
+                        StopServer(reason: "quitting", removeBridgeFile: true);
+                        EditorApplication.Exit(0);
+                    };
                     break;
                 }
 
@@ -1515,6 +1591,13 @@ namespace MoritzWundke.Monocle.Editor
             return new Dictionary<string, object>
             {
                 ["unityVersion"] = _unityVersion ?? string.Empty,
+                ["editorExecutablePath"] = _editorExecutablePath ?? string.Empty,
+                ["buildTarget"] = _activeBuildTarget ?? string.Empty,
+                ["projectRoot"] = _projectRoot ?? string.Empty,
+                ["projectRootRealpath"] = _projectRootRealpath ?? _projectRoot ?? string.Empty,
+                ["projectRootHash"] = _projectRootHash ?? string.Empty,
+                ["isLinkedWorktree"] = _isLinkedWorktree,
+                ["gitBranch"] = _gitBranch,
                 ["isPlaying"] = _isPlaying,
                 ["isPaused"] = _isPaused,
                 ["isCompiling"] = _isCompiling,
@@ -1531,6 +1614,18 @@ namespace MoritzWundke.Monocle.Editor
             _isCompiling = EditorApplication.isCompiling;
             _isUpdating = EditorApplication.isUpdating;
             _scriptCompilationFailed = EditorUtility.scriptCompilationFailed;
+            try
+            {
+                if (string.IsNullOrEmpty(_editorExecutablePath))
+                {
+                    _editorExecutablePath = EditorApplication.applicationPath;
+                }
+                _activeBuildTarget = EditorUserBuildSettings.activeBuildTarget.ToString();
+            }
+            catch
+            {
+                // Ignore Unity ECalls if invoked outside Unity native runtime
+            }
         }
 
         private static void EnqueueOnMainThread(Action action)

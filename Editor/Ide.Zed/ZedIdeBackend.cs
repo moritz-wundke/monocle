@@ -370,7 +370,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 : "  - WARNING: '.zed/settings.json' not generated yet. Run 'Assets > Monocle > Sync Workspace Now'.");
 
             report.AppendLine(File.Exists(tasksPath)
-                ? "  - OK: Zed '.zed/tasks.json' is synced (13 [Monocle] Unity tasks including cursor/script NUnit test runners & Play Mode controls)."
+                ? "  - OK: Zed '.zed/tasks.json' is synced (17 [Monocle] Unity tasks including cursor/script NUnit test runners, Play Mode controls & CoW Worktree tasks)."
                 : "  - INFO: '.zed/tasks.json' not generated yet.");
 
             report.AppendLine(File.Exists(debugPath)
@@ -408,7 +408,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 : "Optional: click 'Install / Update Zed Extension' below (zero Rust/rustup required) to enable inline NUnit test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & snippets.";
 
             EditorGUILayout.HelpBox(
-                "Zed mode syncs .zed/settings.json (Roslyn LSP, .asmdef JSON schemas, .meta exclusions, read_only_files guards & monocle-unity 14-tool MCP server), .zed/debug.json (Unity DAP), .zed/tasks.json (13 tasks including cursor/script NUnit test runners & Play Mode controls), and mounts your UPM packages in a multi-root 'UPM Packages' Zed worktree. " +
+                "Zed mode syncs .zed/settings.json (Roslyn LSP, .asmdef JSON schemas, .meta exclusions, read_only_files guards & monocle-unity 14-tool MCP server), .zed/debug.json (Unity DAP), .zed/tasks.json (17 tasks including cursor/script NUnit test runners, Play Mode controls & CoW Worktree tasks), and mounts your UPM packages in a multi-root 'UPM Packages' Zed worktree. " +
                 extStatusLine,
                 MessageType.None);
 
@@ -961,6 +961,30 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                     "unity_verify_style",
                     extraFlags: null,
                     reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: List Active Git & CoW Worktrees",
+                    effectiveMcpScript,
+                    new[] { "--worktree-list", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Diagnose CoW & uwt Status (UWT001-004)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-doctor", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Refresh Golden Snapshot (uwt seed)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-seed", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Sanitize Current Worktree (--worktree-init)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-init" },
+                    reveal: "always",
                     explicitUnityProjectRoot: normUnityRoot)
             };
 
@@ -1019,6 +1043,45 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             }
 
             return task;
+        }
+
+        private static Dictionary<string, object> BuildCliFlagsZedTask(
+            string label,
+            string mcpScriptPath,
+            string[] cliFlags,
+            string reveal,
+            string explicitUnityProjectRoot = null)
+        {
+            var args = new List<object>
+            {
+                mcpScriptPath
+            };
+
+            if (!string.IsNullOrEmpty(explicitUnityProjectRoot))
+            {
+                args.Add("--project-path");
+                args.Add(explicitUnityProjectRoot);
+            }
+
+            if (cliFlags != null)
+            {
+                foreach (string flag in cliFlags)
+                {
+                    if (!string.IsNullOrEmpty(flag))
+                    {
+                        args.Add(flag);
+                    }
+                }
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["label"] = label,
+                ["command"] = "node",
+                ["args"] = args,
+                ["cwd"] = !string.IsNullOrEmpty(explicitUnityProjectRoot) ? explicitUnityProjectRoot : "$ZED_WORKTREE_ROOT",
+                ["reveal"] = reveal
+            };
         }
 
         private static void EnsureZedJsonFileTypes(Dictionary<string, object> settingsRoot)

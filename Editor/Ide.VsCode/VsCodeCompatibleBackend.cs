@@ -270,10 +270,20 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             {
                 if (seenPaths.Add(pkg.WorkspaceRelativePath))
                 {
-                    string folderPrefix = pkg.IsReadOnly ? $"{ManagedTagPrefix}🔒 " : ManagedTagPrefix;
+                    string folderName;
+                    if (pkg.IsSharedAcrossWorktrees && pkg.IsReadOnly)
+                    {
+                        folderName = $"{ManagedTagPrefix}{pkg.DisplayName} ({pkg.Name}) [SHARED-WT 🔒]";
+                    }
+                    else
+                    {
+                        string folderPrefix = pkg.IsReadOnly ? $"{ManagedTagPrefix}🔒 " : ManagedTagPrefix;
+                        folderName = $"{folderPrefix}{pkg.DisplayName} ({pkg.Name})";
+                    }
+
                     finalFolders.Add(new Dictionary<string, object>
                     {
-                        ["name"] = $"{folderPrefix}{pkg.DisplayName} ({pkg.Name})",
+                        ["name"] = folderName,
                         ["path"] = pkg.WorkspaceRelativePath
                     });
                 }
@@ -320,7 +330,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             }
             if (context.EnforceReadOnlyPackages)
             {
-                ConfigureReadOnlySettings(settings);
+                ConfigureReadOnlySettings(settings, context.MountedPackages);
             }
             ConfigureWorkspaceExcludeSettings(settings, context.ShowLibraryFolder);
 
@@ -341,7 +351,9 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
             return workspaceChanged || folderSettingsChanged;
         }
 
-        private static void ConfigureReadOnlySettings(Dictionary<string, object> settings)
+        private static void ConfigureReadOnlySettings(
+            Dictionary<string, object> settings,
+            IReadOnlyList<MonocleMountedPackage> mountedPackages = null)
         {
             if (!settings.TryGetValue("files.readonlyInclude", out object includeObj) ||
                 includeObj is not Dictionary<string, object> readonlyInclude)
@@ -361,6 +373,27 @@ namespace MoritzWundke.Monocle.Editor.Ide.VsCode
 
             readonlyInclude["**/Library/PackageCache/**"] = true;
             readonlyInclude["**/Resources/PackageManager/BuiltInPackages/**"] = true;
+
+            if (mountedPackages != null)
+            {
+                foreach (MonocleMountedPackage pkg in mountedPackages)
+                {
+                    if (pkg == null || !pkg.IsSharedAcrossWorktrees || string.IsNullOrWhiteSpace(pkg.WorkspaceRelativePath))
+                    {
+                        continue;
+                    }
+
+                    string glob = $"{pkg.WorkspaceRelativePath.TrimEnd('/')}/**";
+                    if (pkg.IsReadOnly)
+                    {
+                        readonlyInclude[glob] = true;
+                    }
+                    else
+                    {
+                        readonlyInclude.Remove(glob);
+                    }
+                }
+            }
 
             if (!settings.TryGetValue("files.readonlyExclude", out object excludeObj) ||
                 excludeObj is not Dictionary<string, object> readonlyExclude)

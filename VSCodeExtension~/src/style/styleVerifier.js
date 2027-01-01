@@ -429,28 +429,77 @@ function runBuiltInTopologyVerification(projectRoot, resolvedStyle, targetFileKe
   const packagesMap = resolvedStyle.asmdefIndex.getPackagesMap();
   const excludedGlobs = resolvedStyle.styleConfig.scope.excludedPaths || [];
 
-  const readOnlyRootsAbs = [
-    normalizeFsPath(path.join(projectRoot, 'Library', 'PackageCache')),
-    normalizeFsPath(path.join(projectRoot, 'ProjectSettings', 'Packages'))
-  ];
+  const readOnlyRootEntries = [];
+  const registerReadOnlyEntry = (rawEntry) => {
+    if (!rawEntry) return;
+    if (typeof rawEntry === 'string') {
+      readOnlyRootEntries.push({
+        absPath: normalizeFsPath(path.resolve(projectRoot, rawEntry)),
+        reason: 'upm-cache',
+        packageName: null
+      });
+    } else if (typeof rawEntry === 'object' && typeof rawEntry.path === 'string') {
+      readOnlyRootEntries.push({
+        absPath: normalizeFsPath(path.resolve(projectRoot, rawEntry.path)),
+        reason: rawEntry.reason || 'readonly-root',
+        packageName: rawEntry.packageName || null
+      });
+    }
+  };
+
+  const topoRoots =
+    resolvedStyle.topology && Array.isArray(resolvedStyle.topology.readOnlyRoots)
+      ? resolvedStyle.topology.readOnlyRoots
+      : [
+          { path: 'Library/PackageCache', reason: 'upm-cache' },
+          { path: 'ProjectSettings/Packages', reason: 'unity-package-settings' }
+        ];
+  for (const entry of topoRoots) {
+    registerReadOnlyEntry(entry);
+  }
   if (resolvedStyle.upmIndex && resolvedStyle.upmIndex.editorBuiltInPackagesPath) {
-    readOnlyRootsAbs.push(normalizeFsPath(resolvedStyle.upmIndex.editorBuiltInPackagesPath));
+    registerReadOnlyEntry({
+      path: resolvedStyle.upmIndex.editorBuiltInPackagesPath,
+      reason: 'unity-builtin-packages'
+    });
+  }
+
+  // Also honor any readOnlyRoots persisted in .monocle/topology.json by --worktree-init
+  const persistedTopoPath = path.join(
+    projectRoot,
+    (resolvedStyle.styleConfig &&
+      resolvedStyle.styleConfig.verifier &&
+      resolvedStyle.styleConfig.verifier.topologyPath) ||
+      '.monocle/topology.json'
+  );
+  const persistedTopo = readJsonSafe(persistedTopoPath);
+  if (persistedTopo && Array.isArray(persistedTopo.readOnlyRoots)) {
+    for (const entry of persistedTopo.readOnlyRoots) {
+      registerReadOnlyEntry(entry);
+    }
   }
 
   // 1. Check explicitly passed files for read-only scope violations (MONOCLE001)
   if (targetFileKeys && targetFileKeys.size > 0) {
     for (const rawTarget of targetFileKeys.values()) {
-      const hitReadOnly = readOnlyRootsAbs.find((ro) => isPathInside(rawTarget, ro));
+      const hitReadOnly = readOnlyRootEntries.find((ro) =>
+        isPathInside(rawTarget, ro.absPath)
+      );
       if (hitReadOnly) {
+        const relTarget = toPosixRelative(projectRoot, rawTarget);
+        const msg =
+          hitReadOnly.reason === 'shared-worktree-package'
+            ? `Shared external UPM package${hitReadOnly.packageName ? ` '${hitReadOnly.packageName}'` : ''} ('${relTarget}') is read-only inside linked worktrees to prevent parallel edits on unbranched package code.`
+            : `Read-only UPM path '${relTarget}' cannot be edited in place. Embed the package into Packages/ first.`;
         diagnostics.push({
           file: rawTarget,
-          relativePath: toPosixRelative(projectRoot, rawTarget),
+          relativePath: relTarget,
           line: 1,
           column: 1,
           severity: 'error',
           code: 'MONOCLE001',
           source: 'monocle-topology',
-          message: `Read-only UPM path '${toPosixRelative(projectRoot, rawTarget)}' cannot be edited in place. Embed the package into Packages/ first.`
+          message: msg
         });
       }
     }

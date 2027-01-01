@@ -93,6 +93,50 @@
         "type": "string"
       }
     },
+    "worktrees": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Parallel Copy-on-Write Git worktree (unity-worktree-cow / uwt) orchestration, shared external file: UPM package write-guarding, golden snapshot drift tracking, and AI agent hook generation.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Monocle worktree isolation, status bar indicator, shared external file: UPM write-guards, and unity-worktree-cow (uwt) commands."
+        },
+        "uwtScriptPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit path to unity-worktree-cow.sh. Leave empty to auto-discover from .agents/skills/, .claude/skills/, .github/skills/, or PATH."
+        },
+        "defaultParentDir": {
+          "type": "string",
+          "default": "..",
+          "description": "Default parent directory for new Git worktrees (relative to the main repository root or absolute). Keep '..' (sibling folders) so relative 'file:../' UPM package offsets continue to resolve."
+        },
+        "sharedLocalPackagesPolicy": {
+          "type": "string",
+          "enum": ["readonly", "writable"],
+          "default": "readonly",
+          "description": "Write policy inside linked worktrees for external 'file:' UPM packages that live outside the worktree and are shared across worktrees on disk."
+        },
+        "goldenDriftCommitThreshold": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 50,
+          "description": "Commit count threshold between .git/uwt/monocle-golden-meta.json headSha and HEAD before UWT003 recommends refreshing the golden Library snapshot (uwt seed)."
+        },
+        "autoReopenUnityAfterSeed": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically relaunch the Unity Editor on the main worktree after an IDE-coordinated 'uwt seed' refresh completes."
+        },
+        "autoConfigureAgentHooks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically generate .monocle/hooks/worktree-setup.sh and non-destructively wire Cursor (.cursor/worktrees.json) and Claude Code (.claude/settings.json WorktreeCreate) hooks when uwt is detected."
+        }
+      }
+    },
     "styleGuide": {
       "type": "object",
       "additionalProperties": false,
