@@ -282,7 +282,7 @@ namespace MoritzWundke.Monocle.Editor
 
         internal static Assembly FindVstuAssembly(IEnumerable<Assembly> assemblies = null)
         {
-            Assembly[] pool = (assemblies ?? AppDomain.CurrentDomain.GetAssemblies()).ToArray();
+            Assembly[] pool = (assemblies ?? MonocleIdeRouter.GetLoadedAssemblies()).ToArray();
 
             foreach (string candidateName in VstuAssemblyNames)
             {

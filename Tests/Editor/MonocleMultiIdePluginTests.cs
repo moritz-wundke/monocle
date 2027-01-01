@@ -123,6 +123,9 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 canHandle: t => t.NormalizedBinaryName == "broken-ide",
                 onActivated: _ => throw new InvalidOperationException("Simulated OnActivated crash"));
 
+            var capturedWarnings = new List<string>();
+            MonocleIdeRouter.WarningLoggerOverride = msg => capturedWarnings.Add(msg);
+
             MonocleIdeRouter.SetRegisteredBackendsForTesting(new IMonocleIdeBackend[]
             {
                 new VsCodeCompatibleBackend(),
@@ -144,6 +147,8 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Assert.AreSame(DormantIdeBackend.Instance, MonocleIdeRouter.CurrentBackend);
             Assert.IsFalse(MonocleIdeRouter.IsEnabled);
             Assert.AreEqual(0, syncCalls);
+            Assert.IsTrue(capturedWarnings.Any(w => w.Contains("faulty-can-handle") && w.Contains("Simulated CanHandle crash")));
+            Assert.IsTrue(capturedWarnings.Any(w => w.Contains("faulty-activation") && w.Contains("Simulated OnActivated crash")));
         }
 
         [Test]

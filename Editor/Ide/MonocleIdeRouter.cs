@@ -21,6 +21,7 @@ namespace MoritzWundke.Monocle.Editor
         // Test hooks allowing deterministic EditMode unit tests without mutating user EditorPrefs
         internal static Func<string> EditorPathProviderOverride;
         internal static Action<bool> SyncDispatcherOverride;
+        internal static Action<string> WarningLoggerOverride;
 
         public static IReadOnlyList<IMonocleIdeBackend> RegisteredBackends => Backends;
 
@@ -104,7 +105,7 @@ namespace MoritzWundke.Monocle.Editor
                 // Fallback for standalone .NET test hosts or early batch-mode startup where Unity native TypeCache ECall is unavailable
                 var fallback = new List<Type>();
                 Type contract = typeof(IMonocleIdeBackend);
-                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                foreach (Assembly asm in GetLoadedAssemblies())
                 {
                     Type[] types;
                     try
@@ -151,10 +152,20 @@ namespace MoritzWundke.Monocle.Editor
             _lastRawPath = null;
         }
 
+        internal static IReadOnlyList<Assembly> GetLoadedAssemblies()
+        {
+#if UNITY_6000_5_OR_NEWER
+            return UnityEngine.Assemblies.CurrentAssemblies.GetLoadedAssemblies();
+#else
+            return AppDomain.CurrentDomain.GetAssemblies();
+#endif
+        }
+
         internal static void ResetToProductionState()
         {
             EditorPathProviderOverride = null;
             SyncDispatcherOverride = null;
+            WarningLoggerOverride = null;
             MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = null;
             MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = null;
             MonocleStyleSync.CompilerInfoOverrideForTesting = null;
@@ -337,6 +348,12 @@ namespace MoritzWundke.Monocle.Editor
 
         private static void SafeLogWarning(string message)
         {
+            if (WarningLoggerOverride != null)
+            {
+                WarningLoggerOverride(message);
+                return;
+            }
+
             try
             {
                 Debug.LogWarning(message);
