@@ -370,7 +370,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 : "  - WARNING: '.zed/settings.json' not generated yet. Run 'Assets > Monocle > Sync Workspace Now'.");
 
             report.AppendLine(File.Exists(tasksPath)
-                ? "  - OK: Zed '.zed/tasks.json' is synced (13 [Monocle] Unity tasks including cursor/script NUnit test runners & Play Mode controls)."
+                ? "  - OK: Zed '.zed/tasks.json' is synced (21 [Monocle] Unity tasks including cursor/script NUnit test runners, Play Mode controls & CoW Worktree tasks)."
                 : "  - INFO: '.zed/tasks.json' not generated yet.");
 
             report.AppendLine(File.Exists(debugPath)
@@ -408,7 +408,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 : "Optional: click 'Install / Update Zed Extension' below (zero Rust/rustup required) to enable inline NUnit test Code Actions, .asmdef GUID inlay hints, YAML usages, .meta rename sync & snippets.";
 
             EditorGUILayout.HelpBox(
-                "Zed mode syncs .zed/settings.json (Roslyn LSP, .asmdef JSON schemas, .meta exclusions, read_only_files guards & monocle-unity 14-tool MCP server), .zed/debug.json (Unity DAP), .zed/tasks.json (13 tasks including cursor/script NUnit test runners & Play Mode controls), and mounts your UPM packages in a multi-root 'UPM Packages' Zed worktree. " +
+                "Zed mode syncs .zed/settings.json (Roslyn LSP, .asmdef JSON schemas, .meta exclusions, read_only_files guards & monocle-unity 14-tool MCP server), .zed/debug.json (Unity DAP), .zed/tasks.json (21 tasks including cursor/script NUnit test runners, Play Mode controls & CoW Worktree tasks), and mounts your UPM packages in a multi-root 'UPM Packages' Zed worktree. " +
                 extStatusLine,
                 MessageType.None);
 
@@ -614,7 +614,7 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 }
             }
 
-            // Protect cached UPM packages in Zed via native `read_only_files` (matching VS Code's `files.readonlyInclude`)
+            // Protect cached & shared-worktree UPM packages in Zed via native `read_only_files` (matching VS Code's `files.readonlyInclude`)
             if (context.EnforceReadOnlyPackages)
             {
                 if (!settingsRoot.TryGetValue("read_only_files", out object roObj) ||
@@ -629,14 +629,46 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                 {
                     "**/[UPM] 🔒 */**",
                     "**/Library/PackageCache/**",
-                    "**/Resources/PackageManager/BuiltInPackages/**",
-                    "..."
+                    "**/Resources/PackageManager/BuiltInPackages/**"
                 })
                 {
                     if (existingReadOnly.Add(roPattern))
                     {
-                        readOnlyFiles.Add(roPattern);
+                        int ellipsisIdx = readOnlyFiles.FindIndex(x => x is string s && s == "...");
+                        if (ellipsisIdx >= 0) readOnlyFiles.Insert(ellipsisIdx, roPattern);
+                        else readOnlyFiles.Add(roPattern);
                     }
+                }
+
+                if (context.MountedPackages != null)
+                {
+                    foreach (MonocleMountedPackage pkg in context.MountedPackages)
+                    {
+                        if (pkg == null || !pkg.IsSharedAcrossWorktrees || string.IsNullOrWhiteSpace(pkg.WorkspaceRelativePath))
+                        {
+                            continue;
+                        }
+
+                        string sharedGlob = $"{pkg.WorkspaceRelativePath.TrimEnd('/')}/**";
+                        if (pkg.IsReadOnly)
+                        {
+                            if (existingReadOnly.Add(sharedGlob))
+                            {
+                                int ellipsisIdx = readOnlyFiles.FindIndex(x => x is string s && s == "...");
+                                if (ellipsisIdx >= 0) readOnlyFiles.Insert(ellipsisIdx, sharedGlob);
+                                else readOnlyFiles.Add(sharedGlob);
+                            }
+                        }
+                        else if (existingReadOnly.Remove(sharedGlob))
+                        {
+                            readOnlyFiles.RemoveAll(x => x is string s && string.Equals(s, sharedGlob, StringComparison.Ordinal));
+                        }
+                    }
+                }
+
+                if (existingReadOnly.Add("..."))
+                {
+                    readOnlyFiles.Add("...");
                 }
             }
 
@@ -961,6 +993,54 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                     "unity_verify_style",
                     extraFlags: null,
                     reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Install unity-worktree-cow Skill",
+                    effectiveMcpScript,
+                    new[] { "--worktree-install-skill", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Create CoW Worktree (uwt new)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-create", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Switch / Open Worktree",
+                    effectiveMcpScript,
+                    new[] { "--worktree-open", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Remove CoW Worktree (uwt remove)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-remove", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: List Active Git & CoW Worktrees",
+                    effectiveMcpScript,
+                    new[] { "--worktree-list", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Diagnose CoW & uwt Status (UWT001-004)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-doctor", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Refresh Golden Snapshot (uwt seed)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-seed", "--format", "human" },
+                    reveal: "always",
+                    explicitUnityProjectRoot: normUnityRoot),
+                BuildCliFlagsZedTask(
+                    $"{ManagedTaskPrefix}Worktrees: Sanitize Current Worktree (--worktree-init)",
+                    effectiveMcpScript,
+                    new[] { "--worktree-init" },
+                    reveal: "always",
                     explicitUnityProjectRoot: normUnityRoot)
             };
 
@@ -1019,6 +1099,45 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             }
 
             return task;
+        }
+
+        private static Dictionary<string, object> BuildCliFlagsZedTask(
+            string label,
+            string mcpScriptPath,
+            string[] cliFlags,
+            string reveal,
+            string explicitUnityProjectRoot = null)
+        {
+            var args = new List<object>
+            {
+                mcpScriptPath
+            };
+
+            if (!string.IsNullOrEmpty(explicitUnityProjectRoot))
+            {
+                args.Add("--project-path");
+                args.Add(explicitUnityProjectRoot);
+            }
+
+            if (cliFlags != null)
+            {
+                foreach (string flag in cliFlags)
+                {
+                    if (!string.IsNullOrEmpty(flag))
+                    {
+                        args.Add(flag);
+                    }
+                }
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["label"] = label,
+                ["command"] = "node",
+                ["args"] = args,
+                ["cwd"] = !string.IsNullOrEmpty(explicitUnityProjectRoot) ? explicitUnityProjectRoot : "$ZED_WORKTREE_ROOT",
+                ["reveal"] = reveal
+            };
         }
 
         private static void EnsureZedJsonFileTypes(Dictionary<string, object> settingsRoot)
@@ -1339,6 +1458,9 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                     if (!seenPaths.Add(normPkg)) continue;
 
                     bool isReadOnly = pkg.TryGetValue("isReadOnly", out object roObj) && roObj is bool rob && rob;
+                    bool isSharedAcrossWorktrees =
+                        pkg.TryGetValue("sharedAcrossWorktrees", out object swObj) && swObj is bool swb && swb;
+                    bool isSharedWorktreeReadOnly = isSharedAcrossWorktrees && isReadOnly;
                     string source = pkg.TryGetValue("source", out object srcObj) ? srcObj?.ToString() ?? string.Empty : string.Empty;
                     bool isDirect = !pkg.TryGetValue("isDirectDependency", out object ddObj) || (ddObj is bool ddb && ddb);
                     bool isModule = (pkg.TryGetValue("isModule", out object modObj) && modObj is bool mb && mb) ||
@@ -1351,9 +1473,10 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
 
                     bool shouldMountReadOnly =
                         isReadOnly &&
-                        config.includeReadOnlyPackages &&
-                        (isDirect || config.includeTransitivePackages) &&
-                        (!isModule || config.includeUnityModules);
+                        (isSharedWorktreeReadOnly ||
+                         (config.includeReadOnlyPackages &&
+                          (isDirect || config.includeTransitivePackages) &&
+                          (!isModule || config.includeUnityModules)));
 
                     if (!shouldMountEditable && !shouldMountReadOnly) continue;
 
@@ -1372,7 +1495,8 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                         relPath,
                         isReadOnly,
                         isDirect,
-                        isExternal));
+                        isExternal,
+                        isSharedAcrossWorktrees));
                 }
 
                 mounted.Sort((a, b) =>
@@ -1395,20 +1519,22 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
             string packageName,
             string displayName,
             bool isReadOnly,
-            HashSet<string> usedEntryNames = null)
+            HashSet<string> usedEntryNames = null,
+            bool isSharedAcrossWorktrees = false)
         {
             string prefix = isReadOnly ? ManagedReadOnlyUpmPrefix : ManagedUpmPrefix;
+            string sharedSuffix = isSharedAcrossWorktrees && isReadOnly ? " [SHARED-WT 🔒]" : string.Empty;
             string safeId = MonocleWorkspaceSync.SanitizeSinglePathSegment(packageName, maxLength: 96);
             string rawDisplay = !string.IsNullOrWhiteSpace(displayName) ? displayName : packageName;
             string safeDisplay = MonocleWorkspaceSync.SanitizeSinglePathSegment(rawDisplay, maxLength: 64);
 
             string candidate = string.Equals(safeDisplay, safeId, StringComparison.OrdinalIgnoreCase)
-                ? $"{prefix}{safeId}"
-                : $"{prefix}{safeDisplay} ({safeId})";
+                ? $"{prefix}{safeId}{sharedSuffix}"
+                : $"{prefix}{safeDisplay} ({safeId}){sharedSuffix}";
 
             if (usedEntryNames != null && !usedEntryNames.Add(candidate))
             {
-                candidate = $"{prefix}{safeDisplay} [{safeId}]";
+                candidate = $"{prefix}{safeDisplay} [{safeId}]{sharedSuffix}";
                 usedEntryNames.Add(candidate);
             }
 
@@ -1442,7 +1568,12 @@ namespace MoritzWundke.Monocle.Editor.Ide.Zed
                     if (!Directory.Exists(pkg.ResolvedFullPath)) continue;
 
                     string normTarget = MonocleWorkspaceSync.NormalizePath(pkg.ResolvedFullPath);
-                    string entryName = FormatUpmHubEntryName(pkg.Name, pkg.DisplayName, pkg.IsReadOnly, usedNames);
+                    string entryName = FormatUpmHubEntryName(
+                        pkg.Name,
+                        pkg.DisplayName,
+                        pkg.IsReadOnly,
+                        usedNames,
+                        pkg.IsSharedAcrossWorktrees);
                     desiredLinks.Add((entryName, normTarget));
                     desiredMap[entryName] = normTarget;
                 }

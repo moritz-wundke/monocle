@@ -25,7 +25,9 @@
     "cli",
     "style-guide",
     "editorconfig",
-    "roslyn"
+    "roslyn",
+    "worktree",
+    "uwt"
   ],
   "author": {
     "name": "Moritz Wundke",

@@ -15,6 +15,11 @@ const {
 const { AsmdefIndex } = require('../asmdef/asmdefIndex');
 const { readProjectUnityVersion } = require('../agent/unityCliIntegration');
 const {
+  normalizeWorktreesConfig,
+  inspectGitWorktreeState,
+  classifyManifestFileDependencies
+} = require('../worktree/worktreeUtils');
+const {
   DEFAULT_CURSOR_GLOBS,
   normalizeStyleGuideConfig,
   buildPresetEditorConfigSections,
@@ -581,6 +586,8 @@ function resolveEffectiveStyleGuide(projectRoot, options = {}) {
     isActive,
     activationReason,
     styleConfig,
+    rawMonocleConfig: rawConfig,
+    worktreeOverride: options.worktreeOverride || null,
     effectivePreset,
     stylePacks,
     resolvedEditorConfigSections,
@@ -613,6 +620,25 @@ function buildTopologyManifest(projectRoot, upmIndex, asmdefIndex, resolvedStyle
   const projectName = (upmIndex && upmIndex.projectName) || path.basename(normRoot);
   const solutionFile = (upmIndex && upmIndex.solutionFile) || `${projectName}.sln`;
 
+  const wtConfig = normalizeWorktreesConfig(resolvedStyle.rawMonocleConfig || {});
+  const wtState =
+    (resolvedStyle.worktreeOverride && resolvedStyle.worktreeOverride.wtState) ||
+    inspectGitWorktreeState(normRoot, { runGitCli: false, inferFromClonedMetadata: false });
+  const wtClassification =
+    (resolvedStyle.worktreeOverride && resolvedStyle.worktreeOverride.classification) ||
+    classifyManifestFileDependencies(normRoot, {
+      mainWorktreePath: wtState.mainWorktreePath,
+      isLinkedWorktree: wtState.isLinkedWorktree,
+      sharedLocalPackagesPolicy: wtConfig.sharedLocalPackagesPolicy,
+      branch: wtState.branch
+    });
+
+  const lockedSharedPkgNames = new Set(
+    wtClassification.externalShared
+      .filter((item) => item.isReadOnly)
+      .map((item) => item.packageName)
+  );
+
   const editableRoots = [];
   if (styleConfig.scope.applyToAssets) {
     editableRoots.push({
@@ -628,6 +654,7 @@ function buildTopologyManifest(projectRoot, upmIndex, asmdefIndex, resolvedStyle
   if (styleConfig.scope.applyToEditablePackages) {
     for (const pkg of packages) {
       if (!pkg || pkg.isReadOnly || pkg.isModule || !pkg.resolvedPath) continue;
+      if (lockedSharedPkgNames.has(pkg.name)) continue;
       const resolvedPkgPath = normalizeFsPath(pkg.resolvedPath);
       const isExternal = !isPathInside(resolvedPkgPath, normRoot);
       editableRoots.push({
@@ -640,10 +667,41 @@ function buildTopologyManifest(projectRoot, upmIndex, asmdefIndex, resolvedStyle
     }
   }
 
-  const readOnlyRoots = ['Library/PackageCache', 'ProjectSettings/Packages'];
+  const readOnlyRoots = [
+    { path: 'Library/PackageCache', reason: 'upm-cache' },
+    { path: 'ProjectSettings/Packages', reason: 'unity-package-settings' }
+  ];
   if (upmIndex && upmIndex.editorBuiltInPackagesPath) {
-    readOnlyRoots.push(toPosixRelative(normRoot, upmIndex.editorBuiltInPackagesPath));
+    readOnlyRoots.push({
+      path: toPosixRelative(normRoot, upmIndex.editorBuiltInPackagesPath),
+      reason: 'unity-builtin-packages'
+    });
   }
+  for (const sharedPkg of wtClassification.externalShared) {
+    if (!sharedPkg.isReadOnly) continue;
+    readOnlyRoots.push({
+      path: sharedPkg.relativePath,
+      packageName: sharedPkg.packageName,
+      reason: 'shared-worktree-package',
+      sharedAcrossWorktrees: true
+    });
+  }
+
+  const worktreeBlock = {
+    isLinkedWorktree: Boolean(wtState.isLinkedWorktree),
+    projectRootHash: wtState.projectRootHash,
+    mainWorktreePath: wtState.mainWorktreePath,
+    branch: wtState.branch || null,
+    sharedLocalPackagesPolicy: wtClassification.policy,
+    brokenFileDependencies: wtClassification.brokenDepth.map((b) => ({
+      packageName: b.packageName,
+      spec: b.spec,
+      attemptedPath: b.attemptedPath,
+      mainResolvedPath: b.mainResolvedPath,
+      recommendedSiblingPath: b.recommendedSiblingPath,
+      message: b.message
+    }))
+  };
 
   const allAssemblies = asmdefIndex ? asmdefIndex.getAllAssemblies() : [];
   const writableAssemblies = allAssemblies.filter((a) => !a.isReadOnly);
@@ -682,6 +740,7 @@ function buildTopologyManifest(projectRoot, upmIndex, asmdefIndex, resolvedStyle
     projectName,
     projectRoot: '.',
     solutionFile,
+    worktree: worktreeBlock,
     editableRoots,
     readOnlyRoots,
     assemblies: serializedAssemblies,
@@ -970,6 +1029,12 @@ function syncStyleGuideOnDisk(projectRoot, options = {}) {
   // 5. Optional .gitignore managed block for generated tool adapters & .monocle/
   const gitIgnorePath = path.join(normRoot, '.gitignore');
   if (styleConfig.agents.gitIgnoreGeneratedAdapters) {
+    if (
+      fs.existsSync(path.join(normRoot, '.monocle')) &&
+      !generatedShimRelPaths.includes('.monocle/')
+    ) {
+      generatedShimRelPaths.unshift('.monocle/');
+    }
     const existingGi = fs.existsSync(gitIgnorePath)
       ? fs.readFileSync(gitIgnorePath, 'utf8')
       : null;
@@ -1063,8 +1128,14 @@ function disableAndCleanStyleGuideOnDisk(projectRoot) {
 
   const giPath = path.join(normRoot, '.gitignore');
   if (fs.existsSync(giPath)) {
+    const currentCfg = normalizeStyleGuideConfig(loadMonocleConfig(normRoot) || {});
+    const preservedDotMonocle =
+      currentCfg.agents.gitIgnoreGeneratedAdapters &&
+      fs.existsSync(path.join(normRoot, '.monocle', 'hooks'))
+        ? ['.monocle/']
+        : [];
     const rawGi = fs.readFileSync(giPath, 'utf8');
-    const nextGi = upsertGitIgnoreAdapterBlock(rawGi, []);
+    const nextGi = upsertGitIgnoreAdapterBlock(rawGi, preservedDotMonocle);
     if (nextGi !== rawGi.replace(/\r\n/g, '\n')) {
       if (nextGi.trim()) {
         writeTextIfChanged(giPath, nextGi);

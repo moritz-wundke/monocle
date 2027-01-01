@@ -456,15 +456,22 @@ Written atomically by `MonocleBridgeServer` while Unity Editor is running (updat
 
 ```json
 {
+  "schemaVersion": 2,
   "protocolVersion": 1,
   "status": "listening",
   "host": "127.0.0.1",
   "port": 54812,
   "pid": 41892,
   "sessionToken": "64-char-random-hex-token",
-  "unityVersion": "6000.0.28f1",
+  "unityVersion": "6000.0.41f1",
+  "editorExecutablePath": "/Applications/Unity/Hub/Editor/6000.0.41f1/Unity.app/Contents/MacOS/Unity",
   "projectRoot": "/path/to/MyUnityGame",
-  "updatedAtUtc": "2026-12-18T14:30:00.0000000Z"
+  "projectRootRealpath": "/path/to/MyUnityGame",
+  "projectRootHash": "7c4a8d09ca3762af",
+  "isLinkedWorktree": true,
+  "gitBranch": "feat/ai-director",
+  "startedAtUtc": "2026-12-31T12:00:00.0000000Z",
+  "updatedAtUtc": "2026-12-31T12:00:00.0000000Z"
 }
 ```
 
@@ -488,6 +495,7 @@ Clients connect to `127.0.0.1:<port>` using newline-delimited JSON (`\n`):
   - `syncAgents` — Runs `MonocleAgentSync.SyncAgentEnvironment(...)` immediately.
   - `syncStyleGuide` — Runs `MonocleStyleSync.SyncStyleGuide(...)` immediately.
   - `verifyStyle` — Queries live Unity compilation & Roslyn (`CS####`/`UNT####`/`IDE####`) diagnostic state.
+  - `prepareForExternalShutdown` — Prompts to save dirty scenes (`EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()`), flushes assets & workspace sync, deletes `bridge.json`, and exits Unity cleanly so external `uwt seed` can snapshot `Library/` without file-lock collisions.
   - `discoverTests` / `runTests` — Queries or executes `EditMode` and `PlayMode` NUnit tests via `TestRunnerApi`.
 - **Server Push Events (`{ "type": "event", "event", "data" }`):**
   - `state` (`unityVersion`, `isPlaying`, `isPaused`, `isCompiling`, `isUpdating`, `scriptCompilationFailed`, `hasTestFramework`)
@@ -506,6 +514,14 @@ Exported automatically during Style Guide sync (`styleGuide.verifier.exportTopol
   "projectName": "MyUnityGame",
   "projectRoot": ".",
   "solutionFile": "MyUnityGame.slnx",
+  "worktree": {
+    "isLinkedWorktree": true,
+    "projectRootHash": "7c4a8d09ca3762af",
+    "mainWorktreePath": "/Users/dev/repos/MyUnityGame",
+    "branch": "feat/ai-director",
+    "sharedLocalPackagesPolicy": "readonly",
+    "brokenFileDependencies": []
+  },
   "editableRoots": [
     {
       "id": "project.assets",
@@ -513,18 +529,23 @@ Exported automatically during Style Guide sync (`styleGuide.verifier.exportTopol
       "source": "Assets",
       "isExternalToProjectRoot": false,
       "requiresMeta": true
-    },
-    {
-      "id": "com.studio.gameplay",
-      "path": "../../packages/com.studio.gameplay",
-      "source": "Local",
-      "isExternalToProjectRoot": true,
-      "requiresMeta": true
     }
   ],
   "readOnlyRoots": [
-    "Library/PackageCache",
-    "ProjectSettings/Packages"
+    {
+      "path": "Library/PackageCache",
+      "reason": "upm-cache"
+    },
+    {
+      "path": "ProjectSettings/Packages",
+      "reason": "unity-package-settings"
+    },
+    {
+      "path": "../packages/com.studio.gameplay",
+      "packageName": "com.studio.gameplay",
+      "reason": "shared-worktree-package",
+      "sharedAcrossWorktrees": true
+    }
   ],
   "assemblies": [
     {

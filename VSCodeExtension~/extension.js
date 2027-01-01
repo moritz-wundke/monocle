@@ -61,6 +61,17 @@ const {
   verifyStyleInteractive,
   disposeStyleResources
 } = require('./src/style/styleActions');
+const {
+  WorktreeStatusBarController
+} = require('./src/worktree/worktreeStatusBar');
+const {
+  installUwtSkillInteractive,
+  uwtSeedGoldenInteractive,
+  uwtCreateWorktreeInteractive,
+  uwtOpenWorktreeInteractive,
+  uwtRemoveWorktreeInteractive,
+  disposeWorktreeResources
+} = require('./src/worktree/worktreeActions');
 
 const CSHARP_DOCUMENT_SELECTOR = [
   { scheme: 'file', language: 'csharp' },
@@ -118,6 +129,7 @@ async function activate(context) {
 
   const unityBridge = new UnityBridgeClient();
   const unityStatusBar = new UnityStatusBarController(unityBridge);
+  const worktreeStatusBar = new WorktreeStatusBarController();
   const unityConsoleProvider = new UnityConsoleViewProvider(
     context,
     unityBridge,
@@ -185,6 +197,7 @@ async function activate(context) {
     asmdefDiagnostics,
     unityBridge,
     unityStatusBar,
+    worktreeStatusBar,
     unityConsoleProvider,
     unityTestController,
     yamlUsageIndex,
@@ -262,6 +275,7 @@ async function activate(context) {
 
     if (!currentUnityRoot) {
       lastUpmSignature = '';
+      worktreeStatusBar.setProjectRoot(null);
       treeProvider.setIndex(null);
       asmdefIndex.rebuild(null, null);
       yamlUsageIndex.rebuild(null, null);
@@ -270,6 +284,7 @@ async function activate(context) {
       return;
     }
 
+    worktreeStatusBar.setProjectRoot(currentUnityRoot);
     lastUpmSignature = getUpmStateSignature(currentUnityRoot);
     const indexData = loadUpmIndex(currentUnityRoot);
     treeProvider.setIndex(indexData);
@@ -873,6 +888,45 @@ async function activate(context) {
       })
     ),
 
+    // Phase 10 (v0.9.0): Parallel CoW Git Worktrees & unity-worktree-cow (uwt) Orchestration
+    vscode.commands.registerCommand('monocle.diagnoseWorktrees', () =>
+      diagnoseUnityCliAndAgentsInteractive(vscode, currentUnityRoot, {
+        extensionRoot: context.extensionPath,
+        unityBridge,
+        getUpmIndex: () => treeProvider.getIndex(),
+        asmdefIndex
+      })
+    ),
+    vscode.commands.registerCommand('monocle.installUwtSkill', () =>
+      installUwtSkillInteractive(vscode, currentUnityRoot, {
+        extensionRoot: context.extensionPath,
+        unityBridge,
+        getUpmIndex: () => treeProvider.getIndex(),
+        asmdefIndex,
+        onWorktreeStateChanged: () => worktreeStatusBar.refresh()
+      })
+    ),
+    vscode.commands.registerCommand('monocle.uwtSeedGolden', () =>
+      uwtSeedGoldenInteractive(vscode, currentUnityRoot, {
+        unityBridge,
+        onWorktreeStateChanged: () => worktreeStatusBar.refresh()
+      })
+    ),
+    vscode.commands.registerCommand('monocle.uwtCreateWorktree', () =>
+      uwtCreateWorktreeInteractive(vscode, currentUnityRoot, {
+        extensionRoot: context.extensionPath,
+        onWorktreeStateChanged: () => worktreeStatusBar.refresh()
+      })
+    ),
+    vscode.commands.registerCommand('monocle.uwtOpenWorktree', () =>
+      uwtOpenWorktreeInteractive(vscode, currentUnityRoot)
+    ),
+    vscode.commands.registerCommand('monocle.uwtRemoveWorktree', () =>
+      uwtRemoveWorktreeInteractive(vscode, currentUnityRoot, {
+        onWorktreeStateChanged: () => worktreeStatusBar.refresh()
+      })
+    ),
+
     // Git Actions
     vscode.commands.registerCommand('monocle.gitFocusScm', (node) =>
       gitBridge.focusScm(node && node.pkg)
@@ -1284,6 +1338,7 @@ function setupUpmWatchers(
         if (state && state.focused) {
           ensureNativeLibraryWatcher();
           checkAndReloadIfChanged();
+          worktreeStatusBar.refresh();
         }
       })
     );
@@ -1396,6 +1451,7 @@ async function resetCSharpDevKitCache() {
 function deactivate() {
   disposeAgentOutputChannel();
   disposeStyleResources();
+  disposeWorktreeResources();
 }
 
 module.exports = {

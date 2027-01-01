@@ -12,6 +12,14 @@ const {
 const { resolveUnityPathToFsPath } = require('../console/stackTraceParser');
 const { detectRigorCli } = require('../style/styleVerifier');
 const { initializeStyleGuideInteractive } = require('../style/styleActions');
+const {
+  discoverUwtScript,
+  normalizeScriptLf,
+  ensureGitAttributesShellLf,
+  installUwtSkill,
+  diagnoseWorktreesAndUwt,
+  coordinateUwtSeedGolden
+} = require('../worktree/uwtManager');
 
 let _outputChannel = null;
 
@@ -97,6 +105,24 @@ async function configureAgentsInteractive(
     }
   ];
 
+  const uwtDetected = discoverUwtScript(projectRoot);
+  if (!uwtDetected.found) {
+    items.push({
+      label: '$(git-branch) Install unity-worktree-cow (uwt) Skill for Instant Parallel Worktrees',
+      detail:
+        'Installs Unity-Technologies/unity-worktree-cow via npx skills, enforces LF in .gitattributes, and wires Cursor/Claude hooks',
+      id: 'installUwt'
+    });
+  } else {
+    items.push({
+      label: '$(database) Refresh Worktree Golden Snapshot (uwt seed)...',
+      description: 'unity-worktree-cow',
+      detail:
+        'Prompts Unity to save modified scenes, closes locks cleanly, seeds .git/uwt/golden, and reopens Unity',
+      id: 'seedUwt'
+    });
+  }
+
   if (diag.supportsPipeline && !diag.hasPipelineInManifest) {
     items.push({
       label: '$(plug) Install Unity Pipeline (com.unity.pipeline) for Live Unity CLI Commands',
@@ -118,10 +144,10 @@ async function configureAgentsInteractive(
   }
 
   items.push({
-    label: '$(pulse) Run AI Agent, Unity CLI & Safe Mode Doctor',
+    label: '$(pulse) Run AI Agent, Unity CLI, Safe Mode & Worktrees Doctor',
     detail: diag.safeModeDetected
       ? 'WARNING: Safe Mode / C# compile errors detected — inspect blocking CS#### diagnostics'
-      : 'Verify Node.js, monocle-mcp, Unity CLI, Pipeline status, and compilation health',
+      : 'Verify Node.js, monocle-mcp, Unity CLI, Pipeline, and unity-worktree-cow (UWT001–UWT004)',
     id: 'doctor'
   });
 
@@ -156,6 +182,16 @@ async function configureAgentsInteractive(
       getUpmIndex,
       asmdefIndex
     });
+    return;
+  }
+
+  if (picked.id === 'installUwt') {
+    await vscode.commands.executeCommand('monocle.installUwtSkill');
+    return;
+  }
+
+  if (picked.id === 'seedUwt') {
+    await vscode.commands.executeCommand('monocle.uwtSeedGolden');
     return;
   }
 
@@ -341,6 +377,7 @@ async function diagnoseUnityCliAndAgentsInteractive(
   const diag = await diagnoseUnityCliAndSafeMode(projectRoot);
   const cli = detectUnityCli({ forceRefresh: true });
   const rigorCli = await detectRigorCli();
+  const uwtReport = await diagnoseWorktreesAndUwt(projectRoot);
   const bridgeConnected = Boolean(unityBridge && unityBridge.isConnected());
   const bridgeState = unityBridge ? unityBridge.getUnityState() : null;
 
@@ -407,6 +444,27 @@ async function diagnoseUnityCliAndAgentsInteractive(
       chan.appendLine(`  ${err.raw}`);
     }
   }
+
+  chan.appendLine('');
+  chan.appendLine('--- Parallel Worktrees & unity-worktree-cow (UWT001–UWT004) ---');
+  chan.appendLine(
+    `Worktree Identity  : hash=${uwtReport.worktreeState.projectRootHash}, linked=${uwtReport.worktreeState.isLinkedWorktree}, branch=${uwtReport.worktreeState.branch || '(detached/none)'}`
+  );
+  if (
+    Array.isArray(summary.wiredWorktreeHooks) &&
+    summary.wiredWorktreeHooks.length > 0
+  ) {
+    chan.appendLine(
+      `Wired Agent Hooks  : ${summary.wiredWorktreeHooks.join(', ')}`
+    );
+  }
+  for (const d of uwtReport.diagnostics) {
+    const tag = d.severity.toUpperCase().padEnd(7);
+    chan.appendLine(`  [${d.code}] ${tag} ${d.title}: ${d.message}`);
+    if (d.quickFixTitle) {
+      chan.appendLine(`            -> Quick Fix: ${d.quickFixTitle}`);
+    }
+  }
   chan.appendLine('======================================================================');
   chan.show(true);
 
@@ -427,11 +485,32 @@ async function diagnoseUnityCliAndAgentsInteractive(
       });
     }
   } else {
-    vscode.window.showInformationMessage(
-      `Monocle Doctor: MCP server ready (${summary.wiredMcpConfigs.length} config(s), ${summary.harvestedSkillCount} skill(s)), Live Bridge: ${
+    const actionableUwt = uwtReport.diagnostics.find((d) => Boolean(d.quickFix));
+    const quickButtons = actionableUwt && actionableUwt.quickFixTitle
+      ? [actionableUwt.quickFixTitle]
+      : [];
+    const choice = await vscode.window.showInformationMessage(
+      `Monocle Doctor: MCP ready (${summary.wiredMcpConfigs.length} config(s), ${summary.harvestedSkillCount} skill(s)), Live Bridge: ${
         bridgeConnected ? 'Connected' : 'Offline'
-      }, Unity CLI: ${cli.installed ? 'Detected' : 'Not installed'}.`
+      }, uwt: ${uwtReport.uwt.found ? 'Detected' : 'Not installed'}.`,
+      ...quickButtons
     );
+    if (choice && actionableUwt && choice === actionableUwt.quickFixTitle) {
+      if (actionableUwt.quickFix === 'installUwtSkill') {
+        await vscode.commands.executeCommand('monocle.installUwtSkill');
+      } else if (actionableUwt.quickFix === 'uwtSeedGolden') {
+        await vscode.commands.executeCommand('monocle.uwtSeedGolden');
+      } else if (
+        actionableUwt.quickFix === 'normalizeCrLf' &&
+        uwtReport.uwt.scriptPath
+      ) {
+        normalizeScriptLf(uwtReport.uwt.scriptPath);
+        ensureGitAttributesShellLf(projectRoot);
+        vscode.window.showInformationMessage(
+          "Monocle: Normalized unity-worktree-cow.sh to LF and added '*.sh text eol=lf' to .gitattributes."
+        );
+      }
+    }
   }
 }
 

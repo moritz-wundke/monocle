@@ -120,6 +120,18 @@ namespace MoritzWundke.Monocle.Editor
         }
 
         [Serializable]
+        internal sealed class WorktreesConfig
+        {
+            public bool enabled = true;
+            public string uwtScriptPath = "";
+            public string defaultParentDir = "..";
+            public string sharedLocalPackagesPolicy = "readonly";
+            public int goldenDriftCommitThreshold = 50;
+            public bool autoReopenUnityAfterSeed = true;
+            public bool autoConfigureAgentHooks = true;
+        }
+
+        [Serializable]
         internal sealed class SyncConfig
         {
             public bool autoSyncOnSlnGeneration = true;
@@ -142,6 +154,7 @@ namespace MoritzWundke.Monocle.Editor
             {
                 "com.moritzwundke.monocle"
             };
+            public WorktreesConfig worktrees = new WorktreesConfig();
             public StyleGuideConfig styleGuide = new StyleGuideConfig();
         }
 
@@ -669,6 +682,12 @@ namespace MoritzWundke.Monocle.Editor
                 : string.Empty;
 
             SyncConfig config = LoadOrCreateConfig(projectRoot, createIfMissing: !silent);
+            MonocleGitWorktreeInfo wtInfo = MonocleWorktreeManager.InspectGitWorktree(projectRoot);
+            bool lockSharedExternalLocalPackages =
+                config.worktrees != null &&
+                config.worktrees.enabled &&
+                wtInfo.IsLinkedWorktree &&
+                !string.Equals(config.worktrees.sharedLocalPackagesPolicy, "writable", StringComparison.OrdinalIgnoreCase);
 
             // 1. Discover ALL UPM packages & project assemblies for the shared UPM Vision index and IDE sync context
             UnityEditor.PackageManager.PackageInfo[] packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
@@ -719,7 +738,16 @@ namespace MoritzWundke.Monocle.Editor
                 string resolvedFullPath = NormalizePath(pkg.resolvedPath);
                 if (!Directory.Exists(resolvedFullPath)) continue;
 
-                bool isReadOnly = IsPackageReadOnly(pkg, resolvedFullPath, packageCacheRoot, editorContentsRoot);
+                bool isExternalPackage = !IsPathInside(resolvedFullPath, projectRoot);
+                bool isSharedAcrossWorktrees =
+                    wtInfo.IsLinkedWorktree &&
+                    pkg.source == PackageSource.Local &&
+                    isExternalPackage;
+                bool isSharedWorktreeReadOnly =
+                    isSharedAcrossWorktrees && lockSharedExternalLocalPackages;
+                bool isReadOnly =
+                    IsPackageReadOnly(pkg, resolvedFullPath, packageCacheRoot, editorContentsRoot) ||
+                    isSharedWorktreeReadOnly;
                 bool isModule = string.Equals(pkg.type, "module", StringComparison.OrdinalIgnoreCase) ||
                                 pkg.name.StartsWith("com.unity.modules.", StringComparison.OrdinalIgnoreCase);
 
@@ -797,6 +825,8 @@ namespace MoritzWundke.Monocle.Editor
                     ["isDirectDependency"] = pkg.isDirectDependency,
                     ["isModule"] = isModule,
                     ["isReadOnly"] = isReadOnly,
+                    ["sharedAcrossWorktrees"] = isSharedAcrossWorktrees,
+                    ["readOnlyReason"] = isSharedWorktreeReadOnly ? "shared-worktree-package" : null,
                     ["hasAsmdef"] = hasAsmdef,
                     ["isInSolution"] = isInSolution,
                     ["gitRepoRoot"] = gitRepoRoot,
@@ -814,9 +844,10 @@ namespace MoritzWundke.Monocle.Editor
 
                 bool shouldMountReadOnly =
                     isReadOnly &&
-                    config.includeReadOnlyPackages &&
-                    (pkg.isDirectDependency || config.includeTransitivePackages) &&
-                    (!isModule || config.includeUnityModules);
+                    (isSharedWorktreeReadOnly ||
+                     (config.includeReadOnlyPackages &&
+                      (pkg.isDirectDependency || config.includeTransitivePackages) &&
+                      (!isModule || config.includeUnityModules)));
 
                 if ((shouldMountEditable || shouldMountReadOnly) && !IsPackageExcluded(pkg.name, config.excludedPackages))
                 {
@@ -831,7 +862,8 @@ namespace MoritzWundke.Monocle.Editor
                             pkgRelPath,
                             isReadOnly,
                             pkg.isDirectDependency,
-                            isExternal));
+                            isExternal,
+                            isSharedAcrossWorktrees));
                     }
                 }
             }
@@ -1271,6 +1303,21 @@ namespace MoritzWundke.Monocle.Editor
         {
             cfg ??= new SyncConfig();
             cfg.excludedPackages ??= new List<string> { "com.moritzwundke.monocle" };
+            cfg.worktrees ??= new WorktreesConfig();
+            cfg.worktrees.uwtScriptPath ??= string.Empty;
+            if (string.IsNullOrWhiteSpace(cfg.worktrees.defaultParentDir))
+            {
+                cfg.worktrees.defaultParentDir = "..";
+            }
+            cfg.worktrees.sharedLocalPackagesPolicy =
+                string.Equals(cfg.worktrees.sharedLocalPackagesPolicy?.Trim(), "writable", StringComparison.OrdinalIgnoreCase)
+                    ? "writable"
+                    : "readonly";
+            if (cfg.worktrees.goldenDriftCommitThreshold < 1)
+            {
+                cfg.worktrees.goldenDriftCommitThreshold = 50;
+            }
+
             cfg.styleGuide ??= new StyleGuideConfig();
             cfg.styleGuide.stylePacks ??= new List<string>();
             if (string.IsNullOrWhiteSpace(cfg.styleGuide.preset)) cfg.styleGuide.preset = "unity-modern";
@@ -1364,6 +1411,12 @@ namespace MoritzWundke.Monocle.Editor
                 else if (field.FieldType == typeof(string) && rawVal is string s)
                 {
                     field.SetValue(target, s);
+                }
+                else if (field.FieldType == typeof(int))
+                {
+                    if (rawVal is long l) field.SetValue(target, (int)l);
+                    else if (rawVal is int iv) field.SetValue(target, iv);
+                    else if (rawVal is double dv) field.SetValue(target, (int)dv);
                 }
                 else if (field.FieldType == typeof(List<string>) && rawVal is List<object> list)
                 {
