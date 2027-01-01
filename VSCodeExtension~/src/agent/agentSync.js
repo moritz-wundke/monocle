@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   readJsonSafe,
+  writeTextIfChanged,
   normalizeFsPath,
   toPathKey,
   pathsEqual,
@@ -20,7 +21,7 @@ const {
   classifyManifestFileDependencies,
   loadWorktreesConfig
 } = require('../worktree/worktreeUtils');
-const { syncWorktreeAgentHooksOnDisk } = require('../worktree/uwtManager');
+const { syncWorktreeAgentHooksOnDisk } = require('../worktree/worktreeHooks');
 
 const MCP_BUNDLE_REL_DIR = 'Library/Monocle/mcp';
 const MCP_ENTRY_REL_PATH = 'Library/Monocle/mcp/monocle-mcp.js';
@@ -29,19 +30,6 @@ const AGENT_STATUS_REL_PATH = 'Library/Monocle/agent-status.json';
 const HARVEST_MANIFEST_REL_PATH = 'Library/Monocle/harvested-skills.json';
 const HARVEST_MARKER_FILENAME = '.monocle-harvested.json';
 const BUILTIN_SKILL_NAME = 'monocle-unity';
-
-function writeTextIfChanged(filePath, content) {
-  if (fs.existsSync(filePath)) {
-    try {
-      if (fs.readFileSync(filePath, 'utf8') === content) return false;
-    } catch {
-      // Proceed to overwrite
-    }
-  }
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content, 'utf8');
-  return true;
-}
 
 function copyFileIfChanged(srcPath, destPath) {
   const srcBuf = fs.readFileSync(srcPath);

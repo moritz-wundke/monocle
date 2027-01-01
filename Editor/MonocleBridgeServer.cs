@@ -761,9 +761,10 @@ namespace MoritzWundke.Monocle.Editor
                         // Best-effort workspace flush prior to shutdown
                     }
 
-                    string editorPath = !string.IsNullOrEmpty(EditorApplication.applicationPath)
-                        ? EditorApplication.applicationPath
-                        : (_editorExecutablePath ?? string.Empty);
+                    string editorPath = ResolveEditorExecutablePath(
+                        !string.IsNullOrEmpty(EditorApplication.applicationPath)
+                            ? EditorApplication.applicationPath
+                            : (_editorExecutablePath ?? string.Empty));
                     string buildTarget = EditorUserBuildSettings.activeBuildTarget.ToString();
                     int currentPid = Process.GetCurrentProcess().Id;
 
@@ -1618,7 +1619,7 @@ namespace MoritzWundke.Monocle.Editor
             {
                 if (string.IsNullOrEmpty(_editorExecutablePath))
                 {
-                    _editorExecutablePath = EditorApplication.applicationPath;
+                    _editorExecutablePath = ResolveEditorExecutablePath(EditorApplication.applicationPath);
                 }
                 _activeBuildTarget = EditorUserBuildSettings.activeBuildTarget.ToString();
             }
@@ -1627,6 +1628,9 @@ namespace MoritzWundke.Monocle.Editor
                 // Ignore Unity ECalls if invoked outside Unity native runtime
             }
         }
+
+        internal static string ResolveEditorExecutablePath(string rawApplicationPath, bool? isMacOsOverride = null) =>
+            MonocleWorktreeManager.ResolveEditorExecutablePath(rawApplicationPath, isMacOsOverride);
 
         private static void EnqueueOnMainThread(Action action)
         {

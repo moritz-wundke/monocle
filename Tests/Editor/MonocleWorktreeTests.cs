@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using MoritzWundke.Monocle.Editor.Ide.VsCode;
+using MoritzWundke.Monocle.Editor.Ide.Zed;
 using NUnit.Framework;
 
 namespace MoritzWundke.Monocle.Editor.Tests
@@ -12,27 +14,40 @@ namespace MoritzWundke.Monocle.Editor.Tests
     public sealed class MonocleWorktreeTests
     {
         private string _tempDir;
+        private string _zedHubBaseDir;
+        private string _zedInstalledExtsDir;
 
         [SetUp]
         public void SetUp()
         {
             _tempDir = Path.Combine(Path.GetTempPath(), "monocle_uwt_cs_tests_" + Guid.NewGuid().ToString("N"));
+            _zedHubBaseDir = Path.Combine(Path.GetTempPath(), "monocle_uwt_zed_hubs_" + Guid.NewGuid().ToString("N"));
+            _zedInstalledExtsDir = Path.Combine(Path.GetTempPath(), "monocle_uwt_zed_exts_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
+            Directory.CreateDirectory(_zedHubBaseDir);
+            Directory.CreateDirectory(_zedInstalledExtsDir);
+            MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = _zedHubBaseDir;
+            MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = _zedInstalledExtsDir;
         }
 
         [TearDown]
         public void TearDown()
         {
+            MonocleWorkspaceSync.ZedWorkspacesBaseDirOverrideForTesting = null;
+            MonocleWorkspaceSync.ZedExtensionsDirOverrideForTesting = null;
             MonocleIdeRouter.ResetToProductionState();
-            if (!string.IsNullOrEmpty(_tempDir) && Directory.Exists(_tempDir))
+            foreach (string dir in new[] { _tempDir, _zedHubBaseDir, _zedInstalledExtsDir })
             {
-                try
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
                 {
-                    Directory.Delete(_tempDir, recursive: true);
-                }
-                catch
-                {
-                    // Best-effort temp cleanup
+                    try
+                    {
+                        Directory.Delete(dir, recursive: true);
+                    }
+                    catch
+                    {
+                        // Best-effort temp cleanup
+                    }
                 }
             }
         }
@@ -143,7 +158,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
             List<MonocleClassifiedFileDependency> mainDeps =
                 MonocleWorktreeManager.ClassifyManifestFileDependencies(mainRepo, mainInfo, "readonly");
             Assert.AreEqual(1, mainDeps.Count);
-            Assert.AreEqual("external-editable", mainDeps[0].Kind);
+            Assert.AreEqual(MonocleFileDependencyKind.ExternalEditable, mainDeps[0].Kind);
             Assert.IsFalse(mainDeps[0].IsReadOnly);
 
             // Sibling linked worktree
@@ -160,7 +175,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
             List<MonocleClassifiedFileDependency> roDeps =
                 MonocleWorktreeManager.ClassifyManifestFileDependencies(siblingWt, linkedInfo, "readonly");
             Assert.AreEqual(1, roDeps.Count);
-            Assert.AreEqual("external-shared", roDeps[0].Kind);
+            Assert.AreEqual(MonocleFileDependencyKind.ExternalShared, roDeps[0].Kind);
             Assert.IsTrue(roDeps[0].IsReadOnly);
             Assert.IsTrue(roDeps[0].SharedAcrossWorktrees);
             Assert.AreEqual("shared-worktree-package", roDeps[0].Reason);
@@ -204,7 +219,7 @@ namespace MoritzWundke.Monocle.Editor.Tests
             MonocleGitWorktreeInfo nestedInfo = MonocleWorktreeManager.InspectGitWorktree(nestedWt);
             List<MonocleClassifiedFileDependency> brokenDeps =
                 MonocleWorktreeManager.ClassifyManifestFileDependencies(nestedWt, nestedInfo, "readonly");
-            Assert.AreEqual("broken-depth", brokenDeps[0].Kind);
+            Assert.AreEqual(MonocleFileDependencyKind.BrokenDepth, brokenDeps[0].Kind);
         }
 
         [Test]
@@ -250,6 +265,186 @@ namespace MoritzWundke.Monocle.Editor.Tests
 
             string gitIgnore = File.ReadAllText(Path.Combine(_tempDir, ".gitignore"), Encoding.UTF8);
             StringAssert.Contains(".monocle/", gitIgnore);
+        }
+
+        [Test]
+        public void MountedPackageBinaryAbi_ExposesBoth7ArgAnd8ArgPublicConstructors()
+        {
+            ConstructorInfo ctor7 = typeof(MonocleMountedPackage).GetConstructor(new[]
+            {
+                typeof(string), typeof(string), typeof(string), typeof(string),
+                typeof(bool), typeof(bool), typeof(bool)
+            });
+            ConstructorInfo ctor8 = typeof(MonocleMountedPackage).GetConstructor(new[]
+            {
+                typeof(string), typeof(string), typeof(string), typeof(string),
+                typeof(bool), typeof(bool), typeof(bool), typeof(bool)
+            });
+
+            Assert.IsNotNull(ctor7, "v0.8.0 7-parameter MonocleMountedPackage public constructor must remain in compiled IL for third-party IMonocleIdeBackend binary compatibility.");
+            Assert.IsNotNull(ctor8, "v0.9.0 8-parameter MonocleMountedPackage public constructor must exist.");
+
+            var legacyPkg = (MonocleMountedPackage)ctor7.Invoke(new object[]
+            {
+                "com.studio.legacy", "Studio Legacy", "/tmp/legacy", "../legacy", false, true, true
+            });
+            Assert.IsFalse(legacyPkg.IsSharedAcrossWorktrees);
+            Assert.AreEqual("com.studio.legacy", legacyPkg.Name);
+        }
+
+        [Test]
+        public void ZedIdeBackend_EnforcesSharedWorktreeReadOnlyFilesAndHubBadgeParity()
+        {
+            string sharedPkgDir = Path.Combine(_tempDir, "packages", "com.studio.core");
+            string linkedWt = Path.Combine(_tempDir, "MainGame-feat-zed");
+            Directory.CreateDirectory(sharedPkgDir);
+            Directory.CreateDirectory(Path.Combine(linkedWt, "ProjectSettings"));
+            Directory.CreateDirectory(Path.Combine(linkedWt, "Library", "Monocle"));
+
+            // Configure `includeReadOnlyPackages: false` to verify shared-worktree packages are STILL loaded & guarded!
+            File.WriteAllText(
+                Path.Combine(linkedWt, "ProjectSettings", "Monocle.json"),
+                "{\n  \"includeReadOnlyPackages\": false,\n  \"enforceReadOnlyPackages\": true\n}\n",
+                Encoding.UTF8);
+
+            var indexObj = new Dictionary<string, object>
+            {
+                ["schemaVersion"] = 2L,
+                ["packages"] = new List<object>
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["name"] = "com.studio.core",
+                        ["displayName"] = "Studio Core",
+                        ["source"] = "Local",
+                        ["isReadOnly"] = true,
+                        ["sharedAcrossWorktrees"] = true,
+                        ["isDirectDependency"] = true,
+                        ["resolvedPath"] = sharedPkgDir
+                    }
+                }
+            };
+            File.WriteAllText(
+                Path.Combine(linkedWt, "Library", "Monocle", "upm-packages.json"),
+                MonocleWorkspaceSync.MiniJson.Serialize(indexObj, pretty: true) + "\n",
+                Encoding.UTF8);
+
+            List<MonocleMountedPackage> loaded = ZedIdeBackend.LoadMountedPackagesFromIndex(
+                linkedWt,
+                out MonocleWorkspaceSync.SyncConfig loadedCfg);
+            Assert.IsTrue(loadedCfg.enforceReadOnlyPackages);
+            Assert.AreEqual(1, loaded.Count, "Shared external worktree packages must remain mounted even when includeReadOnlyPackages is false.");
+            Assert.IsTrue(loaded[0].IsSharedAcrossWorktrees);
+            Assert.IsTrue(loaded[0].IsReadOnly);
+
+            var zedCtx = new MonocleSyncContext(
+                MonocleIdeRouter.BuildTarget("/Applications/Zed.app"),
+                linkedWt,
+                "MainGame-feat-zed",
+                Path.Combine(linkedWt, "MainGame-feat-zed.slnx"),
+                "MainGame-feat-zed.slnx",
+                isManualSync: true,
+                silent: true,
+                mountedPackages: loaded,
+                enforceReadOnlyPackages: true);
+
+            ZedIdeBackend.SyncZedWorkspaceFiles(zedCtx, out _, out _);
+
+            Dictionary<string, object> zedSettings = MonocleWorkspaceSync.LoadExistingJsonObject(
+                Path.Combine(linkedWt, ".zed", "settings.json"));
+            var roFiles = ((List<object>)zedSettings["read_only_files"]).Cast<string>().ToList();
+            CollectionAssert.Contains(roFiles, "../packages/com.studio.core/**");
+
+            string hubDir = MonocleWorkspaceSync.GetZedUpmPackagesHubDirectory(linkedWt);
+            string[] hubEntries = Directory.GetFileSystemEntries(hubDir)
+                .Select(Path.GetFileName)
+                .ToArray();
+            Assert.IsTrue(
+                hubEntries.Any(n => n.Contains("Studio Core") && n.Contains("[SHARED-WT 🔒]")),
+                $"Expected Zed UPM Packages hub entry with '[SHARED-WT 🔒]', found: {string.Join(", ", hubEntries)}");
+        }
+
+        [Test]
+        public void ResolveEditorExecutableAndBashAndGitIgnoreOptOutAndDoctorDrift_WorkCorrectly()
+        {
+            // 1. macOS `.app` bundle -> inner `Contents/MacOS/Unity` binary resolution
+            Assert.AreEqual(
+                "/Applications/Unity/Hub/Editor/6000.0.84f1/Unity.app/Contents/MacOS/Unity",
+                MonocleWorktreeManager.ResolveEditorExecutablePath(
+                    "/Applications/Unity/Hub/Editor/6000.0.84f1/Unity.app",
+                    isMacOsOverride: true));
+            Assert.AreEqual(
+                "/Applications/Unity/Hub/Editor/6000.0.84f1/Unity.app/Contents/MacOS/Unity",
+                MonocleWorktreeManager.ResolveEditorExecutablePath(
+                    "/Applications/Unity/Hub/Editor/6000.0.84f1/Unity.app/",
+                    isMacOsOverride: true));
+            Assert.AreEqual(
+                @"C:\Program Files\Unity\Hub\Editor\6000.0.84f1\Editor\Unity.exe",
+                MonocleWorktreeManager.ResolveEditorExecutablePath(
+                    @"C:\Program Files\Unity\Hub\Editor\6000.0.84f1\Editor\Unity.exe",
+                    isMacOsOverride: false));
+
+            // 2. Bash invocation uses `/usr/bin/env` + `"bash "` on POSIX when `/usr/bin/env` exists
+            if (!MonocleWorkspaceSync.IsWindows && File.Exists("/usr/bin/env"))
+            {
+                Assert.IsTrue(MonocleWorktreeManager.TryResolveUwtBashInvocation(
+                    out string runnerBin,
+                    out string prefixArg,
+                    out string displayBash));
+                Assert.AreEqual("/usr/bin/env", runnerBin);
+                Assert.AreEqual("bash ", prefixArg);
+                Assert.IsFalse(string.IsNullOrEmpty(displayBash));
+            }
+
+            // 3. `.gitignore` `styleGuide.agents.gitIgnoreGeneratedAdapters = false` opt-out
+            string optOutDir = Path.Combine(_tempDir, "OptOutProject");
+            Directory.CreateDirectory(Path.Combine(optOutDir, "ProjectSettings"));
+            string uwtScript = Path.Combine(optOutDir, ".agents", "skills", "unity-worktree-cow", "scripts", "unity-worktree-cow.sh");
+            Directory.CreateDirectory(Path.GetDirectoryName(uwtScript)!);
+            File.WriteAllText(uwtScript, "#!/usr/bin/env bash\nexit 0\n", new UTF8Encoding(false));
+            File.WriteAllText(
+                Path.Combine(optOutDir, "ProjectSettings", "Monocle.json"),
+                "{\n  \"styleGuide\": {\n    \"agents\": {\n      \"gitIgnoreGeneratedAdapters\": false\n    }\n  },\n  \"worktrees\": {\n    \"enabled\": true,\n    \"autoConfigureAgentHooks\": true\n  }\n}\n",
+                Encoding.UTF8);
+
+            MonocleWorkspaceSync.SyncConfig optOutCfg = MonocleWorkspaceSync.LoadOrCreateConfig(optOutDir, createIfMissing: false);
+            List<string> wired = MonocleWorktreeHooks.SyncWorktreeAgentHooks(optOutDir, optOutCfg.worktrees);
+            CollectionAssert.Contains(wired, ".monocle/hooks/worktree-setup.sh");
+            Assert.IsFalse(
+                File.Exists(Path.Combine(optOutDir, ".gitignore")),
+                "SyncWorktreeAgentHooks must not create .gitignore when gitIgnoreGeneratedAdapters is false.");
+
+            // 4. Doctor UWT002 cross-volume on uncreated defaultParentDir & UWT003 BuildTarget drift
+            Directory.CreateDirectory(Path.Combine(optOutDir, ".git", "uwt", "golden"));
+            File.WriteAllText(Path.Combine(optOutDir, ".git", "HEAD"), "ref: refs/heads/main\n", Encoding.UTF8);
+            Directory.CreateDirectory(Path.Combine(optOutDir, "Library"));
+            File.WriteAllText(
+                Path.Combine(optOutDir, "Library", "EditorUserBuildSettings.asset"),
+                "%YAML 1.1\n--- !u!114 &1\nEditorUserBuildSettings:\n  m_ActiveBuildTarget: 13\n",
+                Encoding.UTF8);
+            Assert.AreEqual("Android", MonocleWorktreeManager.ReadActiveBuildTarget(optOutDir));
+
+            File.WriteAllText(
+                Path.Combine(optOutDir, ".git", "uwt", "monocle-golden-meta.json"),
+                "{\n  \"seededAtUtc\": \"2026-04-20T10:00:00Z\",\n  \"buildTarget\": \"StandaloneOSX\"\n}\n",
+                Encoding.UTF8);
+
+            string otherVolParent = Path.Combine(_tempDir, "ExternalDrive", "uncreated", "worktrees");
+            Directory.CreateDirectory(Path.Combine(_tempDir, "ExternalDrive"));
+            optOutCfg.worktrees.defaultParentDir = otherVolParent;
+
+            List<MonocleUwtDiagnostic> diags = MonocleWorktreeManager.RunWorktreeDoctor(
+                optOutDir,
+                optOutCfg.worktrees,
+                volumeIdProviderOverride: dir => dir.Contains("ExternalDrive") ? "vol-ext-2" : "vol-main-1");
+
+            MonocleUwtDiagnostic uwt002 = diags.First(d => d.Code == "UWT002");
+            Assert.AreEqual(MonocleUwtDiagnosticSeverity.Error, uwt002.Severity);
+            StringAssert.Contains("different filesystem volumes", uwt002.Message);
+
+            MonocleUwtDiagnostic uwt003 = diags.First(d => d.Code == "UWT003");
+            Assert.AreEqual(MonocleUwtDiagnosticSeverity.Warning, uwt003.Severity);
+            StringAssert.Contains("BuildTarget changed (StandaloneOSX -> Android)", uwt003.Message);
         }
     }
 }

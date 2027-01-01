@@ -7,6 +7,7 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const {
   readJsonSafe,
+  writeTextIfChanged,
   normalizeFsPath,
   pathsEqual,
   isPathInside
@@ -17,44 +18,132 @@ const {
   UnityBridgeClient
 } = require('../bridge/unityBridgeClient');
 const { readProjectUnityVersion } = require('../agent/unityCliIntegration');
-const { upsertGitIgnoreAdapterBlock } = require('../style/stylePresets');
 const {
+  resolvePhysicalRealpath,
+  findNearestExistingDirectory,
   loadWorktreesConfig,
   inspectGitWorktreeState
 } = require('./worktreeUtils');
+const {
+  WORKTREE_SETUP_HOOK_REL,
+  CLAUDE_WORKTREE_CREATE_HOOK_REL,
+  buildWorktreeSetupHookScript,
+  buildClaudeWorktreeCreateHookScript,
+  syncWorktreeAgentHooksOnDisk
+} = require('./worktreeHooks');
 
 const GOLDEN_META_FILENAME = 'monocle-golden-meta.json';
-const WORKTREE_SETUP_HOOK_REL = '.monocle/hooks/worktree-setup.sh';
-const CLAUDE_WORKTREE_CREATE_HOOK_REL = '.monocle/hooks/claude-worktree-create.sh';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function writeTextIfChanged(filePath, content) {
-  if (fs.existsSync(filePath)) {
-    try {
-      if (fs.readFileSync(filePath, 'utf8') === content) return false;
-    } catch {
-      // Proceed to overwrite
-    }
-  }
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content, 'utf8');
-  return true;
+const UNITY_BUILD_TARGET_BY_ID = Object.freeze({
+  2: 'StandaloneOSX',
+  4: 'StandaloneOSXIntel',
+  5: 'StandaloneWindows',
+  9: 'iOS',
+  13: 'Android',
+  19: 'StandaloneWindows64',
+  20: 'WebGL',
+  21: 'WSAPlayer',
+  24: 'StandaloneLinux64',
+  25: 'PS4',
+  27: 'StandaloneOSXIntel64',
+  31: 'XboxOne',
+  37: 'tvOS',
+  38: 'Switch',
+  44: 'PS5',
+  46: 'GameCoreXboxSeries',
+  47: 'GameCoreXboxOne',
+  48: 'VisionOS'
+});
+
+/**
+ * Map a numeric Unity `BuildTarget` enum value (from `EditorUserBuildSettings.asset` YAML) to its canonical name.
+ * @param {number} id
+ * @returns {string}
+ */
+function mapUnityBuildTargetId(id) {
+  const num = Number(id);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const intId = Math.trunc(num);
+  return UNITY_BUILD_TARGET_BY_ID[intId] || `BuildTarget:${intId}`;
 }
 
-function writeExecutableLfScript(filePath, content) {
-  const lf = String(content || '').replace(/\r\n/g, '\n');
-  const changed = writeTextIfChanged(filePath, lf);
-  if (process.platform !== 'win32') {
+/**
+ * Read active Unity `BuildTarget` offline from `Library/EditorUserBuildSettings.asset`
+ * (or `ProjectSettings/EditorUserBuildSettings.asset` if serialized as YAML).
+ *
+ * @param {string} projectRoot
+ * @returns {string}
+ */
+function readProjectActiveBuildTarget(projectRoot) {
+  if (!projectRoot || typeof projectRoot !== 'string') return '';
+  const candidates = [
+    path.join(projectRoot, 'Library', 'EditorUserBuildSettings.asset'),
+    path.join(projectRoot, 'ProjectSettings', 'EditorUserBuildSettings.asset')
+  ];
+
+  for (const filePath of candidates) {
     try {
-      fs.chmodSync(filePath, 0o755);
+      if (!fs.existsSync(filePath)) continue;
+      const buf = fs.readFileSync(filePath);
+      const headSlice = buf.subarray(0, Math.min(buf.length, 32768)).toString('utf8');
+      const m = /^\s*m_ActiveBuildTarget:\s*(-?\d+)\s*$/m.exec(headSlice);
+      if (m && m[1]) {
+        const mapped = mapUnityBuildTargetId(Number(m[1]));
+        if (mapped) return mapped;
+      }
     } catch {
-      // Best-effort chmod
+      // Ignore unreadable or binary asset
     }
   }
-  return changed;
+  return '';
+}
+
+/**
+ * Probe OS-level Copy-on-Write file clone capability (`cp -c` on macOS APFS, `cp --reflink=always` on Linux)
+ * inside an existing writable directory, cleaning up temporary probe files unconditionally.
+ *
+ * @param {string} dirPath
+ * @param {string} [platform]
+ * @returns {{ applicable: boolean, supported: boolean }}
+ */
+function probeNativeCowCloneSupport(dirPath, platform = process.platform) {
+  if ((platform !== 'darwin' && platform !== 'linux') || !dirPath) {
+    return { applicable: false, supported: false };
+  }
+  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const srcFile = path.join(dirPath, `.monocle-cow-src-${suffix}`);
+  const dstFile = path.join(dirPath, `.monocle-cow-dst-${suffix}`);
+  try {
+    fs.writeFileSync(srcFile, 'cow', 'utf8');
+  } catch {
+    return { applicable: false, supported: false };
+  }
+
+  try {
+    const cpArgs =
+      platform === 'darwin'
+        ? ['-c', srcFile, dstFile]
+        : ['--reflink=always', srcFile, dstFile];
+    execFileSync('cp', cpArgs, {
+      stdio: 'ignore',
+      timeout: 3000,
+      windowsHide: true
+    });
+    return { applicable: true, supported: true };
+  } catch {
+    return { applicable: true, supported: false };
+  } finally {
+    try {
+      if (fs.existsSync(srcFile)) fs.unlinkSync(srcFile);
+    } catch {}
+    try {
+      if (fs.existsSync(dstFile)) fs.unlinkSync(dstFile);
+    } catch {}
+  }
 }
 
 /**
@@ -725,18 +814,37 @@ async function diagnoseWorktreesAndUwt(projectRoot, options = {}) {
     });
   }
 
-  // UWT002 — CoW Filesystem Support (`uwt doctor` + same-volume parent dir check)
+  // UWT002 — CoW Filesystem Support (`uwt doctor` + same-volume & parent-dir CoW check)
   const resolvedParentDir = path.isAbsolute(wtConfig.defaultParentDir)
     ? normalizeFsPath(wtConfig.defaultParentDir)
     : normalizeFsPath(path.resolve(mainRoot, wtConfig.defaultParentDir));
+  const existingParentTarget = findNearestExistingDirectory(resolvedParentDir);
+  const statDevFn =
+    typeof options.statDevFn === 'function'
+      ? options.statDevFn
+      : (p) => fs.statSync(p).dev;
 
   let crossVolumeMismatch = false;
   try {
-    if (fs.existsSync(mainRoot) && fs.existsSync(resolvedParentDir)) {
-      const devMain = fs.statSync(mainRoot).dev;
-      const devParent = fs.statSync(resolvedParentDir).dev;
-      if (devMain && devParent && devMain !== devParent) {
-        crossVolumeMismatch = true;
+    if (fs.existsSync(mainRoot) && existingParentTarget && fs.existsSync(existingParentTarget)) {
+      if (process.platform === 'win32') {
+        const rootMain = path.parse(resolvePhysicalRealpath(mainRoot)).root.toLowerCase();
+        const rootParent = path.parse(resolvePhysicalRealpath(existingParentTarget)).root.toLowerCase();
+        if (rootMain && rootParent && rootMain !== rootParent) {
+          crossVolumeMismatch = true;
+        }
+      }
+      if (!crossVolumeMismatch) {
+        const devMain = statDevFn(mainRoot);
+        const devParent = statDevFn(existingParentTarget);
+        if (
+          typeof devMain === 'number' &&
+          typeof devParent === 'number' &&
+          (devMain !== 0 || devParent !== 0) &&
+          devMain !== devParent
+        ) {
+          crossVolumeMismatch = true;
+        }
       }
     }
   } catch {
@@ -765,15 +873,41 @@ async function diagnoseWorktreesAndUwt(projectRoot, options = {}) {
       timeoutMs: 12000
     });
     if (docRes.exitCode === 0) {
-      diagnostics.push({
-        code: 'UWT002',
-        severity: 'ok',
-        status: 'ok',
-        title: 'Copy-on-Write Filesystem Support',
-        message: `CoW block-cloning verified by 'uwt doctor' on '${mainRoot}' and '${resolvedParentDir}'.`,
-        quickFix: null,
-        quickFixTitle: null
-      });
+      let parentCowUnsupported = false;
+      if (
+        existingParentTarget &&
+        !pathsEqual(existingParentTarget, mainRoot)
+      ) {
+        const mainProbe = probeNativeCowCloneSupport(mainRoot);
+        if (mainProbe.applicable && mainProbe.supported) {
+          const parentProbe = probeNativeCowCloneSupport(existingParentTarget);
+          if (parentProbe.applicable && !parentProbe.supported) {
+            parentCowUnsupported = true;
+          }
+        }
+      }
+
+      if (parentCowUnsupported) {
+        diagnostics.push({
+          code: 'UWT002',
+          severity: 'warning',
+          status: 'unsupported-parent-fs',
+          title: 'Copy-on-Write Filesystem Support',
+          message: `defaultParentDir ('${resolvedParentDir}', probed at '${existingParentTarget}') does not support Copy-on-Write block cloning. ${getPlatformCowRequirementMessage()}`,
+          quickFix: null,
+          quickFixTitle: null
+        });
+      } else {
+        diagnostics.push({
+          code: 'UWT002',
+          severity: 'ok',
+          status: 'ok',
+          title: 'Copy-on-Write Filesystem Support',
+          message: `CoW block-cloning verified by 'uwt doctor' on '${mainRoot}' and '${resolvedParentDir}'.`,
+          quickFix: null,
+          quickFixTitle: null
+        });
+      }
     } else {
       const rawOut = (docRes.stderr || docRes.stdout || '').trim().split(/\r?\n/)[0] || '';
       diagnostics.push({
@@ -843,6 +977,7 @@ async function diagnoseWorktreesAndUwt(projectRoot, options = {}) {
       const driftReasons = [];
       const currentVersion = readProjectUnityVersion(mainRoot) || '';
       const currentLockHash = computePackagesLockHash(mainRoot) || '';
+      const currentBuildTarget = readProjectActiveBuildTarget(mainRoot) || '';
 
       if (meta) {
         if (
@@ -860,6 +995,15 @@ async function diagnoseWorktreesAndUwt(projectRoot, options = {}) {
           meta.packagesLockHash !== currentLockHash
         ) {
           driftReasons.push('Packages/packages-lock.json changed since last seed');
+        }
+        if (
+          meta.buildTarget &&
+          currentBuildTarget &&
+          String(meta.buildTarget).toLowerCase() !== currentBuildTarget.toLowerCase()
+        ) {
+          driftReasons.push(
+            `BuildTarget changed (${meta.buildTarget} -> ${currentBuildTarget})`
+          );
         }
         if (meta.headSha && wtState.headSha && meta.headSha !== wtState.headSha) {
           const behind = countCommitsBetween(mainRoot, meta.headSha, 'HEAD');
@@ -994,22 +1138,89 @@ async function waitForUnityProjectLocksReleased(mainWorktreePath, pid, timeoutMs
   };
 }
 
-function launchUnityEditorDetached(editorExecutablePath, projectPath) {
-  if (!editorExecutablePath || !fs.existsSync(editorExecutablePath)) {
-    return false;
+/**
+ * Resolve a raw Unity `EditorApplication.applicationPath` (which on macOS may point to the outer `.app` bundle
+ * directory `.../Unity.app`) into the actual inner executable binary (`.../Unity.app/Contents/MacOS/Unity`).
+ *
+ * @param {string} editorExecutablePath
+ * @param {string} [platform]
+ * @returns {string}
+ */
+function resolveUnityExecutableForLaunch(editorExecutablePath, platform = process.platform) {
+  if (!editorExecutablePath || typeof editorExecutablePath !== 'string') return '';
+  const trimmed = editorExecutablePath.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return '';
+
+  if (platform === 'darwin') {
+    let isDir = false;
+    try {
+      isDir = fs.existsSync(trimmed) && fs.statSync(trimmed).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (/\.app$/i.test(trimmed) || isDir) {
+      return path.join(trimmed, 'Contents', 'MacOS', 'Unity');
+    }
   }
+  return trimmed;
+}
+
+/**
+ * Spawn Unity Editor detached with `-projectPath <projectPath>`, safely handling `.app` bundles on macOS
+ * and listening for `'error'` vs `'spawn'` so invalid/non-executable paths never emit unhandled async errors.
+ *
+ * @param {string} editorExecutablePath
+ * @param {string} projectPath
+ * @param {{ platform?: string }} [options]
+ * @returns {Promise<boolean>}
+ */
+function launchUnityEditorDetached(editorExecutablePath, projectPath, options = {}) {
+  const resolvedBin = resolveUnityExecutableForLaunch(
+    editorExecutablePath,
+    options.platform || process.platform
+  );
+  if (!resolvedBin) return Promise.resolve(false);
+
   try {
-    const child = spawn(editorExecutablePath, ['-projectPath', projectPath], {
-      cwd: projectPath,
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: false
-    });
-    child.unref();
-    return true;
+    if (!fs.existsSync(resolvedBin) || !fs.statSync(resolvedBin).isFile()) {
+      return Promise.resolve(false);
+    }
   } catch {
-    return false;
+    return Promise.resolve(false);
   }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (!settled) {
+        settled = true;
+        resolve(ok);
+      }
+    };
+
+    let child;
+    try {
+      child = spawn(resolvedBin, ['-projectPath', projectPath], {
+        cwd: projectPath,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      });
+    } catch {
+      finish(false);
+      return;
+    }
+
+    child.once('error', () => finish(false));
+    child.once('spawn', () => {
+      try {
+        child.unref();
+      } catch {
+        // Ignore
+      }
+      finish(true);
+    });
+  });
 }
 
 /**
@@ -1056,11 +1267,17 @@ async function coordinateUwtSeedGolden(projectRoot, options = {}) {
   }
 
   const mainRoot = doctor.mainWorktreePath;
+  const warnings = [];
   const dirtyCritical = getUncommittedCriticalUnityFiles(mainRoot);
-  if (dirtyCritical.length > 0 && typeof options.confirmUncommitted === 'function') {
-    const proceed = await options.confirmUncommitted(dirtyCritical);
-    if (!proceed) {
-      return { ok: false, canceled: true, stage: 'uncommitted-cancel' };
+  if (dirtyCritical.length > 0) {
+    const warnMsg = `Warning: Uncommitted changes detected in ProjectVersion.txt or Packages/manifest.json (${dirtyCritical.join(', ')}); golden snapshot will capture the uncommitted working tree state.`;
+    warnings.push(warnMsg);
+    report(warnMsg);
+    if (typeof options.confirmUncommitted === 'function') {
+      const proceed = await options.confirmUncommitted(dirtyCritical);
+      if (!proceed) {
+        return { ok: false, canceled: true, stage: 'uncommitted-cancel', warnings };
+      }
     }
   }
 
@@ -1084,7 +1301,11 @@ async function coordinateUwtSeedGolden(projectRoot, options = {}) {
   if (
     options.unityBridge &&
     options.unityBridge.isConnected() &&
-    pathsEqual(options.unityBridge.getProjectRoot(), mainRoot)
+    (pathsEqual(options.unityBridge.getProjectRoot(), mainRoot) ||
+      pathsEqual(
+        resolvePhysicalRealpath(options.unityBridge.getProjectRoot()),
+        resolvePhysicalRealpath(mainRoot)
+      ))
   ) {
     activeMainBridge = options.unityBridge;
   } else if (unityPid > 0) {
@@ -1165,7 +1386,7 @@ async function coordinateUwtSeedGolden(projectRoot, options = {}) {
     editorPathToRelaunch
   ) {
     report('Relaunching Unity Editor...');
-    relaunchedUnity = launchUnityEditorDetached(editorPathToRelaunch, mainRoot);
+    relaunchedUnity = await launchUnityEditorDetached(editorPathToRelaunch, mainRoot);
   }
 
   if (seedRes.exitCode !== 0) {
@@ -1181,6 +1402,9 @@ async function coordinateUwtSeedGolden(projectRoot, options = {}) {
   }
 
   const refreshedGit = inspectGitWorktreeState(mainRoot, { runGitCli: false });
+  if (!buildTarget) {
+    buildTarget = readProjectActiveBuildTarget(mainRoot) || '';
+  }
   let goldenMetaPath = null;
   let goldenMeta = null;
   if (refreshedGit.gitCommonDir) {
@@ -1201,291 +1425,9 @@ async function coordinateUwtSeedGolden(projectRoot, options = {}) {
     goldenMetaPath,
     goldenMeta,
     wasUnityRunning,
-    relaunchedUnity
+    relaunchedUnity,
+    warnings
   };
-}
-
-// ---------------------------------------------------------------------------
-// Section 4.5: Non-Destructive Agent Hook Sync (Cursor & Claude Code)
-// ---------------------------------------------------------------------------
-
-function buildWorktreeSetupHookScript() {
-  return [
-    '#!/usr/bin/env bash',
-    'set -euo pipefail',
-    'WT_PATH="${1:-$PWD}"',
-    '',
-    'UWT=""',
-    'for candidate in \\',
-    '  "$WT_PATH/.agents/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh" \\',
-    '  "$WT_PATH/.claude/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh" \\',
-    '  "$WT_PATH/.github/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh"; do',
-    '  if [ -f "$candidate" ]; then UWT="$candidate"; break; fi',
-    'done',
-    '',
-    'if [ -z "$UWT" ] && command -v uwt >/dev/null 2>&1; then',
-    '  UWT="$(command -v uwt)"',
-    'fi',
-    '',
-    'if [ -n "$UWT" ]; then',
-    '  bash "$UWT" hydrate "$WT_PATH"',
-    'fi',
-    '',
-    'if [ -f "$WT_PATH/Library/Monocle/mcp/monocle-mcp.js" ]; then',
-    '  node "$WT_PATH/Library/Monocle/mcp/monocle-mcp.js" --worktree-init "$WT_PATH" || {',
-    '    rc=$?',
-    '    [ "$rc" -eq 2 ] && exit 0',
-    '    exit "$rc"',
-    '  }',
-    'fi',
-    ''
-  ].join('\n');
-}
-
-function buildClaudeWorktreeCreateHookScript() {
-  return [
-    '#!/usr/bin/env bash',
-    '# Managed by Monocle (com.moritzwundke.monocle) — Claude Code WorktreeCreate hook',
-    'set -euo pipefail',
-    '',
-    'STDIN_JSON=""',
-    'if [ ! -t 0 ]; then',
-    '  STDIN_JSON="$(cat)"',
-    'fi',
-    '',
-    'WT_NAME="${1:-}"',
-    'HOOK_CWD=""',
-    'if [ -n "$STDIN_JSON" ] && command -v node >/dev/null 2>&1; then',
-    '  eval "$(printf \'%s\' "$STDIN_JSON" | node -e \'',
-    '    let d = "";',
-    '    process.stdin.on("data", c => d += c);',
-    '    process.stdin.on("end", () => {',
-    '      try {',
-    '        const j = JSON.parse(d);',
-    '        const q = s => String(s || "").replace(/\\x27/g, "\\x27\\\\\\x27\\x27");',
-    '        if (j.name) console.log("WT_NAME=\\x27" + q(j.name) + "\\x27");',
-    '        if (j.cwd) console.log("HOOK_CWD=\\x27" + q(j.cwd) + "\\x27");',
-    '      } catch {}',
-    '    });',
-    '  \')"',
-    'fi',
-    '',
-    'if [ -z "$WT_NAME" ]; then',
-    '  WT_NAME="wt-$(date +%s)"',
-    'fi',
-    '',
-    'REPO_ROOT="${CLAUDE_PROJECT_DIR:-${HOOK_CWD:-$PWD}}"',
-    'REPO_NAME="$(basename "$REPO_ROOT")"',
-    'SAFE_SLUG="$(printf \'%s\' "$WT_NAME" | sed \'s|^refs/heads/||; s|[^A-Za-z0-9._-]|-|g; s|--*|-|g; s|^-||; s|-$||\')"',
-    '[ -z "$SAFE_SLUG" ] && SAFE_SLUG="worktree"',
-    '',
-    'PARENT_DIR=".."',
-    'CONFIGURED_UWT=""',
-    'if [ -f "$REPO_ROOT/ProjectSettings/Monocle.json" ] && command -v node >/dev/null 2>&1; then',
-    '  eval "$(node -e \'',
-    '    const fs = require("fs");',
-    '    try {',
-    '      const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));',
-    '      const wt = (cfg && cfg.worktrees) || {};',
-    '      const q = s => String(s || "").replace(/\\x27/g, "\\x27\\\\\\x27\\x27");',
-    '      if (wt.defaultParentDir) console.log("PARENT_DIR=\\x27" + q(wt.defaultParentDir) + "\\x27");',
-    '      if (wt.uwtScriptPath) console.log("CONFIGURED_UWT=\\x27" + q(wt.uwtScriptPath) + "\\x27");',
-    '    } catch {}',
-    '  \' "$REPO_ROOT/ProjectSettings/Monocle.json")"',
-    'fi',
-    '',
-    'case "$PARENT_DIR" in',
-    '  /*) RESOLVED_PARENT="$PARENT_DIR" ;;',
-    '  *) RESOLVED_PARENT="$(cd "$REPO_ROOT" && mkdir -p "$PARENT_DIR" && cd "$PARENT_DIR" && pwd -P)" ;;',
-    'esac',
-    'TARGET_PATH="$RESOLVED_PARENT/${REPO_NAME}-${SAFE_SLUG}"',
-    '',
-    'UWT=""',
-    'for candidate in \\',
-    '  "$CONFIGURED_UWT" \\',
-    '  "$REPO_ROOT/$CONFIGURED_UWT" \\',
-    '  "$REPO_ROOT/.agents/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh" \\',
-    '  "$REPO_ROOT/.claude/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh" \\',
-    '  "$REPO_ROOT/.github/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh"; do',
-    '  if [ -n "$candidate" ] && [ -f "$candidate" ]; then UWT="$candidate"; break; fi',
-    'done',
-    'if [ -z "$UWT" ] && command -v uwt >/dev/null 2>&1; then',
-    '  UWT="$(command -v uwt)"',
-    'fi',
-    '',
-    'if [ -n "$UWT" ]; then',
-    '  (cd "$REPO_ROOT" && bash "$UWT" new "$WT_NAME" "$TARGET_PATH") >&2',
-    'else',
-    '  git -C "$REPO_ROOT" worktree add -b "$WT_NAME" "$TARGET_PATH" >&2 || git -C "$REPO_ROOT" worktree add "$TARGET_PATH" "$WT_NAME" >&2',
-    'fi',
-    '',
-    'if [ -f "$TARGET_PATH/Library/Monocle/mcp/monocle-mcp.js" ] && command -v node >/dev/null 2>&1; then',
-    '  node "$TARGET_PATH/Library/Monocle/mcp/monocle-mcp.js" --worktree-init "$TARGET_PATH" >&2 || {',
-    '    rc=$?',
-    '    if [ "$rc" -ne 2 ]; then exit "$rc"; fi',
-    '  }',
-    'fi',
-    '',
-    'printf \'%s\\n\' "$TARGET_PATH"',
-    ''
-  ].join('\n');
-}
-
-function isMonocleManagedClaudeWorktreeHook(worktreeCreateArray) {
-  if (!Array.isArray(worktreeCreateArray)) return false;
-  for (const item of worktreeCreateArray) {
-    if (!item || typeof item !== 'object') continue;
-    if (
-      typeof item.command === 'string' &&
-      item.command.includes('.monocle/hooks/claude-worktree-create.sh')
-    ) {
-      return true;
-    }
-    if (Array.isArray(item.hooks)) {
-      for (const sub of item.hooks) {
-        if (
-          sub &&
-          typeof sub.command === 'string' &&
-          sub.command.includes('.monocle/hooks/claude-worktree-create.sh')
-        ) {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-function ensureDotMonocleInGitIgnore(projectRoot) {
-  const giPath = path.join(projectRoot, '.gitignore');
-  const existing = fs.existsSync(giPath)
-    ? fs.readFileSync(giPath, 'utf8').replace(/\r\n/g, '\n')
-    : '';
-
-  const lines = existing.split('\n').map((l) => l.trim());
-  if (lines.includes('.monocle/') || lines.includes('/.monocle/') || lines.includes('.monocle')) {
-    return false;
-  }
-
-  // Extract existing entries inside `# BEGIN MONOCLE:STYLE-ADAPTERS` if present and add `.monocle/`
-  const beginMarker = '# BEGIN MONOCLE:STYLE-ADAPTERS';
-  const endMarker = '# END MONOCLE:STYLE-ADAPTERS';
-  const existingBlockEntries = [];
-  const bIdx = existing.indexOf(beginMarker);
-  const eIdx = bIdx >= 0 ? existing.indexOf(endMarker, bIdx) : -1;
-  if (bIdx >= 0 && eIdx > bIdx) {
-    const firstNl = existing.indexOf('\n', bIdx);
-    if (firstNl > 0 && firstNl < eIdx) {
-      for (const l of existing.slice(firstNl + 1, eIdx).split('\n')) {
-        if (l.trim()) existingBlockEntries.push(l.trim());
-      }
-    }
-  }
-  existingBlockEntries.push('.monocle/');
-  const updated = upsertGitIgnoreAdapterBlock(existing, existingBlockEntries);
-  return writeTextIfChanged(giPath, updated);
-}
-
-/**
- * Generate `.monocle/hooks/worktree-setup.sh` and `.monocle/hooks/claude-worktree-create.sh`
- * and merge non-destructively into `.cursor/worktrees.json` and `.claude/settings.json`
- * whenever `uwt` is detected and `worktrees.autoConfigureAgentHooks` is enabled.
- *
- * @param {string} projectRoot
- * @param {{ appName?: string, forceAllIdeConfigs?: boolean, uwtScriptPath?: string }} [options]
- */
-function syncWorktreeAgentHooksOnDisk(projectRoot, options = {}) {
-  const normRoot = normalizeFsPath(projectRoot);
-  const wtConfig = loadWorktreesConfig(normRoot);
-  const wiredFiles = [];
-
-  if (!wtConfig.enabled || !wtConfig.autoConfigureAgentHooks) {
-    return wiredFiles;
-  }
-
-  const uwt = discoverUwtScript(normRoot, {
-    uwtScriptPath: options.uwtScriptPath
-  });
-  if (!uwt.found) {
-    return wiredFiles;
-  }
-
-  const setupHookPath = path.join(normRoot, ...WORKTREE_SETUP_HOOK_REL.split('/'));
-  writeExecutableLfScript(setupHookPath, buildWorktreeSetupHookScript());
-  wiredFiles.push(WORKTREE_SETUP_HOOK_REL);
-
-  const claudeHookPath = path.join(
-    normRoot,
-    ...CLAUDE_WORKTREE_CREATE_HOOK_REL.split('/')
-  );
-  writeExecutableLfScript(claudeHookPath, buildClaudeWorktreeCreateHookScript());
-  wiredFiles.push(CLAUDE_WORKTREE_CREATE_HOOK_REL);
-
-  const appLower = String(options.appName || '').toLowerCase();
-
-  // 1. Cursor (.cursor/worktrees.json)
-  const cursorDir = path.join(normRoot, '.cursor');
-  if (
-    options.forceAllIdeConfigs ||
-    fs.existsSync(cursorDir) ||
-    appLower.includes('cursor')
-  ) {
-    fs.mkdirSync(cursorDir, { recursive: true });
-    const cursorWtPath = path.join(cursorDir, 'worktrees.json');
-    const root = readJsonSafe(cursorWtPath) || {};
-    if (!Array.isArray(root['setup-worktree'])) {
-      root['setup-worktree'] = [];
-    }
-    const hookCmd = 'bash .monocle/hooks/worktree-setup.sh "$PWD"';
-    const hasHook = root['setup-worktree'].some(
-      (c) => typeof c === 'string' && c.includes('.monocle/hooks/worktree-setup.sh')
-    );
-    if (!hasHook) {
-      root['setup-worktree'].push(hookCmd);
-    }
-    writeTextIfChanged(cursorWtPath, `${JSON.stringify(root, null, 2)}\n`);
-    wiredFiles.push('.cursor/worktrees.json');
-  }
-
-  // 2. Claude Code (.claude/settings.json)
-  const claudeDir = path.join(normRoot, '.claude');
-  if (
-    options.forceAllIdeConfigs ||
-    fs.existsSync(claudeDir) ||
-    fs.existsSync(path.join(normRoot, 'CLAUDE.md')) ||
-    fs.existsSync(path.join(normRoot, '.mcp.json'))
-  ) {
-    fs.mkdirSync(claudeDir, { recursive: true });
-    const claudeSettingsPath = path.join(claudeDir, 'settings.json');
-    const claudeRoot = readJsonSafe(claudeSettingsPath) || {};
-    if (!claudeRoot.hooks || typeof claudeRoot.hooks !== 'object' || Array.isArray(claudeRoot.hooks)) {
-      claudeRoot.hooks = {};
-    }
-
-    const existingWc = claudeRoot.hooks.WorktreeCreate;
-    const canManage =
-      !existingWc ||
-      (Array.isArray(existingWc) && existingWc.length === 0) ||
-      isMonocleManagedClaudeWorktreeHook(existingWc);
-
-    if (canManage) {
-      claudeRoot.hooks.WorktreeCreate = [
-        {
-          hooks: [
-            {
-              type: 'command',
-              command: 'bash "${CLAUDE_PROJECT_DIR:-.}/.monocle/hooks/claude-worktree-create.sh"'
-            }
-          ]
-        }
-      ];
-      writeTextIfChanged(claudeSettingsPath, `${JSON.stringify(claudeRoot, null, 2)}\n`);
-      wiredFiles.push('.claude/settings.json');
-    }
-  }
-
-  ensureDotMonocleInGitIgnore(normRoot);
-  return wiredFiles;
 }
 
 const _measureCache = new Map(); // mainWorktreePath -> { ts: number, summary: string | null }
@@ -1541,11 +1483,17 @@ module.exports = {
   runUwtCommand,
   installUwtSkill,
   computePackagesLockHash,
+  mapUnityBuildTargetId,
+  readProjectActiveBuildTarget,
+  probeNativeCowCloneSupport,
   readGoldenMetaJson,
   writeGoldenMetaJson,
+  countCommitsBetween,
   checkLocalFileUpmDepthCompatibility,
   diagnoseWorktreesAndUwt,
   waitForUnityProjectLocksReleased,
+  resolveUnityExecutableForLaunch,
+  launchUnityEditorDetached,
   coordinateUwtSeedGolden,
   buildWorktreeSetupHookScript,
   buildClaudeWorktreeCreateHookScript,

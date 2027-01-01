@@ -227,9 +227,9 @@ namespace MoritzWundke.Monocle.Editor
             {
                 string prefix = uwtDiag.Severity switch
                 {
-                    "ok" => "OK",
-                    "error" => "ERROR",
-                    "warning" => "WARNING",
+                    MonocleUwtDiagnosticSeverity.Ok => "OK",
+                    MonocleUwtDiagnosticSeverity.Error => "ERROR",
+                    MonocleUwtDiagnosticSeverity.Warning => "WARNING",
                     _ => "INFO"
                 };
                 report.AppendLine($"  - {prefix} [{uwtDiag.Code}] {uwtDiag.Title}: {uwtDiag.Message}");
@@ -420,7 +420,8 @@ namespace MoritzWundke.Monocle.Editor
             var wiredWorktreeHooks = new List<object>();
             if (config.enableAgentIntegration || forceConfigureCli)
             {
-                foreach (string hookRel in MonocleWorktreeManager.SyncWorktreeAgentHooks(projectRoot, config.worktrees))
+                bool shouldGitIgnore = config.styleGuide?.agents?.gitIgnoreGeneratedAdapters ?? true;
+                foreach (string hookRel in MonocleWorktreeHooks.SyncWorktreeAgentHooks(projectRoot, config.worktrees, shouldGitIgnore))
                 {
                     wiredWorktreeHooks.Add(hookRel);
                 }
@@ -947,7 +948,7 @@ namespace MoritzWundke.Monocle.Editor
                     : "readonly";
                 List<MonocleClassifiedFileDependency> sharedDeps = MonocleWorktreeManager
                     .ClassifyManifestFileDependencies(projectRoot, wtInfo, policy)
-                    .Where(d => d.Kind == "external-shared")
+                    .Where(d => d.Kind == MonocleFileDependencyKind.ExternalShared)
                     .ToList();
 
                 sb.AppendLine("## Worktree Isolation & Shared UPM Guard");

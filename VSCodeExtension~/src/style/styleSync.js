@@ -1029,6 +1029,12 @@ function syncStyleGuideOnDisk(projectRoot, options = {}) {
   // 5. Optional .gitignore managed block for generated tool adapters & .monocle/
   const gitIgnorePath = path.join(normRoot, '.gitignore');
   if (styleConfig.agents.gitIgnoreGeneratedAdapters) {
+    if (
+      fs.existsSync(path.join(normRoot, '.monocle')) &&
+      !generatedShimRelPaths.includes('.monocle/')
+    ) {
+      generatedShimRelPaths.unshift('.monocle/');
+    }
     const existingGi = fs.existsSync(gitIgnorePath)
       ? fs.readFileSync(gitIgnorePath, 'utf8')
       : null;
@@ -1122,8 +1128,14 @@ function disableAndCleanStyleGuideOnDisk(projectRoot) {
 
   const giPath = path.join(normRoot, '.gitignore');
   if (fs.existsSync(giPath)) {
+    const currentCfg = normalizeStyleGuideConfig(loadMonocleConfig(normRoot) || {});
+    const preservedDotMonocle =
+      currentCfg.agents.gitIgnoreGeneratedAdapters &&
+      fs.existsSync(path.join(normRoot, '.monocle', 'hooks'))
+        ? ['.monocle/']
+        : [];
     const rawGi = fs.readFileSync(giPath, 'utf8');
-    const nextGi = upsertGitIgnoreAdapterBlock(rawGi, []);
+    const nextGi = upsertGitIgnoreAdapterBlock(rawGi, preservedDotMonocle);
     if (nextGi !== rawGi.replace(/\r\n/g, '\n')) {
       if (nextGi.trim()) {
         writeTextIfChanged(giPath, nextGi);

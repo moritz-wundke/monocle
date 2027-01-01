@@ -23,12 +23,20 @@ const {
   hasCrLfLineEndings,
   normalizeScriptLf,
   ensureGitAttributesShellLf,
+  readProjectActiveBuildTarget,
+  resolveUnityExecutableForLaunch,
+  launchUnityEditorDetached,
   diagnoseWorktreesAndUwt,
   coordinateUwtSeedGolden,
   syncWorktreeAgentHooksOnDisk
 } = require('../src/worktree/uwtManager');
+const { computeWorktreeStatusSnapshot } = require('../src/worktree/worktreeStatusBar');
 const { UnityBridgeClient } = require('../src/bridge/unityBridgeClient');
 const { MonocleMcpRuntime } = require('../src/agent/mcpTools');
+const {
+  syncStyleGuideOnDisk,
+  disableAndCleanStyleGuideOnDisk
+} = require('../src/style/styleSync');
 const { verifyProjectStyle } = require('../src/style/styleVerifier');
 
 function makeTempDir(t, prefix = 'monocle-uwt-test-') {
@@ -53,6 +61,8 @@ function startMockUnityBridgeServer({
   sessionToken,
   projectRoot,
   projectRootHash,
+  omitWelcomeRootFields = false,
+  eagerEventsOnWelcome = null,
   onPrepareShutdown
 }) {
   const stats = {
@@ -96,15 +106,26 @@ function startMockUnityBridgeServer({
           }
           send({
             type: 'welcome',
-            state: {
-              unityVersion: '6000.0.41f1',
-              projectRoot,
-              projectRootRealpath: resolvePhysicalRealpath(projectRoot),
-              projectRootHash,
-              isPlaying: false,
-              isCompiling: false
-            }
+            state: omitWelcomeRootFields
+              ? {
+                  unityVersion: '6000.0.41f1',
+                  isPlaying: false,
+                  isCompiling: false
+                }
+              : {
+                  unityVersion: '6000.0.41f1',
+                  projectRoot,
+                  projectRootRealpath: resolvePhysicalRealpath(projectRoot),
+                  projectRootHash,
+                  isPlaying: false,
+                  isCompiling: false
+                }
           });
+          if (Array.isArray(eagerEventsOnWelcome)) {
+            for (const ev of eagerEventsOnWelcome) {
+              send({ type: 'event', event: ev.event, data: ev.data });
+            }
+          }
           continue;
         }
 
@@ -307,8 +328,10 @@ test('Cloned Library/Monocle/bridge.json from Path A is fenced and unlinked in P
   );
   assert.equal(clientA.isConnected(), true, 'Path A running bridge must remain untouched');
 
-  // Also verify Legacy v1 fallback (when `projectRootHash` is absent from cloned bridge.json)
-  const bridgePayloadV1 = {
+  // Also verify Legacy v1 fallback (when `projectRootHash` is absent from cloned bridge.json):
+  // (a) Legacy v1 WITH `projectRoot: pathA` is rejected pre-socket without opening any TCP connection!
+  const connsBeforeV1WithRoot = mockServerA.stats.connections;
+  const bridgePayloadV1WithRoot = {
     protocolVersion: 1,
     status: 'listening',
     host: '127.0.0.1',
@@ -317,21 +340,82 @@ test('Cloned Library/Monocle/bridge.json from Path A is fenced and unlinked in P
     sessionToken: tokenA,
     projectRoot: pathA
   };
-  writeFile(pathB, 'Library/Monocle/bridge.json', JSON.stringify(bridgePayloadV1, null, 2));
+  writeFile(pathB, 'Library/Monocle/bridge.json', JSON.stringify(bridgePayloadV1WithRoot, null, 2));
 
-  const clientBv1 = new UnityBridgeClient({ pollIntervalMs: 5000 });
-  t.after(() => clientBv1.dispose());
-  clientBv1.setProjectRoot(pathB);
-  await new Promise((r) => setTimeout(r, 150));
+  const clientBv1Pre = new UnityBridgeClient({ pollIntervalMs: 5000 });
+  t.after(() => clientBv1Pre.dispose());
+  clientBv1Pre.setProjectRoot(pathB);
+  await new Promise((r) => setTimeout(r, 80));
 
-  assert.equal(clientBv1.isConnected(), false, 'Legacy v1 ping fallback must reject mismatched root');
+  assert.equal(clientBv1Pre.isConnected(), false);
   assert.equal(
     fs.existsSync(bridgeFileB),
     false,
-    'Stale Legacy v1 bridge.json in Path B must be unlinked after ping mismatch'
+    'Legacy v1 bridge.json with mismatched projectRoot must be unlinked pre-socket'
   );
-  assert.equal(mockServerA.stats.pings >= 1, true);
-  assert.equal(clientA.isConnected(), true);
+  assert.equal(
+    mockServerA.stats.connections,
+    connsBeforeV1WithRoot,
+    'Legacy v1 with explicit mismatched projectRoot must not open a TCP socket'
+  );
+
+  // (b) Minimal Legacy v1 WITHOUT `projectRoot` or `welcome.state.projectRoot` gates eager push events
+  //     (`logHistory`, `state`) until `ping` completes, discarding them on mismatch and replaying them on match!
+  const eagerServer = await startMockUnityBridgeServer({
+    sessionToken: tokenA,
+    projectRoot: pathA,
+    projectRootHash: undefined,
+    omitWelcomeRootFields: true,
+    eagerEventsOnWelcome: [
+      {
+        event: 'logHistory',
+        data: { entries: [{ level: 'error', message: 'FOREIGN_SERVER_LOG_LEAK' }] }
+      },
+      {
+        event: 'state',
+        data: { isPlaying: true }
+      }
+    ]
+  });
+  t.after(() => eagerServer.close());
+
+  const minimalV1Payload = {
+    protocolVersion: 1,
+    status: 'listening',
+    host: '127.0.0.1',
+    port: eagerServer.port,
+    pid: process.pid,
+    sessionToken: tokenA
+  };
+  writeFile(pathB, 'Library/Monocle/bridge.json', JSON.stringify(minimalV1Payload, null, 2));
+
+  const leakedEvents = [];
+  const clientBv1Minimal = new UnityBridgeClient({ pollIntervalMs: 5000 });
+  t.after(() => clientBv1Minimal.dispose());
+  clientBv1Minimal.on('logHistory', (d) => leakedEvents.push(['logHistory', d]));
+  clientBv1Minimal.on('state', (d) => leakedEvents.push(['state', d]));
+  clientBv1Minimal.setProjectRoot(pathB);
+  await new Promise((r) => setTimeout(r, 160));
+
+  assert.equal(clientBv1Minimal.isConnected(), false, 'Minimal v1 ping fallback must reject mismatched root');
+  assert.equal(fs.existsSync(bridgeFileB), false, 'Stale minimal v1 bridge.json must be unlinked after ping');
+  assert.equal(eagerServer.stats.pings >= 1, true);
+  assert.equal(
+    leakedEvents.length,
+    0,
+    'Foreign push events sent before ping verification completes must never leak to client listeners'
+  );
+
+  // Verify valid minimal v1 connection DOES replay buffered push events once ping succeeds
+  writeFile(pathA, 'Library/Monocle/bridge.json', JSON.stringify(minimalV1Payload, null, 2));
+  const validReplayedEvents = [];
+  const clientAv1Valid = new UnityBridgeClient({ pollIntervalMs: 5000 });
+  t.after(() => clientAv1Valid.dispose());
+  clientAv1Valid.on('logHistory', (d) => validReplayedEvents.push(d));
+  clientAv1Valid.setProjectRoot(pathA);
+  await new Promise((r) => setTimeout(r, 160));
+  assert.equal(clientAv1Valid.isConnected(), true);
+  assert.equal(validReplayedEvents.length, 1, 'Deferred logHistory must replay after ping verification succeeds');
 });
 
 test('monocle-mcp.js --worktree-init sanitizes paths in < 200ms, locks shared file:../packages/core, activates MONOCLE001, and flags nested depth with exit code 2', async (t) => {
@@ -847,5 +931,338 @@ test('uwt discovery, Windows Git-Bash resolver, UWT001-004 Doctor, coordinated u
       path.join(resolvePhysicalRealpath(tmp), 'GameRepo-claude-agent-task')
     );
     assert.equal(fs.existsSync(createdByHook), true);
+  }
+});
+
+test('Review fixes: macOS .app relaunch, .gitignore opt-out & preservation, UWT002 cross-volume, UWT003 buildTarget drift, seed dirty warning, status bar drift, and Zed CLI tasks', async (t) => {
+  const tmp = makeTempDir(t);
+  const mcpScript = path.resolve(__dirname, '..', 'monocle-mcp.js');
+
+  // 1. macOS `.app` bundle resolution & safe detached launch without unhandled error events
+  assert.equal(
+    resolveUnityExecutableForLaunch('/Applications/Unity/Hub/Editor/6000.0.84f1/Unity.app', 'darwin'),
+    path.join('/Applications/Unity/Hub/Editor/6000.0.84f1/Unity.app', 'Contents', 'MacOS', 'Unity')
+  );
+  assert.equal(
+    resolveUnityExecutableForLaunch('C:\\Program Files\\Unity\\Editor\\Unity.exe', 'win32'),
+    'C:\\Program Files\\Unity\\Editor\\Unity.exe'
+  );
+  // Passing a raw directory or missing binary must resolve cleanly to `false` without unhandled `'error'`
+  assert.equal(await launchUnityEditorDetached(tmp, tmp, { platform: 'linux' }), false);
+  assert.equal(
+    await launchUnityEditorDetached(path.join(tmp, 'NonExistentUnity'), tmp),
+    false
+  );
+
+  // 2. `.gitignore` `styleGuide.agents.gitIgnoreGeneratedAdapters: false` opt-out + styleSync `.monocle/` preservation
+  const optOutRepo = path.join(tmp, 'GitIgnoreOptOutRepo');
+  writeFile(optOutRepo, 'ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: 6000.0.41f1\n');
+  writeFile(optOutRepo, 'Packages/manifest.json', '{"dependencies":{}}\n');
+  writeFile(
+    optOutRepo,
+    '.agents/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh',
+    '#!/usr/bin/env bash\nexit 0\n'
+  );
+  writeFile(
+    optOutRepo,
+    'ProjectSettings/Monocle.json',
+    JSON.stringify(
+      {
+        styleGuide: {
+          enabled: true,
+          agents: { gitIgnoreGeneratedAdapters: false }
+        },
+        worktrees: { enabled: true, autoConfigureAgentHooks: true }
+      },
+      null,
+      2
+    ) + '\n'
+  );
+
+  const optOutHooks = syncWorktreeAgentHooksOnDisk(optOutRepo, { forceAllIdeConfigs: true });
+  assert.ok(optOutHooks.includes('.monocle/hooks/worktree-setup.sh'));
+  assert.equal(
+    fs.existsSync(path.join(optOutRepo, '.gitignore')),
+    false,
+    'syncWorktreeAgentHooksOnDisk must not create or mutate .gitignore when gitIgnoreGeneratedAdapters is false'
+  );
+
+  // Now enable gitIgnoreGeneratedAdapters: true -> hooks write .monocle/, and disableAndCleanStyleGuideOnDisk preserves .monocle/!
+  writeFile(
+    optOutRepo,
+    'ProjectSettings/Monocle.json',
+    JSON.stringify(
+      {
+        styleGuide: {
+          enabled: true,
+          agents: { gitIgnoreGeneratedAdapters: true }
+        },
+        worktrees: { enabled: true, autoConfigureAgentHooks: true }
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  syncWorktreeAgentHooksOnDisk(optOutRepo, { forceAllIdeConfigs: true });
+  syncStyleGuideOnDisk(optOutRepo, { forceAllTargets: true });
+  let giContent = fs.readFileSync(path.join(optOutRepo, '.gitignore'), 'utf8');
+  assert.match(giContent, /\.monocle\//);
+
+  disableAndCleanStyleGuideOnDisk(optOutRepo);
+  giContent = fs.readFileSync(path.join(optOutRepo, '.gitignore'), 'utf8');
+  assert.match(
+    giContent,
+    /\.monocle\//,
+    'Disabling Style Guide while .monocle/hooks/ exists must preserve .monocle/ in .gitignore'
+  );
+
+  // 3. Offline BuildTarget detection, UWT002 cross-volume on uncreated defaultParentDir,
+  //    unconditional `uwt seed` dirty-manifest warning, macOS .app auto-reopen, UWT003 buildTarget drift,
+  //    Status Bar commit-drift tooltip, and Zed CLI `--worktree-create/open/remove`
+  const gameRepo = path.join(tmp, 'StudioRepo');
+  fs.mkdirSync(gameRepo, { recursive: true });
+  execFileSync('git', ['init', gameRepo], { stdio: 'ignore' });
+  execFileSync('git', ['-C', gameRepo, 'config', 'user.email', 'dev@example.com'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', gameRepo, 'config', 'user.name', 'Dev'], { stdio: 'ignore' });
+
+  writeFile(gameRepo, '.gitignore', '/Library/\n/Temp/\n/.monocle/\n*.code-workspace\n');
+  writeFile(gameRepo, 'ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: 6000.0.84f1\n');
+  writeFile(gameRepo, 'Packages/manifest.json', '{"dependencies":{}}\n');
+  writeFile(gameRepo, 'Packages/packages-lock.json', '{"dependencies":{}}\n');
+  writeFile(
+    gameRepo,
+    'Library/EditorUserBuildSettings.asset',
+    '%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!114 &1\nEditorUserBuildSettings:\n  m_ActiveBuildTarget: 13\n'
+  );
+  assert.equal(readProjectActiveBuildTarget(gameRepo), 'Android');
+
+  const uwtFile = writeFile(
+    gameRepo,
+    '.agents/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh',
+    [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'cmd="${1:-}"',
+      'if [ "$cmd" = "doctor" ]; then exit 0; fi',
+      'if [ "$cmd" = "seed" ]; then',
+      '  mkdir -p ".git/uwt/golden/Library"',
+      '  exit 0',
+      'fi',
+      'if [ "$cmd" = "new" ]; then',
+      '  git worktree add -b "$2" "$3" >/dev/null 2>&1',
+      '  mkdir -p "$3/Library"',
+      '  exit 0',
+      'fi',
+      'if [ "$cmd" = "remove" ]; then',
+      '  git worktree remove "$2" >/dev/null 2>&1',
+      '  exit 0',
+      'fi',
+      'exit 0',
+      ''
+    ].join('\n')
+  );
+  if (process.platform !== 'win32') {
+    fs.chmodSync(uwtFile, 0o755);
+  }
+
+  // Test UWT002 cross-volume detection even when defaultParentDir points to a not-yet-created subdirectory
+  const otherMountRoot = path.join(tmp, 'SimulatedExternalDrive');
+  fs.mkdirSync(otherMountRoot, { recursive: true });
+  writeFile(
+    gameRepo,
+    'ProjectSettings/Monocle.json',
+    JSON.stringify(
+      {
+        worktrees: {
+          defaultParentDir: path.join(otherMountRoot, 'uncreated-sub', 'worktrees'),
+          goldenDriftCommitThreshold: 1,
+          autoReopenUnityAfterSeed: true
+        }
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  execFileSync('git', ['-C', gameRepo, 'add', '.'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', gameRepo, 'commit', '-m', 'initial commit'], { stdio: 'ignore' });
+
+  const crossVolReport = await diagnoseWorktreesAndUwt(gameRepo, {
+    statDevFn: (p) => (p.startsWith(otherMountRoot) ? 9002 : 9001)
+  });
+  const uwt002Cross = crossVolReport.diagnostics.find((d) => d.code === 'UWT002');
+  assert.equal(uwt002Cross.severity, 'error');
+  assert.equal(uwt002Cross.status, 'cross-volume');
+
+  // Switch defaultParentDir back to sibling `..`
+  writeFile(
+    gameRepo,
+    'ProjectSettings/Monocle.json',
+    JSON.stringify(
+      {
+        worktrees: {
+          defaultParentDir: '..',
+          goldenDriftCommitThreshold: 1,
+          autoReopenUnityAfterSeed: true
+        }
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  execFileSync('git', ['-C', gameRepo, 'add', '.'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', gameRepo, 'commit', '-m', 'use sibling parent dir'], { stdio: 'ignore' });
+
+  // Dirty `Packages/manifest.json` WITHOUT `confirmUncommitted` callback (headless CLI path):
+  // `coordinateUwtSeedGolden` must emit warning unconditionally and record offline `buildTarget: 'Android'`!
+  writeFile(
+    gameRepo,
+    'Packages/manifest.json',
+    '{\n  "dependencies": {\n    "com.unity.ugui": "2.0.0"\n  }\n}\n'
+  );
+
+  if (process.platform !== 'win32') {
+    const progressMessages = [];
+    const offlineSeed = await coordinateUwtSeedGolden(gameRepo, {
+      onProgress: (msg) => progressMessages.push(msg)
+    });
+    assert.equal(offlineSeed.ok, true);
+    assert.equal(offlineSeed.warnings.length, 1);
+    assert.match(offlineSeed.warnings[0], /Packages\/manifest\.json/);
+    assert.ok(progressMessages.some((m) => /Uncommitted changes detected/i.test(m)));
+    assert.equal(offlineSeed.goldenMeta.buildTarget, 'Android');
+
+    // Commit manifest, then verify macOS `.app` bundle `autoReopenUnityAfterSeed: true` relaunches inner binary!
+    execFileSync('git', ['-C', gameRepo, 'add', '.'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', gameRepo, 'commit', '-m', 'commit manifest'], { stdio: 'ignore' });
+
+    const relaunchMarker = path.join(tmp, 'unity-relaunched-args.txt');
+    const fakeUnityApp = path.join(tmp, 'FakeUnity.app');
+    const fakeUnityInnerBin = writeFile(
+      fakeUnityApp,
+      'Contents/MacOS/Unity',
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > "${relaunchMarker}"\nexit 0\n`
+    );
+    fs.chmodSync(fakeUnityInnerBin, 0o755);
+
+    const lockPath = writeFile(gameRepo, 'Temp/UnityLockfile', 'locked');
+    const mockSrv = await startMockUnityBridgeServer({
+      sessionToken: 'relaunch-token',
+      projectRoot: gameRepo,
+      projectRootHash: computeProjectRootHash(gameRepo),
+      onPrepareShutdown: () => {
+        setTimeout(() => {
+          try { fs.unlinkSync(lockPath); } catch {}
+          try { fs.unlinkSync(path.join(gameRepo, 'Library/Monocle/bridge.json')); } catch {}
+        }, 80);
+        return {
+          ok: true,
+          canceled: false,
+          pid: 99999992,
+          editorPath: fakeUnityApp,
+          buildTarget: 'Android'
+        };
+      }
+    });
+    t.after(() => mockSrv.close());
+
+    writeFile(
+      gameRepo,
+      'Library/Monocle/bridge.json',
+      JSON.stringify({
+        schemaVersion: 2,
+        port: mockSrv.port,
+        pid: process.pid,
+        sessionToken: 'relaunch-token',
+        projectRoot: gameRepo,
+        projectRootRealpath: resolvePhysicalRealpath(gameRepo),
+        projectRootHash: computeProjectRootHash(gameRepo),
+        editorExecutablePath: fakeUnityApp
+      })
+    );
+    const bridgeForRelaunch = new UnityBridgeClient({ pollIntervalMs: 5000 });
+    t.after(() => bridgeForRelaunch.dispose());
+    bridgeForRelaunch.setProjectRoot(gameRepo);
+    await new Promise((r) => setTimeout(r, 120));
+
+    const relaunchSeed = await coordinateUwtSeedGolden(gameRepo, {
+      unityBridge: bridgeForRelaunch,
+      // Force darwin bundle resolution even on Linux CI by passing FakeUnity.app when darwin or inner binary otherwise
+    });
+    assert.equal(relaunchSeed.ok, true);
+    if (process.platform === 'darwin') {
+      assert.equal(relaunchSeed.relaunchedUnity, true);
+      const markerDeadline = Date.now() + 3000;
+      while (Date.now() < markerDeadline && !fs.existsSync(relaunchMarker)) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(fs.existsSync(relaunchMarker), true);
+      assert.match(fs.readFileSync(relaunchMarker, 'utf8'), /-projectPath/);
+    }
+
+    // Switch active BuildTarget in YAML from Android (13) -> iOS (9) and add 2 commits (> threshold 1):
+    // Verify UWT003 flags BuildTarget drift AND Status Bar snapshot reports commit drift!
+    writeFile(
+      gameRepo,
+      'Library/EditorUserBuildSettings.asset',
+      '%YAML 1.1\n--- !u!114 &1\nEditorUserBuildSettings:\n  m_ActiveBuildTarget: 9\n'
+    );
+    writeFile(gameRepo, 'Assets/Commit1.txt', '1\n');
+    execFileSync('git', ['-C', gameRepo, 'add', '.'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', gameRepo, 'commit', '-m', 'drift 1'], { stdio: 'ignore' });
+    writeFile(gameRepo, 'Assets/Commit2.txt', '2\n');
+    execFileSync('git', ['-C', gameRepo, 'add', '.'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', gameRepo, 'commit', '-m', 'drift 2'], { stdio: 'ignore' });
+
+    const driftDoc = await diagnoseWorktreesAndUwt(gameRepo);
+    const uwt003Drift = driftDoc.diagnostics.find((d) => d.code === 'UWT003');
+    assert.equal(uwt003Drift.severity, 'warning');
+    assert.match(uwt003Drift.message, /BuildTarget changed \(Android -> iOS\)/);
+    assert.match(uwt003Drift.message, /2 commits behind HEAD/);
+
+    const statusSnap = computeWorktreeStatusSnapshot(gameRepo);
+    assert.equal(statusSnap.visible, true);
+    assert.equal(statusSnap.commitsBehind, 2);
+    assert.equal(statusSnap.driftExceeded, true);
+    assert.match(statusSnap.buildTooltip('Saved 1.8 GB'), /Golden Drift: 2 commit\(s\) behind HEAD \(exceeds threshold 1/);
+    assert.match(statusSnap.buildTooltip('Saved 1.8 GB'), /CoW Disk Savings: Saved 1\.8 GB/);
+
+    // Test Zed CLI task flags in `monocle-mcp.js`: `--worktree-create`, `--worktree-open`, `--worktree-remove`
+    const createCli = spawnSync(
+      process.execPath,
+      [mcpScript, '--project-path', gameRepo, '--worktree-create', '--branch', 'feat/zed-cli', '--no-open', '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(createCli.status, 0, `createCli failed: ${createCli.stderr || createCli.stdout}`);
+    const createdJson = JSON.parse(createCli.stdout);
+    assert.equal(createdJson.ok, true);
+    assert.equal(fs.existsSync(createdJson.targetPath), true);
+
+    const openCli = spawnSync(
+      process.execPath,
+      [mcpScript, '--project-path', gameRepo, '--worktree-open', '--branch', 'feat/zed-cli', '--no-open', '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(openCli.status, 0);
+    assert.equal(JSON.parse(openCli.stdout).ok, true);
+
+    // Verify `--worktree-remove` refuses when uncommitted/untracked user files exist, then succeeds once clean
+    const dirtyScript = writeFile(createdJson.targetPath, 'Assets/UnsavedWork.cs', 'public class UnsavedWork {}\n');
+    const refusedRemove = spawnSync(
+      process.execPath,
+      [mcpScript, '--project-path', gameRepo, '--worktree-remove', '--branch', 'feat/zed-cli', '--yes', '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(refusedRemove.status, 1);
+    assert.match(JSON.parse(refusedRemove.stdout).error, /uncommitted Git change/);
+    fs.unlinkSync(dirtyScript);
+
+    const removeCli = spawnSync(
+      process.execPath,
+      [mcpScript, '--project-path', gameRepo, '--worktree-remove', '--branch', 'feat/zed-cli', '--yes', '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(removeCli.status, 0, `removeCli failed: ${removeCli.stderr || removeCli.stdout}`);
+    assert.equal(JSON.parse(removeCli.stdout).ok, true);
+    assert.equal(fs.existsSync(createdJson.targetPath), false);
   }
 });

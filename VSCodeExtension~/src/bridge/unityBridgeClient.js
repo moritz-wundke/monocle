@@ -275,6 +275,22 @@ class UnityBridgeClient extends EventEmitter {
       return;
     }
 
+    // 1b. Legacy v1 pre-socket check: if v1 bridge.json explicitly records another projectRoot, fence immediately
+    if (!hasSchemaV2Hash) {
+      const v1MetaRoot =
+        typeof meta.projectRootRealpath === 'string' && meta.projectRootRealpath.trim()
+          ? meta.projectRootRealpath.trim()
+          : typeof meta.projectRoot === 'string' && meta.projectRoot.trim()
+            ? meta.projectRoot.trim()
+            : '';
+      if (v1MetaRoot && computeProjectRootHash(v1MetaRoot) !== expectedHash) {
+        tryUnlinkStaleBridgeFile(bridgePath);
+        this._teardownSocket('Stale legacy v1 bridge.json from another worktree');
+        this._setStatus('offline');
+        return;
+      }
+    }
+
     // 2. Process liveness gate before opening sockets or retry loops
     if (meta.pid && !isProcessAlive(Number(meta.pid))) {
       tryUnlinkStaleBridgeFile(bridgePath);
@@ -322,6 +338,8 @@ class UnityBridgeClient extends EventEmitter {
     const sock = net.createConnection({ host: '127.0.0.1', port });
     sock.setNoDelay(true);
     sock.setEncoding('utf8');
+    sock._monocleVerified = Boolean(hasSchemaV2Hash);
+    sock._monocleDeferredEvents = [];
     this._socket = sock;
     this._recvBuffer = '';
 
@@ -351,12 +369,6 @@ class UnityBridgeClient extends EventEmitter {
           bridgePath,
           expectedHash,
           hasSchemaV2Hash,
-          fallbackMetaRoot:
-            typeof meta.projectRootRealpath === 'string' && meta.projectRootRealpath.trim()
-              ? meta.projectRootRealpath.trim()
-              : typeof meta.projectRoot === 'string' && meta.projectRoot.trim()
-                ? meta.projectRoot.trim()
-                : '',
           onWelcomeVerified: () => {
             if (handshakeTimeout) {
               clearTimeout(handshakeTimeout);
@@ -468,12 +480,12 @@ class UnityBridgeClient extends EventEmitter {
       }
       const pingState = msg.result && typeof msg.result === 'object' ? msg.result : {};
       const welcomeState = sock._monoclePendingWelcomeState || {};
+      // Strictly verify the live server's returned projectRoot (never trusting unverified on-disk bridge.json)
       const remoteRoot =
         pingState.projectRootRealpath ||
         pingState.projectRoot ||
         welcomeState.projectRootRealpath ||
         welcomeState.projectRoot ||
-        (verifyCtx && verifyCtx.fallbackMetaRoot) ||
         '';
       const remoteHash = remoteRoot ? computeProjectRootHash(String(remoteRoot)) : '';
 
@@ -482,6 +494,7 @@ class UnityBridgeClient extends EventEmitter {
         verifyCtx.expectedHash &&
         (!remoteHash || remoteHash !== verifyCtx.expectedHash)
       ) {
+        sock._monocleDeferredEvents = [];
         tryUnlinkStaleBridgeFile(verifyCtx.bridgePath);
         if (this._socket === sock) {
           this._socket = null;
@@ -495,9 +508,17 @@ class UnityBridgeClient extends EventEmitter {
         return;
       }
 
+      sock._monocleVerified = true;
       onWelcomeVerified();
       this._setStatus('connected');
       this._updateUnityState({ ...welcomeState, ...pingState });
+
+      const deferred = Array.isArray(sock._monocleDeferredEvents)
+        ? sock._monocleDeferredEvents.splice(0)
+        : [];
+      for (const deferredMsg of deferred) {
+        this._dispatchServerEvent(deferredMsg);
+      }
       return;
     }
 
@@ -517,52 +538,62 @@ class UnityBridgeClient extends EventEmitter {
       return;
     }
 
-    // 3. Server push events
+    // 3. Server push events (gated behind _monocleVerified so unverified v1 sockets never leak foreign events)
     if (typeof msg.event === 'string') {
-      const data = msg.data || {};
-      switch (msg.event) {
-        case 'state':
-          this._updateUnityState(data);
-          break;
-
-        case 'reloading':
-          if (data.reason === 'quitting') {
-            this._teardownSocket('Unity Editor quitting');
-            this._setStatus('offline');
-          } else {
-            this._setStatus('reloading');
-            this._scheduleReconnect(this._reloadRetryMs);
-          }
-          break;
-
-        case 'log':
-          this.emit('log', data);
-          break;
-
-        case 'logHistory':
-          if (Array.isArray(data.entries)) {
-            this.emit('logHistory', data.entries);
-          }
-          break;
-
-        case 'logCleared':
-          this.emit('logCleared');
-          break;
-
-        case 'testsInvalidated':
-          this.emit('testsInvalidated');
-          break;
-
-        case 'testRunStarted':
-        case 'testStarted':
-        case 'testFinished':
-        case 'testRunFinished':
-          this.emit(msg.event, data);
-          break;
-
-        default:
-          break;
+      if (sock._monocleVerified === false) {
+        if (Array.isArray(sock._monocleDeferredEvents) && sock._monocleDeferredEvents.length < 64) {
+          sock._monocleDeferredEvents.push(msg);
+        }
+        return;
       }
+      this._dispatchServerEvent(msg);
+    }
+  }
+
+  _dispatchServerEvent(msg) {
+    const data = msg.data || {};
+    switch (msg.event) {
+      case 'state':
+        this._updateUnityState(data);
+        break;
+
+      case 'reloading':
+        if (data.reason === 'quitting') {
+          this._teardownSocket('Unity Editor quitting');
+          this._setStatus('offline');
+        } else {
+          this._setStatus('reloading');
+          this._scheduleReconnect(this._reloadRetryMs);
+        }
+        break;
+
+      case 'log':
+        this.emit('log', data);
+        break;
+
+      case 'logHistory':
+        if (Array.isArray(data.entries)) {
+          this.emit('logHistory', data.entries);
+        }
+        break;
+
+      case 'logCleared':
+        this.emit('logCleared');
+        break;
+
+      case 'testsInvalidated':
+        this.emit('testsInvalidated');
+        break;
+
+      case 'testRunStarted':
+      case 'testStarted':
+      case 'testFinished':
+      case 'testRunFinished':
+        this.emit(msg.event, data);
+        break;
+
+      default:
+        break;
     }
   }
 

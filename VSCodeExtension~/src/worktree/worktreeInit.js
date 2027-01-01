@@ -5,6 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const {
   readJsonSafe,
+  writeTextIfChanged,
   normalizeFsPath,
   pathsEqual,
   isPathInside,
@@ -30,19 +31,6 @@ const {
 } = require('./worktreeUtils');
 
 const SHARED_WT_BADGE = '[SHARED-WT 🔒]';
-
-function writeTextIfChanged(filePath, content) {
-  if (fs.existsSync(filePath)) {
-    try {
-      if (fs.readFileSync(filePath, 'utf8') === content) return false;
-    } catch {
-      // Overwrite unreadable file
-    }
-  }
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content, 'utf8');
-  return true;
-}
 
 function isValidUnityProjectDirectory(dirPath) {
   if (!dirPath || typeof dirPath !== 'string') return false;

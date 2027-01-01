@@ -14,20 +14,34 @@
  *   node Library/Monocle/mcp/monocle-mcp.js --worktree-init [targetWorktreePath] [--json] [--allow-shared-writes]
  */
 
+const fs = require('fs');
 const path = require('path');
+const readline = require('readline');
+const { execFileSync, spawn } = require('child_process');
+const { normalizeFsPath, pathsEqual } = require('./src/upmIndexLoader');
 const {
   resolveTargetUnityProjectRoot,
   MonocleMcpRuntime
 } = require('./src/agent/mcpTools');
+const { syncMcpRuntimeBundle } = require('./src/agent/agentSync');
 const {
   isValidUnityProjectDirectory,
   runWorktreeInit
 } = require('./src/worktree/worktreeInit');
-const { inspectGitWorktreeState } = require('./src/worktree/worktreeUtils');
 const {
+  loadWorktreesConfig,
+  sanitizeBranchForFolderName,
+  inspectGitWorktreeState
+} = require('./src/worktree/worktreeUtils');
+const {
+  discoverUwtScript,
+  runUwtCommand,
+  installUwtSkill,
+  checkLocalFileUpmDepthCompatibility,
   diagnoseWorktreesAndUwt,
   coordinateUwtSeedGolden
 } = require('./src/worktree/uwtManager');
+const { syncWorktreeAgentHooksOnDisk } = require('./src/worktree/worktreeHooks');
 const {
   inspectWorktreeLiveBridgeStatus
 } = require('./src/worktree/worktreeActions');
@@ -56,6 +70,14 @@ function parseCliArgv(argv) {
     worktreeDoctor: false,
     worktreeSeed: false,
     worktreeList: false,
+    worktreeCreate: false,
+    worktreeOpen: false,
+    worktreeRemove: false,
+    worktreeInstallSkill: false,
+    branch: null,
+    targetDir: null,
+    noOpen: false,
+    assumeYes: false,
     jsonOutput: false,
     allowSharedWrites: false
   };
@@ -140,6 +162,24 @@ function parseCliArgv(argv) {
       opts.worktreeSeed = true;
     } else if (arg === '--worktree-list') {
       opts.worktreeList = true;
+    } else if (arg === '--worktree-create') {
+      opts.worktreeCreate = true;
+    } else if (arg === '--worktree-open') {
+      opts.worktreeOpen = true;
+    } else if (arg === '--worktree-remove') {
+      opts.worktreeRemove = true;
+    } else if (arg === '--worktree-install-skill') {
+      opts.worktreeInstallSkill = true;
+    } else if ((hit = readVal(i, '--branch')).matched) {
+      opts.branch = hit.value;
+      i += hit.advance;
+    } else if ((hit = readVal(i, '--target-dir')).matched) {
+      opts.targetDir = hit.value;
+      i += hit.advance;
+    } else if (arg === '--no-open') {
+      opts.noOpen = true;
+    } else if (arg === '--yes' || arg === '-y') {
+      opts.assumeYes = true;
     }
   }
   return opts;
@@ -682,9 +722,336 @@ function runWorktreeInitCli(opts, scriptDir = __dirname) {
   return result.exitCode;
 }
 
+function promptTerminalLine(questionText) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout
+    });
+    rl.question(questionText, (answer) => {
+      rl.close();
+      resolve(String(answer || '').trim());
+    });
+  });
+}
+
+function tryOpenWorktreeInZedOrEditor(worktreePath, env = process.env) {
+  const isZedEnv = Boolean(
+    (env && (env.ZED_WORKTREE_ROOT || env.ZED_TERM || env.TERM_PROGRAM === 'zed')) ||
+      fs.existsSync(path.join(worktreePath, '.zed'))
+  );
+  if (!isZedEnv) return false;
+
+  try {
+    const child = spawn('zed', [worktreePath], {
+      cwd: worktreePath,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function runWorktreeAdminCli(opts, scriptDir = __dirname) {
   const targetPath = resolveWorktreeInitTargetPath(opts, scriptDir);
   const isHuman = !opts.jsonOutput && opts.outputFormat === 'human';
+  const isInteractiveTty = Boolean(process.stdin && process.stdin.isTTY && !opts.jsonOutput);
+
+  if (opts.worktreeInstallSkill) {
+    const res = await installUwtSkill(targetPath, {
+      onLine: isHuman ? (line) => process.stdout.write(`  ${line}\n`) : undefined
+    });
+    let wiredHooks = [];
+    if (res.ok) {
+      wiredHooks = syncWorktreeAgentHooksOnDisk(targetPath, { appName: 'Zed' });
+    }
+    if (isHuman) {
+      if (res.ok) {
+        process.stdout.write(
+          `✓ [Monocle] Installed unity-worktree-cow (${res.scriptPath || 'uwt'}) and synced ${wiredHooks.length} hook file(s).\n`
+        );
+      } else {
+        process.stderr.write(`✗ [Monocle] Failed to install unity-worktree-cow: ${res.error}\n`);
+      }
+    } else {
+      process.stdout.write(`${JSON.stringify({ ...res, wiredHooks }, null, 2)}\n`);
+    }
+    return res.ok ? 0 : 1;
+  }
+
+  if (opts.worktreeCreate) {
+    const wtState = inspectGitWorktreeState(targetPath, { runGitCli: true });
+    const mainRoot = wtState.mainWorktreePath || targetPath;
+    const wtConfig = loadWorktreesConfig(mainRoot);
+    const uwt = discoverUwtScript(targetPath, { mainWorktreePath: mainRoot });
+
+    if (!uwt.found || !uwt.scriptPath) {
+      const msg =
+        "unity-worktree-cow ('uwt') is not installed yet. Run '[Monocle] Worktrees: Install unity-worktree-cow Skill' (--worktree-install-skill) first.";
+      if (isHuman) process.stderr.write(`✗ [Monocle] ${msg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+      return 1;
+    }
+
+    let branchName = opts.branch ? String(opts.branch).trim() : '';
+    if (!branchName && isInteractiveTty) {
+      branchName = await promptTerminalLine(
+        '[Monocle] Branch name for new CoW worktree (e.g. feat/ai-director): '
+      );
+    }
+    if (!branchName) {
+      const msg = 'Branch name is required (pass --branch <name> or run interactively in a TTY).';
+      if (isHuman) process.stderr.write(`✗ [Monocle] ${msg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+      return 1;
+    }
+
+    const repoName = path.basename(mainRoot);
+    const slug = sanitizeBranchForFolderName(branchName);
+    const defaultDest = normalizeFsPath(
+      path.resolve(mainRoot, wtConfig.defaultParentDir || '..', `${repoName}-${slug}`)
+    );
+
+    let rawTargetDir = opts.targetDir ? String(opts.targetDir).trim() : '';
+    if (!rawTargetDir && isInteractiveTty) {
+      const typed = await promptTerminalLine(
+        `[Monocle] Target worktree directory [${defaultDest}]: `
+      );
+      rawTargetDir = typed || defaultDest;
+    }
+    const resolvedDest = normalizeFsPath(
+      rawTargetDir
+        ? path.isAbsolute(rawTargetDir)
+          ? rawTargetDir
+          : path.resolve(mainRoot, rawTargetDir)
+        : defaultDest
+    );
+
+    const depthCheck = checkLocalFileUpmDepthCompatibility(
+      mainRoot,
+      path.dirname(resolvedDest)
+    );
+    if (!depthCheck.compatible && isHuman) {
+      const brokenSummary = depthCheck.brokenDependencies
+        .map((b) => `${b.packageName} (${b.spec})`)
+        .join(', ');
+      process.stderr.write(
+        `⚠ [Monocle] UWT004 warning: '${resolvedDest}' changes directory depth and breaks relative file: UPM links (${brokenSummary}). Recommended sibling path: '${defaultDest}'.\n`
+      );
+    }
+
+    if (isHuman) {
+      process.stdout.write(
+        `▶ [Monocle] Creating CoW worktree '${branchName}' at '${resolvedDest}'...\n`
+      );
+    }
+    const createRes = await runUwtCommand(
+      uwt.scriptPath,
+      ['new', branchName, resolvedDest],
+      {
+        cwd: mainRoot,
+        timeoutMs: 180000,
+        onLine: isHuman ? (line) => process.stdout.write(`  [uwt] ${line}\n`) : undefined
+      }
+    );
+    if (createRes.exitCode !== 0) {
+      const errMsg = (createRes.stderr || createRes.stdout || 'uwt new failed.').trim();
+      if (isHuman) process.stderr.write(`✗ [Monocle] ${errMsg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: false, error: errMsg }, null, 2)}\n`);
+      return 1;
+    }
+
+    syncMcpRuntimeBundle(resolvedDest, scriptDir);
+    const initRes = runWorktreeInit(resolvedDest);
+    const openedInEditor = !opts.noOpen && tryOpenWorktreeInZedOrEditor(resolvedDest);
+
+    if (isHuman) {
+      process.stdout.write(
+        `✓ [Monocle] Created and initialized CoW worktree '${resolvedDest}' (hash=${initRes.projectRootHash})${openedInEditor ? ' — opening in Zed...' : '.'}\n`
+      );
+    } else {
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, branch: branchName, targetPath: resolvedDest, init: initRes, openedInEditor }, null, 2)}\n`
+      );
+    }
+    return 0;
+  }
+
+  if (opts.worktreeOpen) {
+    const wtState = inspectGitWorktreeState(targetPath, { runGitCli: true });
+    const entries = wtState.worktrees
+      .filter((w) => !w.bare)
+      .map((w) => ({
+        ...w,
+        liveBridge: inspectWorktreeLiveBridgeStatus(w.path)
+      }));
+
+    let selected = null;
+    if (opts.targetDir) {
+      const wanted = normalizeFsPath(path.resolve(targetPath, opts.targetDir));
+      selected = entries.find((e) => pathsEqual(e.path, wanted) || pathsEqual(e.realpath, wanted)) || null;
+    } else if (opts.branch) {
+      selected = entries.find((e) => e.branch === opts.branch) || null;
+    } else if (isInteractiveTty && entries.length > 0) {
+      process.stdout.write('[Monocle] Active Unity Worktrees:\n');
+      entries.forEach((e, idx) => {
+        const tag = e.isMain ? '[MAIN]' : '[CoW]';
+        const editorTag = e.liveBridge.unityRunning ? 'Unity Open' : 'Unity Offline';
+        process.stdout.write(
+          `  [${idx + 1}] ${tag} ${e.branch || '(detached)'} -> ${e.path} (${editorTag})\n`
+        );
+      });
+      const ans = await promptTerminalLine(
+        `[Monocle] Select worktree number to open [1-${entries.length}]: `
+      );
+      const n = Number(ans);
+      if (Number.isInteger(n) && n >= 1 && n <= entries.length) {
+        selected = entries[n - 1];
+      }
+    }
+
+    if (!selected) {
+      const msg = 'No target worktree selected (pass --branch <name> or --target-dir <path>, or choose interactively).';
+      if (isHuman) process.stderr.write(`✗ [Monocle] ${msg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: false, error: msg, worktrees: entries }, null, 2)}\n`);
+      return 1;
+    }
+
+    const opened = !opts.noOpen && tryOpenWorktreeInZedOrEditor(selected.path);
+    if (isHuman) {
+      process.stdout.write(
+        `✓ [Monocle] Worktree '${selected.branch || selected.path}' (${selected.path})${opened ? ' opened in Zed.' : '.'}\n`
+      );
+    } else {
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, selected, openedInEditor: opened }, null, 2)}\n`
+      );
+    }
+    return 0;
+  }
+
+  if (opts.worktreeRemove) {
+    const wtState = inspectGitWorktreeState(targetPath, { runGitCli: true });
+    const mainRoot = wtState.mainWorktreePath || targetPath;
+    const removable = wtState.worktrees
+      .filter((w) => !w.bare && !w.isMain)
+      .map((w) => ({
+        ...w,
+        liveBridge: inspectWorktreeLiveBridgeStatus(w.path)
+      }));
+
+    if (removable.length === 0) {
+      const msg = 'No linked Git worktrees exist to remove.';
+      if (isHuman) process.stdout.write(`[Monocle] ${msg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: true, removed: null, message: msg }, null, 2)}\n`);
+      return 0;
+    }
+
+    let selected = null;
+    if (opts.targetDir) {
+      const wanted = normalizeFsPath(path.resolve(mainRoot, opts.targetDir));
+      selected = removable.find((e) => pathsEqual(e.path, wanted) || pathsEqual(e.realpath, wanted)) || null;
+    } else if (opts.branch) {
+      selected = removable.find((e) => e.branch === opts.branch) || null;
+    } else if (isInteractiveTty) {
+      process.stdout.write('[Monocle] Removable Linked Worktrees:\n');
+      removable.forEach((e, idx) => {
+        const editorTag = e.liveBridge.unityRunning ? 'Unity Open (LOCKED)' : 'Unity Offline';
+        process.stdout.write(
+          `  [${idx + 1}] ${e.branch || '(detached)'} -> ${e.path} (${editorTag})\n`
+        );
+      });
+      const ans = await promptTerminalLine(
+        `[Monocle] Select linked worktree number to remove [1-${removable.length}]: `
+      );
+      const n = Number(ans);
+      if (Number.isInteger(n) && n >= 1 && n <= removable.length) {
+        selected = removable[n - 1];
+      }
+    }
+
+    if (!selected) {
+      const msg = 'No linked worktree selected to remove.';
+      if (isHuman) process.stderr.write(`✗ [Monocle] ${msg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+      return 1;
+    }
+
+    if (selected.liveBridge.unityRunning) {
+      const msg = `Cannot remove worktree '${selected.path}' while Unity Editor is running inside it.`;
+      if (isHuman) process.stderr.write(`✗ [Monocle] ${msg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+      return 1;
+    }
+
+    let dirtyCount = 0;
+    try {
+      const statusOut = execFileSync('git', ['-C', selected.path, 'status', '--porcelain'], {
+        encoding: 'utf8',
+        timeout: 3000,
+        windowsHide: true
+      }).trim();
+      dirtyCount = statusOut ? statusOut.split(/\r?\n/).filter(Boolean).length : 0;
+    } catch {
+      dirtyCount = 0;
+    }
+    if (dirtyCount > 0) {
+      const msg = `Refusing to remove worktree '${selected.path}' because it has ${dirtyCount} uncommitted Git change(s).`;
+      if (isHuman) process.stderr.write(`✗ [Monocle] ${msg}\n`);
+      else process.stdout.write(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+      return 1;
+    }
+
+    if (!opts.assumeYes && isInteractiveTty) {
+      const confirm = await promptTerminalLine(
+        `[Monocle] Remove clean worktree '${selected.path}'? [y/N]: `
+      );
+      if (!/^y(es)?$/i.test(confirm)) {
+        process.stdout.write('[Monocle] Canceled worktree removal.\n');
+        return 0;
+      }
+    }
+
+    const uwt = discoverUwtScript(mainRoot, { mainWorktreePath: mainRoot });
+    if (uwt.found && uwt.scriptPath) {
+      const rmRes = await runUwtCommand(uwt.scriptPath, ['remove', selected.path], {
+        cwd: mainRoot,
+        timeoutMs: 120000,
+        onLine: isHuman ? (line) => process.stdout.write(`  [uwt] ${line}\n`) : undefined
+      });
+      if (rmRes.exitCode !== 0) {
+        const errMsg = (rmRes.stderr || rmRes.stdout || 'uwt remove failed.').trim();
+        if (isHuman) process.stderr.write(`✗ [Monocle] ${errMsg}\n`);
+        else process.stdout.write(`${JSON.stringify({ ok: false, error: errMsg }, null, 2)}\n`);
+        return 1;
+      }
+    } else {
+      try {
+        execFileSync('git', ['-C', mainRoot, 'worktree', 'remove', selected.path], {
+          encoding: 'utf8',
+          timeout: 30000,
+          windowsHide: true
+        });
+      } catch (err) {
+        const errMsg = err && err.message ? err.message : String(err);
+        if (isHuman) process.stderr.write(`✗ [Monocle] ${errMsg}\n`);
+        else process.stdout.write(`${JSON.stringify({ ok: false, error: errMsg }, null, 2)}\n`);
+        return 1;
+      }
+    }
+
+    if (isHuman) {
+      process.stdout.write(`✓ [Monocle] Removed worktree '${selected.path}'.\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify({ ok: true, removed: selected.path }, null, 2)}\n`);
+    }
+    return 0;
+  }
 
   if (opts.worktreeList) {
     const wtState = inspectGitWorktreeState(targetPath, { runGitCli: true });
@@ -766,7 +1133,15 @@ if (require.main === module) {
   const opts = parseCliArgv(process.argv.slice(2));
   if (opts.worktreeInit) {
     process.exit(runWorktreeInitCli(opts, __dirname));
-  } else if (opts.worktreeDoctor || opts.worktreeSeed || opts.worktreeList) {
+  } else if (
+    opts.worktreeDoctor ||
+    opts.worktreeSeed ||
+    opts.worktreeList ||
+    opts.worktreeCreate ||
+    opts.worktreeOpen ||
+    opts.worktreeRemove ||
+    opts.worktreeInstallSkill
+  ) {
     runWorktreeAdminCli(opts, __dirname).then((code) => process.exit(code));
   } else if (opts.listTools || opts.toolName) {
     runOneShotCli(opts).then((code) => process.exit(code));
@@ -783,5 +1158,6 @@ module.exports = {
   buildEffectiveToolArgs,
   runOneShotCli,
   runWorktreeInitCli,
+  runWorktreeAdminCli,
   startMcpStdioServer
 };

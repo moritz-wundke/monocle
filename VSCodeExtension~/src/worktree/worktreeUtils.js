@@ -6,6 +6,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const {
   readJsonSafe,
+  resolveSharedLocalPackagesPolicy,
   normalizeFsPath,
   toPathKey,
   pathsEqual,
@@ -56,6 +57,32 @@ function resolvePhysicalRealpath(targetPath) {
     }
     return abs;
   }
+}
+
+/**
+ * Walk upward from `targetPath` until an existing directory on disk is found.
+ * Used when `worktrees.defaultParentDir` points to a not-yet-created directory so
+ * filesystem volume and Copy-on-Write checks probe the nearest existing ancestor mount.
+ *
+ * @param {string} targetPath
+ * @returns {string}
+ */
+function findNearestExistingDirectory(targetPath) {
+  if (!targetPath || typeof targetPath !== 'string') return '';
+  let curr = normalizeFsPath(targetPath);
+  while (curr) {
+    try {
+      if (fs.existsSync(curr) && fs.statSync(curr).isDirectory()) {
+        return curr;
+      }
+    } catch {
+      // Continue walking up
+    }
+    const parent = path.dirname(curr);
+    if (parent === curr) break;
+    curr = parent;
+  }
+  return normalizeFsPath(targetPath);
 }
 
 /**
@@ -130,12 +157,7 @@ function normalizeWorktreesConfig(rawMonocleConfig) {
     rawMonocleConfig && typeof rawMonocleConfig === 'object' ? rawMonocleConfig : {};
   const wt = root.worktrees && typeof root.worktrees === 'object' ? root.worktrees : {};
 
-  const policyRaw =
-    typeof wt.sharedLocalPackagesPolicy === 'string'
-      ? wt.sharedLocalPackagesPolicy.trim().toLowerCase()
-      : DEFAULT_WORKTREES_CONFIG.sharedLocalPackagesPolicy;
-  const sharedLocalPackagesPolicy =
-    policyRaw === 'writable' ? 'writable' : 'readonly';
+  const sharedLocalPackagesPolicy = resolveSharedLocalPackagesPolicy(root);
 
   let threshold = DEFAULT_WORKTREES_CONFIG.goldenDriftCommitThreshold;
   if (
@@ -622,6 +644,7 @@ function loadWorktreesConfig(projectRoot) {
 module.exports = {
   DEFAULT_WORKTREES_CONFIG,
   resolvePhysicalRealpath,
+  findNearestExistingDirectory,
   foldAsciiLowercase,
   canonicalizePathForHash,
   computeProjectRootHash,

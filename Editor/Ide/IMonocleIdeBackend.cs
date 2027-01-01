@@ -143,8 +143,28 @@ namespace MoritzWundke.Monocle.Editor
             string workspaceRelativePath,
             bool isReadOnly,
             bool isDirectDependency,
+            bool isExternalToProjectRoot)
+            : this(
+                name,
+                displayName,
+                resolvedFullPath,
+                workspaceRelativePath,
+                isReadOnly,
+                isDirectDependency,
+                isExternalToProjectRoot,
+                isSharedAcrossWorktrees: false)
+        {
+        }
+
+        public MonocleMountedPackage(
+            string name,
+            string displayName,
+            string resolvedFullPath,
+            string workspaceRelativePath,
+            bool isReadOnly,
+            bool isDirectDependency,
             bool isExternalToProjectRoot,
-            bool isSharedAcrossWorktrees = false)
+            bool isSharedAcrossWorktrees)
         {
             Name = name ?? string.Empty;
             DisplayName = displayName ?? string.Empty;

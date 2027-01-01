@@ -100,6 +100,41 @@ function readJsonSafe(filePath) {
   }
 }
 
+/**
+ * Write UTF-8 text to `filePath` only when its content differs from what is already on disk.
+ * Automatically creates parent directories when writing.
+ * @param {string} filePath
+ * @param {string} content
+ * @returns {boolean} `true` if written/updated, `false` if already identical.
+ */
+function writeTextIfChanged(filePath, content) {
+  if (fs.existsSync(filePath)) {
+    try {
+      if (fs.readFileSync(filePath, 'utf8') === content) return false;
+    } catch {
+      // Proceed to overwrite unreadable file
+    }
+  }
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, 'utf8');
+  return true;
+}
+
+/**
+ * Extract normalized `worktrees.sharedLocalPackagesPolicy` (`'readonly' | 'writable'`) from raw `Monocle.json`.
+ * @param {any} monocleConfig
+ * @returns {'readonly' | 'writable'}
+ */
+function resolveSharedLocalPackagesPolicy(monocleConfig) {
+  const raw =
+    monocleConfig &&
+    monocleConfig.worktrees &&
+    typeof monocleConfig.worktrees.sharedLocalPackagesPolicy === 'string'
+      ? monocleConfig.worktrees.sharedLocalPackagesPolicy.trim().toLowerCase()
+      : 'readonly';
+  return raw === 'writable' ? 'writable' : 'readonly';
+}
+
 const IS_CASE_INSENSITIVE_FS =
   process.platform === 'win32' || process.platform === 'darwin';
 
@@ -427,12 +462,7 @@ function loadFallbackUpmIndex(projectRoot) {
     hostGitDirs && !pathsEqual(hostGitDirs.gitDir, hostGitDirs.commonDir)
   );
   const monocleConfig = loadMonocleConfig(normProjectRoot);
-  const sharedLocalPolicy =
-    monocleConfig &&
-    monocleConfig.worktrees &&
-    String(monocleConfig.worktrees.sharedLocalPackagesPolicy || '').toLowerCase() === 'writable'
-      ? 'writable'
-      : 'readonly';
+  const sharedLocalPolicy = resolveSharedLocalPackagesPolicy(monocleConfig);
   const packageCacheRoot = normalizeFsPath(path.join(projectRoot, 'Library', 'PackageCache'));
   const manifest = readJsonSafe(path.join(packagesDir, 'manifest.json')) || {};
   const manifestDeps = manifest.dependencies || {};
@@ -616,12 +646,7 @@ function loadUpmIndex(projectRoot) {
     hostGitDirs && !pathsEqual(hostGitDirs.gitDir, hostGitDirs.commonDir)
   );
   const monocleConfig = loadMonocleConfig(normRoot);
-  const sharedLocalPolicy =
-    monocleConfig &&
-    monocleConfig.worktrees &&
-    String(monocleConfig.worktrees.sharedLocalPackagesPolicy || '').toLowerCase() === 'writable'
-      ? 'writable'
-      : 'readonly';
+  const sharedLocalPolicy = resolveSharedLocalPackagesPolicy(monocleConfig);
 
   const gitReposByKey = new Map();
   const registerRepoDetail = (repoRoot, fallbackHasRemote = false) => {
@@ -816,6 +841,8 @@ module.exports = {
   IS_CASE_INSENSITIVE_FS,
   stripJsonComments,
   readJsonSafe,
+  writeTextIfChanged,
+  resolveSharedLocalPackagesPolicy,
   normalizeFsPath,
   toPathKey,
   pathsEqual,

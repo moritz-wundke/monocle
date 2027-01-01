@@ -420,6 +420,12 @@ namespace MoritzWundke.Monocle.Editor
             string gitIgnorePath = Path.Combine(projectRoot, ".gitignore");
             if (sg.agents.gitIgnoreGeneratedAdapters)
             {
+                if (Directory.Exists(Path.Combine(projectRoot, ".monocle")) &&
+                    !generatedShims.Contains(".monocle/"))
+                {
+                    generatedShims.Insert(0, ".monocle/");
+                }
+
                 string existingGi = File.Exists(gitIgnorePath) ? File.ReadAllText(gitIgnorePath, Encoding.UTF8) : null;
                 string nextGi = UpsertGitIgnoreAdapterBlock(existingGi, generatedShims);
                 if (!string.IsNullOrEmpty(nextGi))
@@ -1824,7 +1830,7 @@ namespace MoritzWundke.Monocle.Editor
                 MonocleWorktreeManager.ClassifyManifestFileDependencies(projectRoot, wtInfo, sharedPolicy);
             var lockedSharedPkgNames = new HashSet<string>(
                 classifiedFileDeps
-                    .Where(d => d.Kind == "external-shared" && d.IsReadOnly)
+                    .Where(d => d.Kind == MonocleFileDependencyKind.ExternalShared && d.IsReadOnly)
                     .Select(d => d.PackageName),
                 StringComparer.OrdinalIgnoreCase);
 
@@ -1887,7 +1893,7 @@ namespace MoritzWundke.Monocle.Editor
             }
             foreach (MonocleClassifiedFileDependency dep in classifiedFileDeps)
             {
-                if (dep.Kind == "external-shared" && dep.IsReadOnly)
+                if (dep.Kind == MonocleFileDependencyKind.ExternalShared && dep.IsReadOnly)
                 {
                     readOnlyRoots.Add(new Dictionary<string, object>
                     {
@@ -1900,7 +1906,7 @@ namespace MoritzWundke.Monocle.Editor
             }
 
             var brokenFileDeps = classifiedFileDeps
-                .Where(d => d.Kind == "broken-depth")
+                .Where(d => d.Kind == MonocleFileDependencyKind.BrokenDepth)
                 .Select(d => (object)new Dictionary<string, object>
                 {
                     ["packageName"] = d.PackageName,

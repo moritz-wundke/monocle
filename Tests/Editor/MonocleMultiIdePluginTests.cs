@@ -310,9 +310,9 @@ namespace MoritzWundke.Monocle.Editor.Tests
 
             // Both `UPM Packages` hub AND external editable `Local` package worktrees receive synced `.zed/tasks.json`
             // (pointing `--project-path` and `cwd` back to `_tempDir`) so Zed's worktree-scoped `task: spawn` (`Run`)
-            // modal finds all 17 `[Monocle]` tasks regardless of which worktree owns the active editor buffer!
+            // modal finds all 21 `[Monocle]` tasks regardless of which worktree owns the active editor buffer!
             List<object> hubTasks = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(hubDir, ".zed", "tasks.json"));
-            Assert.AreEqual(17, hubTasks.Count);
+            Assert.AreEqual(21, hubTasks.Count);
             var hubListUpmTask = hubTasks.Cast<Dictionary<string, object>>().First(t => (string)t["label"] == "[Monocle] List UPM Packages & Dependency Tree");
             Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(_tempDir), hubListUpmTask["cwd"]);
             var hubTaskArgs = ((List<object>)hubListUpmTask["args"]).Cast<string>().ToList();
@@ -320,13 +320,13 @@ namespace MoritzWundke.Monocle.Editor.Tests
             CollectionAssert.Contains(hubTaskArgs, MonocleWorkspaceSync.NormalizePath(_tempDir));
 
             List<object> extPkgTasks = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(externalCoreDir, ".zed", "tasks.json"));
-            Assert.AreEqual(17, extPkgTasks.Count);
+            Assert.AreEqual(21, extPkgTasks.Count);
             Dictionary<string, object> extMarker = MonocleWorkspaceSync.LoadExistingJsonObject(Path.Combine(externalCoreDir, ".zed", "monocle-project.json"));
             Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(_tempDir), extMarker["projectRoot"]);
 
             List<object> tasks = MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(zedDir, "tasks.json"));
             Assert.AreEqual("Custom User Build", ((Dictionary<string, object>)tasks[0])["label"]);
-            Assert.AreEqual(18, tasks.Count); // 1 custom user task + 17 [Monocle] Unity & Worktree tasks
+            Assert.AreEqual(22, tasks.Count); // 1 custom user task + 21 [Monocle] Unity & Worktree tasks
             var cursorTestTask = tasks.Cast<Dictionary<string, object>>().First(t => (string)t["label"] == "[Monocle] Run Unity Test Under Cursor");
             var cursorTestTags = ((List<object>)cursorTestTask["tags"]).Cast<string>().ToList();
             CollectionAssert.Contains(cursorTestTags, "unity-test");
@@ -342,6 +342,10 @@ namespace MoritzWundke.Monocle.Editor.Tests
                     $"Managed Zed task '{managedTask["label"]}' must use shell-safe CLI flags instead of inline JSON or $ZED_* shell tokens.");
             }
             Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Unity: Play / Stop"));
+            Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Worktrees: Install unity-worktree-cow Skill"));
+            Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Worktrees: Create CoW Worktree (uwt new)"));
+            Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Worktrees: Switch / Open Worktree"));
+            Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Worktrees: Remove CoW Worktree (uwt remove)"));
             Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Worktrees: Refresh Golden Snapshot (uwt seed)"));
             Assert.IsTrue(tasks.Cast<Dictionary<string, object>>().Any(t => (string)t["label"] == "[Monocle] Worktrees: Sanitize Current Worktree (--worktree-init)"));
 
@@ -806,7 +810,17 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 {
                     string staleLink = Path.Combine(zedInstalledDir, "monocle-unity");
                     ZedIdeBackend.TryRemoveDirectoryLinkOnly(staleLink);
-                    Directory.CreateSymbolicLink(staleLink, oldDevExtTarget);
+                    var lnPsi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "/bin/ln",
+                        Arguments = $"-s \"{oldDevExtTarget}\" \"{staleLink}\"",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using (var lnProc = System.Diagnostics.Process.Start(lnPsi))
+                    {
+                        lnProc?.WaitForExit(5000);
+                    }
                 }
 
                 // Stage a synthetic shipped bundle with valid extension.toml, snippets, and zed:api-version 0.7.0 Wasm bytes
@@ -931,8 +945,8 @@ namespace MoritzWundke.Monocle.Editor.Tests
                 Assert.IsFalse(second, "Second identical external worktree sync must be idempotent.");
 
                 // Both the mounted monorepo package AND the excluded-from-hub Local `monocle` checkout receive `.zed/tasks.json`
-                Assert.AreEqual(17, MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(pkgA, ".zed", "tasks.json")).Count);
-                Assert.AreEqual(17, MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(worktreeCheckout, ".zed", "tasks.json")).Count);
+                Assert.AreEqual(21, MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(pkgA, ".zed", "tasks.json")).Count);
+                Assert.AreEqual(21, MonocleWorkspaceSync.LoadExistingJsonArray(Path.Combine(worktreeCheckout, ".zed", "tasks.json")).Count);
 
                 // Monorepo `.git/info/exclude` preserves user lines and ignores `/packages/com.studio.gameplay/.zed/tasks.json`
                 string monorepoExclude = File.ReadAllText(Path.Combine(monorepoRoot, ".git", "info", "exclude"), Encoding.UTF8);
