@@ -24,7 +24,7 @@ const sidebars: SidebarsConfig = {
             slug: '/guides/vscode',
             title: 'VS Code & VSIX Editors Usage Guides',
             description:
-              'Step-by-step visual feature guides for VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium, and VSIX-compatible editors.',
+              'Feature guides for VS Code, RSCode, Antigravity, Cursor, Windsurf, GrokCode, VSCodium, and VSIX-compatible editors.',
           },
           items: [
             'guides/vscode/upm-and-unity-explorer',
@@ -47,7 +47,7 @@ const sidebars: SidebarsConfig = {
             slug: '/guides/zed',
             title: 'Zed Usage Guides',
             description:
-              'Step-by-step feature guides for Zed, Zed Preview, and Zed Nightly: multi-root UPM worktrees, .zed/ settings & tasks, Unity-faithful Roslyn, monocle-unity-lsp, and Zed Agent Panel MCP.',
+              'Feature guides for Zed, Zed Preview, and Zed Nightly: multi-root UPM worktrees, .zed/ settings & tasks, Roslyn C#, monocle-unity-lsp, and Zed Agent Panel MCP.',
           },
           items: [
             'guides/zed/upm-and-unity-explorer',

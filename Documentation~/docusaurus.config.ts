@@ -5,7 +5,7 @@ import {themes as prismThemes} from 'prism-react-renderer';
 const config: Config = {
   title: 'Monocle',
   tagline:
-    'Super-powered Unity integration for modern code editors. Complete vision over your UPM packages, .asmdef assemblies, live Editor bridge, style guides, AI agents, multi-repo Git, and debugger.',
+    'Unity workspace, UPM package, .asmdef, live Editor bridge, style guide, worktree, and MCP agent integration for VS Code forks, RSCode, Zed, and custom IDEs.',
   favicon: 'img/logo.svg',
 
   url: process.env.DOCS_URL || 'https://moritz-wundke.github.io',

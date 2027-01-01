@@ -1,74 +1,73 @@
 ---
 id: asmdef-intelligence
-title: .asmdef, .asmref & package.json Intelligence (VS Code & VSIX)
-description: Clickable GUID-to-assembly inlay hints, Cmd+Click navigation, visual reference CodeLens picker, Name/GUID converters, and cross-package Quick Fixes in VS Code and VSIX editors.
-sidebar_label: .asmdef & GUID Intelligence
+title: .asmdef, .asmref & package.json Tooling (VS Code & VSIX)
+description: Clickable GUID-to-assembly inlay hints, Go-to-Definition, reference CodeLens picker, Name/GUID converters, and cross-package Quick Fixes in VS Code and VSIX editors.
+sidebar_label: .asmdef & GUID Tooling
 sidebar_position: 5
 ---
 
-# `.asmdef`, `.asmref` & `package.json` Intelligence
+# `.asmdef`, `.asmref` & `package.json` Tooling
 
-Unity Assembly Definition (`.asmdef`) and Assembly Definition Reference (`.asmref`) files are plain JSON files—often filled with opaque `"GUID:6055be8ebefd69e48b49212b09b47b2f"` strings that standard JSON editors cannot resolve or validate. Monocle turns `.asmdef`, `.asmref`, and `package.json` into first-class, navigable, live-validated project files.
+Unity `.asmdef` and `.asmref` files store assembly references as `"GUID:6055be8ebefd69e48b49212b09b47b2f"` strings that plain JSON editors cannot resolve. Monocle adds GUID inlay hints, navigation, reference management, JSON schemas, and cross-package diagnostics.
 
 ![.asmdef GUID inlay hints, visual reference CodeLens, cross-package warning, and one-click Quick Fix](/img/screenshots/asmdef-intelligence-and-quickfix.png)
 
 ---
 
-## Clickable Inline GUID Inlay Hints
+## Inline GUID Inlay Hints
 
-When Unity serializes assembly references as `"GUID:<32-hex>"`, Monocle resolves each GUID against `Assets/` and every registered UPM package (including built-in engine/TestRunner fallbacks) and displays an inline hint right next to the string:
+Monocle resolves `"GUID:<32-hex>"` tokens against `Assets/`, registered UPM packages, and built-in engine/TestRunner GUIDs, displaying the target assembly name inline:
 
 ```text
 "GUID:75469ad4d38634e559750d17036d5f7c"  → Unity.InputSystem
 ```
 
-- **Click to Jump:** Clicking the `→ AssemblyName` inlay hint opens the target `.asmdef` directly.
-- **Unresolved Detection:** If a GUID belongs to a deleted or uninstalled package, the hint immediately reads `→ [Unresolved GUID]`.
-- **Configurable:** Toggle via `"monocle.asmdef.inlayHints": true`.
+- **Click to Open:** Click `→ AssemblyName` to open the target `.asmdef`.
+- **Unresolved GUIDs:** Missing or uninstalled references render `→ [Unresolved GUID]`.
+- **Setting:** Toggle with `"monocle.asmdef.inlayHints": true`.
 
 ---
 
-## `Cmd+Click` Navigation, Hover Cards & Autocomplete
+## Navigation, Hover Cards & Autocomplete
 
-- **`Cmd+Click` / `Ctrl+Click` / `F12` Go-to-Definition:**
-  - Inside **`.asmdef` `"references"`** and **`.asmref` `"reference"`** — Jumps to the target `.asmdef` whether referenced by `"GUID:..."` or by readable assembly name.
-  - Inside **UPM `package.json` `"dependencies"`** — `Cmd+Click` any dependency package key or version string (e.g. `"com.unity.inputsystem": "1.11.2"`) to jump straight to that dependency's resolved `package.json`!
-- **Rich Assembly Hover Cards:** Hover any reference in `.asmdef` or `.asmref` to inspect its assembly kind (`runtime`, `editor`, `test-editmode`, `test-playmode`), `rootNamespace`, `.meta` GUID, platform constraints, `defineConstraints`, and owning UPM package.
-- **Reference String Autocomplete & JSON Schemas:**
-  - Type `"` inside `"references"` (or `"reference"` in `.asmref`) to autocomplete every assembly in your project and UPM graph, inserted automatically in your preferred `"auto" | "name" | "guid"` format (`monocle.asmdef.referenceStyle`).
-  - Bundled JSON schemas automatically validate all fields of `*.asmdef`, `*.asmref`, `Packages/*/package.json`, `monocle.style.json`, and `ProjectSettings/Monocle.json`.
+- **Go-to-Definition (`Cmd+Click` / `Ctrl+Click` / `F12`):**
+  - In **`.asmdef` `"references"`** and **`.asmref` `"reference"`** — Opens the target `.asmdef` whether written as a `"GUID:..."` token or an assembly name.
+  - In **UPM `package.json` `"dependencies"`** — Clicking a dependency name or version (such as `"com.unity.inputsystem": "1.11.2"`) opens that package's resolved `package.json`.
+- **Hover Cards:** Hovering a reference shows its assembly kind (`runtime`, `editor`, `test-editmode`, `test-playmode`), `rootNamespace`, `.meta` GUID, platform filters, `defineConstraints`, and owning UPM package.
+- **Autocomplete & JSON Schemas:**
+  - Typing `"` inside `"references"` or `"reference"` autocompletes project and UPM assemblies in your configured `"auto" | "name" | "guid"` format (`monocle.asmdef.referenceStyle`).
+  - Bundled JSON schemas validate `*.asmdef`, `*.asmref`, `Packages/*/package.json`, `monocle.style.json`, and `ProjectSettings/Monocle.json`.
 
 ---
 
-## Visual Reference Manager & Name ↔ GUID Converters
+## Reference Manager & Name / GUID Conversion
 
 ### `+ Add / Manage Assembly References` CodeLens
-In any writable `.asmdef`, click the **`+ Add / Manage Assembly References (<count>)`** CodeLens directly above `"references"` (or right-click inside the file / tree item → **`Manage Assembly References...`**):
+In writable `.asmdef` files, click **`+ Add / Manage Assembly References (<count>)`** above `"references"` (or run **`Monocle: Manage Assembly References...`**):
 
-1. Opens a searchable **multi-select QuickPick** of all project and UPM assemblies (excluding self-references), with currently referenced assemblies pre-checked at the top.
-2. Check or uncheck any assemblies and press **`Enter`**.
-3. Monocle updates the `"references"` array cleanly in-place, preserving your file's indentation and line endings while respecting `monocle.asmdef.referenceStyle`.
+1. Opens a multi-select QuickPick of project and UPM assemblies with current references pre-selected.
+2. Toggle assemblies and press **`Enter`** to update `"references"` in place while preserving formatting and `monocle.asmdef.referenceStyle`.
 
-*(For writable `.asmref` files, a matching **`Target Assembly: <Name> (Change...)`** CodeLens and **`Change Target Assembly...`** context command lets you retarget the `.asmref` in one step.)*
+Writable `.asmref` files show a matching **`Target Assembly: <Name> (Change...)`** CodeLens (`monocle.changeAsmrefTarget`).
 
 ### Batch Name ↔ GUID Conversion
-Right-click inside any writable `.asmdef` (or press `Cmd+.` / `Ctrl+.` for Refactor actions) to convert all resolvable references in the file at once:
+Right-click inside a writable `.asmdef` (or press `Cmd+.` / `Ctrl+.`):
 
-- **`Monocle: Convert Assembly References to Readable Names`** — Rewrites `"GUID:..."` tokens to `"Unity.InputSystem"`, `"Studio.Core"`, etc.
-- **`Monocle: Convert Assembly References to GUIDs`** — Rewrites assembly names to `"GUID:<meta-guid>"` wherever a `.asmdef.meta` GUID exists.
+- **`Monocle: Convert Assembly References to Readable Names`** — Rewrites `"GUID:..."` tokens to assembly names (`"Unity.InputSystem"`).
+- **`Monocle: Convert Assembly References to GUIDs`** — Rewrites assembly names to `"GUID:<meta-guid>"` wherever a `.asmdef.meta` GUID is available.
 
 ---
 
-## Live Assembly & Cross-Package Diagnostics + Quick Fixes
+## Diagnostics & Quick Fixes
 
-Monocle continuously validates all writable `.asmdef` and `.asmref` files across `Assets/` and editable UPM packages, surfacing issues in the **Problems** panel with one-click Quick Fixes (`Cmd+.` / `Ctrl+.`):
+Monocle checks writable `.asmdef` and `.asmref` files across `Assets/` and editable packages and offers Quick Fixes (`Cmd+.` / `Ctrl+.`) in the **Problems** panel:
 
-| Diagnostic Code | Severity | What It Catches | One-Click Quick Fix (`Cmd+.`) |
+| Diagnostic Code | Severity | Condition | Quick Fix (`Cmd+.`) |
 | :--- | :--- | :--- | :--- |
-| `monocle.asmdef.nameMismatch` | Warning | `"name"` property differs from `<FileName>.asmdef` | **Sync assembly name to `'<FileName>'`** |
-| `monocle.asmdef.selfReference` | Error | Assembly lists its own name or GUID in `"references"` | **Remove reference `'<ref>'`** |
-| `monocle.asmdef.duplicateReference` | Warning | Duplicate reference—including **mixed Name + GUID** pointing to the *same* target assembly! | **Remove reference `'<ref>'`** |
-| `monocle.asmdef.unresolvedReference` | Warning | Assembly name or GUID does not exist in `Assets/` or any registered UPM package | **Remove reference `'<ref>'`** |
-| `monocle.asmdef.circularDependency` | Error | Multi-hop cycle across workspace assemblies (`A → B → C → A`) | Reports full cycle path in editor & Problems panel |
-| `monocle.asmdef.platformMismatch` | Warning | Non-Editor runtime assembly references an Editor-only assembly (which breaks Player builds) | **Restrict assembly to Editor platform (`includePlatforms: ["Editor"]`)** *or* **Remove Editor-only reference `'<name>'`** |
-| `monocle.asmdef.missingPackageDependency` | Warning | Editable UPM Package A's `.asmdef` references an assembly from UPM Package B, but `A/package.json` is missing Package B in `"dependencies"` | **Add `'<pkgB>@<version>'` to `<pkgA>/package.json`** *(updates & sorts `package.json` automatically!)* |
+| `monocle.asmdef.nameMismatch` | Warning | `"name"` differs from `<FileName>.asmdef` | **Sync assembly name to `'<FileName>'`** |
+| `monocle.asmdef.selfReference` | Error | Assembly references its own name or GUID | **Remove reference `'<ref>'`** |
+| `monocle.asmdef.duplicateReference` | Warning | Duplicate reference (including mixed Name + GUID to the same assembly) | **Remove reference `'<ref>'`** |
+| `monocle.asmdef.unresolvedReference` | Warning | Assembly name or GUID not found in `Assets/` or UPM packages | **Remove reference `'<ref>'`** |
+| `monocle.asmdef.circularDependency` | Error | Dependency cycle (`A → B → C → A`) across workspace assemblies | Reports full cycle path |
+| `monocle.asmdef.platformMismatch` | Warning | Runtime assembly references an Editor-only assembly | **Restrict assembly to `["Editor"]`** or **Remove reference** |
+| `monocle.asmdef.missingPackageDependency` | Warning | Editable Package A's `.asmdef` references an assembly from Package B missing from `A/package.json` `"dependencies"` | **Add `'<pkgB>@<version>'` to `<pkgA>/package.json`** |
