@@ -68,8 +68,10 @@ class UnityBridgeClient extends EventEmitter {
       isCompiling: false,
       isUpdating: false,
       scriptCompilationFailed: false,
+      isRunningTests: false,
       hasTestFramework: false
     };
+    this._localTestRunActive = false;
 
     /** @type {net.Socket | null} */
     this._socket = null;
@@ -201,9 +203,13 @@ class UnityBridgeClient extends EventEmitter {
   _setStatus(nextStatus) {
     if (this._status === nextStatus) return;
     this._status = nextStatus;
+    if (nextStatus === 'offline') {
+      this._unityState.isRunningTests = false;
+    }
     this.emit('connectionChanged', {
       status: this._status,
-      state: this.getUnityState()
+      state: this.getUnityState(),
+      statusChanged: true
     });
   }
 
@@ -234,6 +240,10 @@ class UnityBridgeClient extends EventEmitter {
         typeof partial.scriptCompilationFailed === 'boolean'
           ? partial.scriptCompilationFailed
           : this._unityState.scriptCompilationFailed,
+      isRunningTests:
+        typeof partial.isRunningTests === 'boolean'
+          ? partial.isRunningTests
+          : this._unityState.isRunningTests,
       hasTestFramework:
         typeof partial.hasTestFramework === 'boolean'
           ? partial.hasTestFramework
@@ -242,8 +252,20 @@ class UnityBridgeClient extends EventEmitter {
     this.emit('state', this.getUnityState());
     this.emit('connectionChanged', {
       status: this._status,
-      state: this.getUnityState()
+      state: this.getUnityState(),
+      statusChanged: false
     });
+  }
+
+  isTestRunActive() {
+    return Boolean(this._localTestRunActive || this._unityState.isRunningTests);
+  }
+
+  setTestRunActive(active) {
+    this._localTestRunActive = Boolean(active);
+    if (!active) {
+      this._unityState.isRunningTests = false;
+    }
   }
 
   /**
@@ -586,9 +608,19 @@ class UnityBridgeClient extends EventEmitter {
         break;
 
       case 'testRunStarted':
+        this._localTestRunActive = true;
+        this._unityState.isRunningTests = true;
+        this.emit(msg.event, data);
+        break;
+
       case 'testStarted':
       case 'testFinished':
+        this.emit(msg.event, data);
+        break;
+
       case 'testRunFinished':
+        this._localTestRunActive = false;
+        this._unityState.isRunningTests = false;
         this.emit(msg.event, data);
         break;
 
@@ -651,6 +683,10 @@ class UnityBridgeClient extends EventEmitter {
     });
   }
 
+  ping(timeoutMs = 5000) {
+    return this.request('ping', {}, timeoutMs);
+  }
+
   refreshAssets(force = false) {
     return this.request('refresh', { force });
   }
@@ -675,12 +711,12 @@ class UnityBridgeClient extends EventEmitter {
     return this.request('installAnalyzers', {}, 45000);
   }
 
-  discoverTests() {
-    return this.request('discoverTests', {}, 35000);
+  discoverTests(timeoutMs = 90000) {
+    return this.request('discoverTests', {}, timeoutMs);
   }
 
-  runTests(filterParams) {
-    return this.request('runTests', filterParams, 30000);
+  runTests(filterParams, timeoutMs = 120000) {
+    return this.request('runTests', filterParams, timeoutMs);
   }
 
   getConsoleLogs(filterParams = {}) {
@@ -726,12 +762,14 @@ class UnityBridgeClient extends EventEmitter {
    */
   scheduleAutoRefresh({ allowDuringPlayMode = false, delayMs = 450 } = {}) {
     if (this._disposed || !this.isConnected()) return;
+    if (this.isTestRunActive()) return;
     if (this._unityState.isPlaying && !allowDuringPlayMode) return;
 
     if (this._autoRefreshTimer) clearTimeout(this._autoRefreshTimer);
     this._autoRefreshTimer = setTimeout(() => {
       this._autoRefreshTimer = null;
       if (!this.isConnected()) return;
+      if (this.isTestRunActive()) return;
       if (this._unityState.isPlaying && !allowDuringPlayMode) return;
       this.refreshAssets(false).catch(() => {
         // Best-effort background refresh

@@ -8,6 +8,9 @@
 - Add worktree create/switch/remove commands in VS Code, 8 `[Monocle] Worktrees:` tasks in `.zed/tasks.json`, a conditional `[CoW]` status bar item, and automatic Cursor (`.cursor/worktrees.json`) and Claude Code (`WorktreeCreate`) hooks.
 - Fix Unity 6.5+ `UAC0005` compiler warnings in `MonocleIdeRouter` and `MonocleCsprojGeneratorBridge` by querying `CurrentAssemblies.GetLoadedAssemblies()`, and capture simulated plugin crash warnings during EditMode tests.
 - Fix headless `.vsix` installation and CLI launching for native RSCode binaries (`ELECTRON_RUN_AS_NODE=1` + `app/out/cli.js`), and deduplicate symlinked/PATH CLI candidates so failed probes never spawn duplicate editor windows.
+- Prevent IDE stalls during large or long-running Unity test suites: index test sources asynchronously, send compact assembly/suite NUnit filters, defer mid-run test tree rebuilds and auto-refreshes, verify Unity liveness via out-of-band socket heartbeats (`monocle.tests.runTimeoutMinutes`) and `SessionState` across PlayMode Domain Reloads, stream bridge packets via non-blocking background writer queues, and batch/incremental-render Unity Console webview logs.
+- Bundle `VSCodeExtension~/icon.png` (`"icon": "icon.png"`) and declare `<Icon>` / `Microsoft.VisualStudio.Services.Icons.Default` in packaged `.vsix` manifests so RSCode and local VSIX installations render the Monocle extension icon instead of a generic fallback.
+- Default `registerGitRepositoriesWithoutRemotes` (`monocle.registerGitRepositoriesWithoutRemotes`) to `true` so editable local UPM package Git repositories without a configured remote appear consistently in Source Control across VS Code, RSCode, and compatible editors unless explicitly disabled.
 
 ## [0.8.0] - 2026-12-26
 - Replace hardcoded `.code-workspace` sync with an extensible `IMonocleIdeBackend` plugin architecture so built-in modules (VS Code, RSCode, Zed) and third-party UPM packages can register IDE support.

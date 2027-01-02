@@ -103,7 +103,7 @@ Manage settings visually under **Edit > Project Settings > Monocle**, or edit `P
   "includeUnityModules": false,
   "showLibraryFolder": true,
   "registerGitRepositories": true,
-  "registerGitRepositoriesWithoutRemotes": false,
+  "registerGitRepositoriesWithoutRemotes": true,
   "enforceReadOnlyPackages": true,
   "injectUnityAttachLaunchConfig": true,
   "enableLiveBridge": true,

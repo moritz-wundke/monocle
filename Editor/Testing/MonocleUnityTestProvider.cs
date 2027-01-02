@@ -10,6 +10,11 @@ namespace MoritzWundke.Monocle.Editor.Testing
     [InitializeOnLoad]
     public sealed class MonocleUnityTestProvider : IMonocleTestProvider, ICallbacks
     {
+        private const string SessionKeyActiveRunId = "Monocle.ActiveTestRunId";
+        private const string SessionKeyActiveTestMode = "Monocle.ActiveTestMode";
+        private const string SessionKeyTestRunActive = "Monocle.TestRunActive";
+        private const int MaxIpcTextChars = 65536;
+
         private static readonly MonocleUnityTestProvider Instance;
         private readonly TestRunnerApi _api;
         private string _activeRunId;
@@ -23,9 +28,108 @@ namespace MoritzWundke.Monocle.Editor.Testing
 
         private MonocleUnityTestProvider()
         {
+            RestorePersistedRunState();
             _api = ScriptableObject.CreateInstance<TestRunnerApi>();
             _api.hideFlags = HideFlags.HideAndDontSave;
             _api.RegisterCallbacks(this);
+        }
+
+        private void RestorePersistedRunState()
+        {
+            try
+            {
+                bool wasActive = SessionState.GetBool(SessionKeyTestRunActive, false);
+                if (wasActive && EditorApplication.isPlayingOrWillChangePlaymode)
+                {
+                    _activeRunId = SessionState.GetString(SessionKeyActiveRunId, string.Empty);
+                    string savedMode = SessionState.GetString(SessionKeyActiveTestMode, "PlayMode");
+                    _activeTestMode = string.IsNullOrEmpty(savedMode) ? "PlayMode" : savedMode;
+                    MonocleBridgeServer.SetTestRunActive(true);
+                }
+                else if (wasActive)
+                {
+                    ClearPersistedRunState();
+                }
+            }
+            catch
+            {
+                // Ignore SessionState ECalls outside Unity native runtime
+            }
+        }
+
+        private void PersistActiveRunState(string runId, string modeStr)
+        {
+            _activeRunId = runId ?? string.Empty;
+            _activeTestMode = string.IsNullOrEmpty(modeStr) ? "EditMode" : modeStr;
+            MonocleBridgeServer.SetTestRunActive(true);
+            try
+            {
+                SessionState.SetString(SessionKeyActiveRunId, _activeRunId);
+                SessionState.SetString(SessionKeyActiveTestMode, _activeTestMode);
+                SessionState.SetBool(SessionKeyTestRunActive, true);
+            }
+            catch
+            {
+                // Ignore SessionState ECalls outside Unity native runtime
+            }
+        }
+
+        private void ClearPersistedRunState()
+        {
+            MonocleBridgeServer.SetTestRunActive(false);
+            try
+            {
+                SessionState.SetBool(SessionKeyTestRunActive, false);
+                SessionState.SetString(SessionKeyActiveRunId, string.Empty);
+            }
+            catch
+            {
+                // Ignore SessionState ECalls outside Unity native runtime
+            }
+        }
+
+        private string GetCurrentTestMode()
+        {
+            if (!string.IsNullOrEmpty(_activeTestMode))
+            {
+                return _activeTestMode;
+            }
+            try
+            {
+                string saved = SessionState.GetString(SessionKeyActiveTestMode, string.Empty);
+                if (!string.IsNullOrEmpty(saved)) return saved;
+                if (EditorApplication.isPlayingOrWillChangePlaymode) return "PlayMode";
+            }
+            catch
+            {
+                // Ignore outside native Unity runtime
+            }
+            return "EditMode";
+        }
+
+        private string GetCurrentRunId()
+        {
+            if (!string.IsNullOrEmpty(_activeRunId))
+            {
+                return _activeRunId;
+            }
+            try
+            {
+                return SessionState.GetString(SessionKeyActiveRunId, string.Empty) ?? string.Empty;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        internal static string TruncateForIpc(string text, int maxChars = MaxIpcTextChars)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length <= maxChars)
+            {
+                return text ?? string.Empty;
+            }
+            return text.Substring(0, maxChars) + $"\n... [truncated {text.Length - maxChars} chars]";
         }
 
         public void DiscoverTestsAsync(Action<Dictionary<string, object>> onCompleted, Action<string> onError)
@@ -100,21 +204,27 @@ namespace MoritzWundke.Monocle.Editor.Testing
                     categoryNames = categoryNames.Length > 0 ? categoryNames : null
                 };
 
-                _activeTestMode = modeStr;
+                // Pre-assign & persist correlation runId + mode BEFORE _api.Execute, because Unity's TestRunnerApi
+                // invokes RunStarted (and fast EditMode callbacks or PlayMode Domain Reload) inside Execute().
+                string preAssignedRunId = Guid.NewGuid().ToString("N");
+                PersistActiveRunState(preAssignedRunId, modeStr);
+
                 var execSettings = new ExecutionSettings(filter)
                 {
                     runSynchronously = false
                 };
 
-                runId = _api.Execute(execSettings);
-                if (string.IsNullOrEmpty(runId))
+                string apiRunId = _api.Execute(execSettings);
+                runId = preAssignedRunId;
+                if (string.IsNullOrEmpty(apiRunId) && string.IsNullOrEmpty(runId))
                 {
                     runId = Guid.NewGuid().ToString("N");
+                    PersistActiveRunState(runId, modeStr);
                 }
-                _activeRunId = runId;
             }
             catch (Exception ex)
             {
+                ClearPersistedRunState();
                 error = ex.Message;
             }
         }
@@ -125,10 +235,11 @@ namespace MoritzWundke.Monocle.Editor.Testing
 
         public void RunStarted(ITestAdaptor testsToRun)
         {
+            MonocleBridgeServer.SetTestRunActive(true);
             MonocleBridgeServer.BroadcastEvent("testRunStarted", new Dictionary<string, object>
             {
-                ["runId"] = _activeRunId ?? string.Empty,
-                ["testMode"] = _activeTestMode,
+                ["runId"] = GetCurrentRunId(),
+                ["testMode"] = GetCurrentTestMode(),
                 ["totalCount"] = testsToRun?.TestCaseCount ?? 0
             });
         }
@@ -138,8 +249,8 @@ namespace MoritzWundke.Monocle.Editor.Testing
             if (test == null || test.IsSuite) return;
             MonocleBridgeServer.BroadcastEvent("testStarted", new Dictionary<string, object>
             {
-                ["runId"] = _activeRunId ?? string.Empty,
-                ["testMode"] = _activeTestMode,
+                ["runId"] = GetCurrentRunId(),
+                ["testMode"] = GetCurrentTestMode(),
                 ["id"] = test.Id ?? string.Empty,
                 ["name"] = test.Name ?? string.Empty,
                 ["fullName"] = test.FullName ?? string.Empty
@@ -152,25 +263,29 @@ namespace MoritzWundke.Monocle.Editor.Testing
 
             MonocleBridgeServer.BroadcastEvent("testFinished", new Dictionary<string, object>
             {
-                ["runId"] = _activeRunId ?? string.Empty,
-                ["testMode"] = _activeTestMode,
+                ["runId"] = GetCurrentRunId(),
+                ["testMode"] = GetCurrentTestMode(),
                 ["id"] = result.Test?.Id ?? string.Empty,
                 ["name"] = result.Name ?? string.Empty,
                 ["fullName"] = result.FullName ?? string.Empty,
                 ["status"] = result.TestStatus.ToString(),
                 ["durationMs"] = Math.Round(result.Duration * 1000.0, 3),
-                ["message"] = result.Message ?? string.Empty,
-                ["stackTrace"] = result.StackTrace ?? string.Empty,
-                ["output"] = result.Output ?? string.Empty
+                ["message"] = TruncateForIpc(result.Message),
+                ["stackTrace"] = TruncateForIpc(result.StackTrace),
+                ["output"] = TruncateForIpc(result.Output)
             });
         }
 
         public void RunFinished(ITestResultAdaptor result)
         {
+            string finishedRunId = GetCurrentRunId();
+            string finishedMode = GetCurrentTestMode();
+            ClearPersistedRunState();
+
             MonocleBridgeServer.BroadcastEvent("testRunFinished", new Dictionary<string, object>
             {
-                ["runId"] = _activeRunId ?? string.Empty,
-                ["testMode"] = _activeTestMode,
+                ["runId"] = finishedRunId,
+                ["testMode"] = finishedMode,
                 ["status"] = result?.TestStatus.ToString() ?? "Passed",
                 ["passed"] = result?.PassCount ?? 0,
                 ["failed"] = result?.FailCount ?? 0,

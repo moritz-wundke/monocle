@@ -31,7 +31,7 @@ Open Zed's **Git Panel** (`Cmd+Shift+G` / `Ctrl+Shift+G`):
 - **Repository Switcher:** Click **`⑂ <repo> / <branch>`** above the commit box to switch between `ApexArena` and external `Local` package repositories (`com.studio.gameplay / feat/combat`), or let Zed follow the active editor tab.
 - **Stage, Diff & Commit:** Review **`Changes`** and **`History`**, stage individual files or **`Stage All`**, commit, and `Fetch` / `Pull` / `Push` per repository.
 - **Gutter Diffs & Blame:** Gutter change bars and **`git: blame`** (`Cmd+Shift+B` / `Alt+G B`) work across `Assets/`, `Embedded` packages, and external `Local` worktrees.
-- **Local Repositories Without Remotes:** Set `"registerGitRepositoriesWithoutRemotes": true` in `ProjectSettings/Monocle.json` to include scratch `git init` package repositories without remotes in `Library/Monocle/upm-packages.json` and `agent-context.md`.
+- **Local Repositories Without Remotes:** Local `git init` package repositories without remotes are included by default (`"registerGitRepositoriesWithoutRemotes": true`). Set `"registerGitRepositoriesWithoutRemotes": false` in `ProjectSettings/Monocle.json` to exclude scratch local-only package repositories from `Library/Monocle/upm-packages.json` and `agent-context.md`.
 
 ---
 

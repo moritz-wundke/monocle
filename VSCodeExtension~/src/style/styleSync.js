@@ -782,7 +782,7 @@ function updateMonocleStyleConfigOnDisk(projectRoot, styleGuidePatch) {
     includeTransitivePackages: true,
     includeUnityModules: false,
     registerGitRepositories: true,
-    registerGitRepositoriesWithoutRemotes: false,
+    registerGitRepositoriesWithoutRemotes: true,
     enforceReadOnlyPackages: true,
     injectUnityAttachLaunchConfig: true,
     enableLiveBridge: true,

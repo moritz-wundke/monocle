@@ -274,11 +274,11 @@ class GitBridge {
           noRemoteInspect.globalValue !== undefined)
     );
     const registerGitRepositoriesWithoutRemotes = hasExplicitNoRemote
-      ? Boolean(config.get('registerGitRepositoriesWithoutRemotes', false))
+      ? Boolean(config.get('registerGitRepositoriesWithoutRemotes', true))
       : this._unityMonocleConfig &&
           typeof this._unityMonocleConfig.registerGitRepositoriesWithoutRemotes === 'boolean'
         ? this._unityMonocleConfig.registerGitRepositoriesWithoutRemotes
-        : Boolean(config.get('registerGitRepositoriesWithoutRemotes', false));
+        : Boolean(config.get('registerGitRepositoriesWithoutRemotes', true));
 
     return {
       registerGitRepositories,

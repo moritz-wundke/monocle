@@ -4,6 +4,7 @@
   "description": "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.",
   "version": "0.9.0",
   "publisher": "moritzwundke",
+  "icon": "icon.png",
   "license": "MIT",
   "homepage": "https://moritz-wundke.github.io/monocle/",
   "bugs": {
@@ -109,7 +110,7 @@
         },
         "monocle.registerGitRepositoriesWithoutRemotes": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Include writable UPM package Git repositories that do not have a configured Git remote in Source Control. When disabled, local-only package repositories without remotes are kept out of the Source Control panel."
         },
         "monocle.upmView.defaultLayout": {
@@ -189,6 +190,12 @@
           "type": "boolean",
           "default": false,
           "description": "Allow background auto-refresh triggers while Unity is actively in Play Mode."
+        },
+        "monocle.tests.runTimeoutMinutes": {
+          "type": "number",
+          "default": 60,
+          "minimum": 1,
+          "description": "Safety timeout ceiling (in minutes) for a single EditMode or PlayMode test run in Unity. Active runs verify Unity Editor liveness continuously via background socket heartbeats."
         },
         "monocle.yaml.assetUsageCodeLens": {
           "type": "boolean",

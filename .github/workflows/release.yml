@@ -223,6 +223,7 @@ jobs:
               "package/Samples~/NeovimIdePlugin/Editor/NeovimIdeBackend.cs",
               "package/Samples~/NeovimIdePlugin/Editor/NeovimIdeBackend.cs.meta",
               "package/VSCodeExtension~/package.json",
+              "package/VSCodeExtension~/icon.png",
               "package/VSCodeExtension~/extension.js",
               "package/VSCodeExtension~/monocle-mcp.js",
               "package/VSCodeExtension~/schemas/asmdef.schema.json",
@@ -274,6 +275,8 @@ jobs:
           version = pkg["version"]
           engine = pkg.get("engines", {}).get("vscode", "^1.85.0")
           categories = ",".join(pkg.get("categories", ["Other"]))
+          raw_icon = (pkg.get("icon") or "").strip().replace("\\", "/").lstrip("./")
+          icon_rel = raw_icon if raw_icon and ".." not in raw_icon and (ext_dir / raw_icon).is_file() else ""
 
           def esc(val: str) -> str:
               return saxutils.escape(val, {'"': "&quot;", "'": "&apos;"})
@@ -286,9 +289,17 @@ jobs:
               '<Default Extension=".md" ContentType="text/markdown"/>'
               '<Default Extension=".html" ContentType="text/html"/>'
               '<Default Extension=".css" ContentType="text/css"/>'
+              '<Default Extension=".png" ContentType="image/png"/>'
               '<Default Extension=".svg" ContentType="image/svg+xml"/>'
               '<Default Extension=".vsixmanifest" ContentType="text/xml"/>'
               '</Types>'
+          )
+
+          icon_meta = f"<Icon>extension/{esc(icon_rel)}</Icon>" if icon_rel else ""
+          icon_asset = (
+              f'<Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/{esc(icon_rel)}" Addressable="true" />'
+              if icon_rel
+              else ""
           )
 
           manifest = (
@@ -301,11 +312,12 @@ jobs:
               f'<DisplayName>{esc(display_name)}</DisplayName>'
               f'<Description xml:space="preserve">{esc(description)}</Description>'
               f'<Categories>{esc(categories)}</Categories>'
+              f'{icon_meta}'
               f'<Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="{esc(engine)}" /></Properties>'
               '</Metadata>'
               '<Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>'
               '<Dependencies/>'
-              '<Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" /></Assets>'
+              f'<Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />{icon_asset}</Assets>'
               '</PackageManifest>'
           )
 
