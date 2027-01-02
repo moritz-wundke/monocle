@@ -11,6 +11,7 @@
 - Prevent IDE stalls during large or long-running Unity test suites: index test sources asynchronously, send compact assembly/suite NUnit filters, defer mid-run test tree rebuilds and auto-refreshes, verify Unity liveness via out-of-band socket heartbeats (`monocle.tests.runTimeoutMinutes`) and `SessionState` across PlayMode Domain Reloads, stream bridge packets via non-blocking background writer queues, and batch/incremental-render Unity Console webview logs.
 - Bundle `VSCodeExtension~/icon.png` (`"icon": "icon.png"`) and declare `<Icon>` / `Microsoft.VisualStudio.Services.Icons.Default` in packaged `.vsix` manifests so RSCode and local VSIX installations render the Monocle extension icon instead of a generic fallback.
 - Default `registerGitRepositoriesWithoutRemotes` (`monocle.registerGitRepositoriesWithoutRemotes`) to `true` so editable local UPM package Git repositories without a configured remote appear consistently in Source Control across VS Code, RSCode, and compatible editors unless explicitly disabled.
+- Self-heal missing `Library/Monocle/bridge.json` discovery metadata in `MonocleBridgeServer` during workspace syncs and Editor update ticks, and skip `ESRCH` PID unlinking inside Linux user/PID-isolated sandboxes and Flatpak IDEs so external tools never leave the IDE stuck on `Unity Offline`.
 
 ## [0.8.0] - 2026-12-26
 - Replace hardcoded `.code-workspace` sync with an extensible `IMonocleIdeBackend` plugin architecture so built-in modules (VS Code, RSCode, Zed) and third-party UPM packages can register IDE support.

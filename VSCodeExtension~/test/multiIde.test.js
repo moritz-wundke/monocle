@@ -545,3 +545,175 @@ test('GitBridge includes editable UPM Git repositories without remotes by defaul
   assert.equal(closeCalls.length, 1);
   assert.equal(closeCalls[0].args[0].fsPath, path.resolve(localOnlyPkgRoot));
 });
+
+test('UnityBridgeClient preserves bridge.json and connects across Linux PID-isolated sandboxes and Flatpak IDEs', async (t) => {
+  const net = require('node:net');
+  const {
+    UnityBridgeClient,
+    evaluatePidNamespaceIsolation,
+    setPidNamespaceIsolatedOverrideForTesting
+  } = require('../src/bridge/unityBridgeClient');
+  const { computeProjectRootHash } = require('../src/worktree/worktreeUtils');
+
+  t.after(() => {
+    setPidNamespaceIsolatedOverrideForTesting(null);
+  });
+
+  // 1. Pure PID/user-namespace detector checks
+  assert.equal(
+    evaluatePidNamespaceIsolation({
+      platform: 'linux',
+      hasFlatpakInfo: false,
+      comm1: 'systemd',
+      uidMap: '         0          0 4294967295'
+    }),
+    false
+  );
+  assert.equal(
+    evaluatePidNamespaceIsolation({
+      platform: 'darwin',
+      hasFlatpakInfo: true,
+      comm1: 'launchd',
+      uidMap: '1000 1000 1'
+    }),
+    false
+  );
+  assert.equal(
+    evaluatePidNamespaceIsolation({
+      platform: 'linux',
+      hasFlatpakInfo: true,
+      comm1: 'systemd',
+      uidMap: '         0          0 4294967295'
+    }),
+    true
+  );
+  assert.equal(
+    evaluatePidNamespaceIsolation({
+      platform: 'linux',
+      hasFlatpakInfo: false,
+      comm1: 'exe',
+      uidMap: '      1000       1000          1'
+    }),
+    true
+  );
+
+  // 2. Inside a PID-isolated sandbox, an unreachable or invisible host PID must NEVER unlink host bridge.json,
+  //    and a reachable loopback bridge must connect cleanly even when `meta.pid` is outside the sandbox namespace.
+  const root = createTempUnityProject(t);
+  const monocleDir = path.join(root, 'Library', 'Monocle');
+  fs.mkdirSync(monocleDir, { recursive: true });
+  const bridgePath = path.join(monocleDir, 'bridge.json');
+  const rootHash = computeProjectRootHash(root);
+  const unreachableHostPid = 99999993;
+
+  const sessionToken = 'pid-namespace-bridge-token';
+  const server = net.createServer((sock) => {
+    sock.setEncoding('utf8');
+    let buf = '';
+    sock.on('data', (chunk) => {
+      buf += chunk;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.type === 'hello' && msg.token === sessionToken) {
+          sock.write(
+            `${JSON.stringify({
+              type: 'welcome',
+              state: {
+                unityVersion: '6000.6.7f1',
+                projectRoot: root,
+                projectRootHash: rootHash,
+                isPlaying: false
+              }
+            })}\n`
+          );
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const livePort = server.address().port;
+
+  // (a) Isolated namespace + closed port -> stays offline WITHOUT deleting host bridge.json
+  setPidNamespaceIsolatedOverrideForTesting(true);
+  fs.writeFileSync(
+    bridgePath,
+    JSON.stringify(
+      {
+        schemaVersion: 2,
+        protocolVersion: 1,
+        status: 'listening',
+        host: '127.0.0.1',
+        port: 1,
+        pid: unreachableHostPid,
+        sessionToken,
+        projectRoot: root,
+        projectRootHash: rootHash
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+
+  const isolatedOfflineClient = new UnityBridgeClient({ pollIntervalMs: 5000 });
+  t.after(() => isolatedOfflineClient.dispose());
+  isolatedOfflineClient.setProjectRoot(root);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(isolatedOfflineClient.isConnected(), false);
+  assert.equal(
+    fs.existsSync(bridgePath),
+    true,
+    'PID-isolated sandbox client must never unlink host Library/Monocle/bridge.json'
+  );
+
+  // (b) Isolated namespace + live loopback port -> connects to host Unity despite invisible host PID
+  fs.writeFileSync(
+    bridgePath,
+    JSON.stringify(
+      {
+        schemaVersion: 2,
+        protocolVersion: 1,
+        status: 'listening',
+        host: '127.0.0.1',
+        port: livePort,
+        pid: unreachableHostPid,
+        sessionToken,
+        projectRoot: root,
+        projectRootHash: rootHash
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+
+  const isolatedLiveClient = new UnityBridgeClient({ pollIntervalMs: 5000 });
+  t.after(() => isolatedLiveClient.dispose());
+  isolatedLiveClient.setProjectRoot(root);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(
+    isolatedLiveClient.isConnected(),
+    true,
+    'Flatpak / PID-isolated IDE sharing loopback networking must connect to host Unity bridge'
+  );
+  isolatedLiveClient.dispose();
+
+  // (c) Non-isolated normal host + exited PID -> still cleans up stale bridge.json immediately
+  setPidNamespaceIsolatedOverrideForTesting(false);
+  const hostClient = new UnityBridgeClient({ pollIntervalMs: 5000 });
+  t.after(() => hostClient.dispose());
+  hostClient.setProjectRoot(root);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(hostClient.isConnected(), false);
+  assert.equal(
+    fs.existsSync(bridgePath),
+    false,
+    'Non-isolated host client must still unlink bridge.json when Unity PID has exited'
+  );
+});

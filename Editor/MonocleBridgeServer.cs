@@ -61,8 +61,28 @@ namespace MoritzWundke.Monocle.Editor
         private static volatile bool _isUpdating;
         private static volatile bool _scriptCompilationFailed;
         private static volatile bool _isRunningTests;
+        private static volatile bool _shuttingDownOrReloading;
+        private static double _nextBridgeHealthCheckTime;
         private static long _nextLogId;
         private static int _nextClientId;
+
+        internal static string BridgeFilePathOverrideForTesting;
+
+        private static string ResolveBridgeFilePath(string projectRoot)
+        {
+            if (!string.IsNullOrEmpty(BridgeFilePathOverrideForTesting))
+            {
+                return BridgeFilePathOverrideForTesting;
+            }
+
+            return string.IsNullOrEmpty(projectRoot)
+                ? string.Empty
+                : Path.Combine(projectRoot, BridgeFileRelativePath);
+        }
+
+        private static bool IsSimulatedIdeRouterTestOverrideActive() =>
+            MonocleIdeRouter.EditorPathProviderOverride != null &&
+            string.IsNullOrEmpty(BridgeFilePathOverrideForTesting);
 
         private static IMonocleTestProvider _testProvider;
 
@@ -97,7 +117,43 @@ namespace MoritzWundke.Monocle.Editor
             }
             else
             {
+                EnsureBridgeHealthy();
+            }
+        }
+
+        /// <summary>
+        /// Ensures the loopback TCP bridge is listening and <c>Library/Monocle/bridge.json</c> exists on disk
+        /// (self-healing if an external tool or sandbox deleted the discovery file while Unity remained open).
+        /// </summary>
+        internal static void EnsureBridgeHealthy()
+        {
+            if (_shuttingDownOrReloading || IsSimulatedIdeRouterTestOverrideActive()) return;
+
+            if (!MonocleIdeRouter.IsEnabled || !MonocleWorkspaceSync.IsLiveBridgeEnabled())
+            {
+                if (_isRunning)
+                {
+                    StopServer(reason: MonocleIdeRouter.IsEnabled ? "disabled" : "dormant", removeBridgeFile: true);
+                }
+                return;
+            }
+
+            if (!_isRunning || _listener == null)
+            {
                 StartServer();
+                return;
+            }
+
+            lock (ServerLock)
+            {
+                if (_isRunning && !_shuttingDownOrReloading && !string.IsNullOrEmpty(_projectRoot))
+                {
+                    string bridgePath = ResolveBridgeFilePath(_projectRoot);
+                    if (!string.IsNullOrEmpty(bridgePath) && !File.Exists(bridgePath))
+                    {
+                        WriteBridgeMetadataFile(status: "listening");
+                    }
+                }
             }
         }
 
@@ -243,20 +299,22 @@ namespace MoritzWundke.Monocle.Editor
             {
                 if (MonocleIdeRouter.IsEnabled && MonocleWorkspaceSync.IsLiveBridgeEnabled())
                 {
-                    StartServer();
+                    EnsureBridgeHealthy();
                 }
             };
         }
 
         private static void OnActiveIdeBackendChanged(IMonocleIdeBackend backend, MonocleEditorTarget target)
         {
+            if (IsSimulatedIdeRouterTestOverrideActive()) return;
+
             if (!MonocleIdeRouter.IsEnabled)
             {
                 StopServer(reason: "dormant", removeBridgeFile: true);
             }
             else if (MonocleWorkspaceSync.IsLiveBridgeEnabled())
             {
-                StartServer();
+                EnsureBridgeHealthy();
             }
         }
 
@@ -268,6 +326,7 @@ namespace MoritzWundke.Monocle.Editor
                 Debug.Log("[Monocle] Live IDE bridge is paused because an unsupported External Script Editor is selected.");
                 return;
             }
+            _shuttingDownOrReloading = false;
             StopServer(reason: "restart", removeBridgeFile: false);
             StartServer();
             Debug.Log(_isRunning
@@ -286,6 +345,7 @@ namespace MoritzWundke.Monocle.Editor
 
                 try
                 {
+                    _shuttingDownOrReloading = false;
                     _projectRoot = MonocleWorkspaceSync.GetProjectRoot();
                     _unityVersion = Application.unityVersion;
                     _startedAtUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
@@ -389,8 +449,8 @@ namespace MoritzWundke.Monocle.Editor
         {
             try
             {
-                if (string.IsNullOrEmpty(_projectRoot)) return;
-                string bridgePath = Path.Combine(_projectRoot, BridgeFileRelativePath);
+                string bridgePath = ResolveBridgeFilePath(_projectRoot);
+                if (string.IsNullOrEmpty(bridgePath)) return;
                 string dir = Path.GetDirectoryName(bridgePath)!;
                 Directory.CreateDirectory(dir);
 
@@ -434,8 +494,8 @@ namespace MoritzWundke.Monocle.Editor
         {
             try
             {
-                if (string.IsNullOrEmpty(_projectRoot)) return;
-                string bridgePath = Path.Combine(_projectRoot, BridgeFileRelativePath);
+                string bridgePath = ResolveBridgeFilePath(_projectRoot);
+                if (string.IsNullOrEmpty(bridgePath)) return;
                 if (File.Exists(bridgePath))
                 {
                     File.Delete(bridgePath);
@@ -461,7 +521,7 @@ namespace MoritzWundke.Monocle.Editor
 
                     int clientId = Interlocked.Increment(ref _nextClientId);
                     NetworkStream netStream = tcp.GetStream();
-                    var writer = new StreamWriter(netStream, new UTF8Encoding(false)) { AutoFlush = true };
+                    var writer = new StreamWriter(netStream, new UTF8Encoding(false)) { AutoFlush = false };
                     var session = new ClientSession(clientId, tcp, writer);
                     ActiveClients[clientId] = session;
 
@@ -900,6 +960,7 @@ namespace MoritzWundke.Monocle.Editor
                         ["unityVersion"] = Application.unityVersion ?? string.Empty
                     });
 
+                    _shuttingDownOrReloading = true;
                     DeleteBridgeMetadataFile();
 
                     EditorApplication.delayCall += () =>
@@ -1776,6 +1837,12 @@ namespace MoritzWundke.Monocle.Editor
 
         private static void OnEditorUpdate()
         {
+            if (!_shuttingDownOrReloading && EditorApplication.timeSinceStartup >= _nextBridgeHealthCheckTime)
+            {
+                _nextBridgeHealthCheckTime = EditorApplication.timeSinceStartup + 2.0;
+                EnsureBridgeHealthy();
+            }
+
             bool prevCompiling = _isCompiling;
             bool prevUpdating = _isUpdating;
             bool prevPlaying = _isPlaying;
@@ -1890,11 +1957,13 @@ namespace MoritzWundke.Monocle.Editor
 
         private static void OnBeforeAssemblyReload()
         {
+            _shuttingDownOrReloading = true;
             StopServer(reason: "domainReload", removeBridgeFile: false);
         }
 
         private static void OnEditorQuitting()
         {
+            _shuttingDownOrReloading = true;
             StopServer(reason: "quitting", removeBridgeFile: true);
         }
     }

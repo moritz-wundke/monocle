@@ -1147,6 +1147,64 @@ namespace MoritzWundke.Monocle.Editor.Tests
             Assert.IsFalse(optOutLoaded.registerGitRepositoriesWithoutRemotes);
         }
 
+        [Test]
+        public void BridgeServer_EnsureBridgeHealthy_SelfHealsDeletedBridgeDiscoveryFileWithoutRestartingListener()
+        {
+            string tempBridgePath = Path.Combine(_tempDir, "Library", "Monocle", "bridge.json");
+            bool wasInitiallyRunning = MonocleBridgeServer.IsRunning;
+
+            try
+            {
+                if (!MonocleIdeRouter.IsEnabled)
+                {
+                    MonocleIdeRouter.SetRegisteredBackendsForTesting(new IMonocleIdeBackend[]
+                    {
+                        new VsCodeCompatibleBackend(),
+                        new RscodeBackend(),
+                        new ZedIdeBackend()
+                    });
+                    MonocleIdeRouter.EditorPathProviderOverride = () => "code";
+                    MonocleIdeRouter.SyncDispatcherOverride = _ => { };
+                    MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
+                }
+
+                MonocleBridgeServer.BridgeFilePathOverrideForTesting = tempBridgePath;
+                Assert.IsFalse(File.Exists(tempBridgePath));
+
+                // 1. First EnsureBridgeHealthy call ensures listener is running and writes missing bridge.json
+                MonocleBridgeServer.EnsureBridgeHealthy();
+                Assert.IsTrue(MonocleBridgeServer.IsRunning);
+                Assert.IsTrue(File.Exists(tempBridgePath), "Expected EnsureBridgeHealthy to create missing bridge.json.");
+
+                Dictionary<string, object> firstMeta = MonocleWorkspaceSync.LoadExistingJsonObject(tempBridgePath);
+                Assert.AreEqual("listening", firstMeta["status"]);
+                Assert.AreEqual((long)MonocleBridgeServer.Port, Convert.ToInt64(firstMeta["port"]));
+                string firstToken = firstMeta["sessionToken"] as string;
+                Assert.IsFalse(string.IsNullOrEmpty(firstToken));
+
+                // 2. Simulate external deletion of bridge.json while Unity remains open -> self-heals same port & sessionToken
+                File.Delete(tempBridgePath);
+                Assert.IsFalse(File.Exists(tempBridgePath));
+
+                MonocleBridgeServer.EnsureBridgeHealthy();
+                Assert.IsTrue(File.Exists(tempBridgePath), "Expected EnsureBridgeHealthy to re-create deleted bridge.json.");
+
+                Dictionary<string, object> healedMeta = MonocleWorkspaceSync.LoadExistingJsonObject(tempBridgePath);
+                Assert.AreEqual("listening", healedMeta["status"]);
+                Assert.AreEqual((long)MonocleBridgeServer.Port, Convert.ToInt64(healedMeta["port"]));
+                Assert.AreEqual(firstToken, healedMeta["sessionToken"]);
+            }
+            finally
+            {
+                MonocleBridgeServer.BridgeFilePathOverrideForTesting = null;
+                if (!wasInitiallyRunning)
+                {
+                    MonocleIdeRouter.ResetToProductionState();
+                }
+                MonocleBridgeServer.EnsureBridgeHealthy();
+            }
+        }
+
         private sealed class StubIdeBackend : IMonocleIdeBackend
         {
             private readonly Func<MonocleEditorTarget, bool> _canHandle;

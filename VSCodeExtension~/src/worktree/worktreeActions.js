@@ -10,7 +10,8 @@ const {
 } = require('../upmIndexLoader');
 const {
   BRIDGE_REL_PATH,
-  isProcessAlive
+  isProcessAlive,
+  isPidNamespaceIsolated
 } = require('../bridge/unityBridgeClient');
 const { syncAgentEnvironmentOnDisk } = require('../agent/agentSync');
 const { syncMcpRuntimeBundle } = require('../agent/agentSync');
@@ -80,7 +81,10 @@ function inspectWorktreeLiveBridgeStatus(worktreePath) {
   }
 
   const pid = Number(meta.pid || 0);
-  const alive = pid > 0 && isProcessAlive(pid);
+  const alive =
+    pid > 0 &&
+    (isProcessAlive(pid) ||
+      (isPidNamespaceIsolated() && fs.existsSync(path.join(worktreePath, 'Temp', 'UnityLockfile'))));
   if (!alive) {
     return {
       unityRunning: false,

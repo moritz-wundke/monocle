@@ -997,6 +997,7 @@ namespace MoritzWundke.Monocle.Editor
                 Debug.LogWarning($"[Monocle] {missingCsprojWarnings} writable package(s) have .asmdef files missing from '{slnFileName}'. Enable 'Embedded packages' and 'Local packages' in Edit > Project Settings > Monocle (or Preferences > External Tools) and regenerate project files.");
             }
 
+            MonocleBridgeServer.ApplyBridgeSetting(config.enableLiveBridge);
             MonocleProjectStateInspector.RecordWorkspaceSynced(projectRoot, config);
         }
 
