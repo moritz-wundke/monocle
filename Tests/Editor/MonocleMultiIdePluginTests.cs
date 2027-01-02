@@ -539,6 +539,104 @@ namespace MoritzWundke.Monocle.Editor.Tests
         }
 
         [Test]
+        public void RscodeCliBootstrap_EnablesHeadlessNodeCliForNativeBinariesSkipsWrapperScriptsAndDeduplicatesSymlinks()
+        {
+            string binDir = Path.Combine(_tempDir, "fake_bin");
+            string libDir = Path.Combine(_tempDir, "fake_lib");
+            string wrapperDir = Path.Combine(_tempDir, "fake_wrappers");
+            Directory.CreateDirectory(binDir);
+            Directory.CreateDirectory(libDir);
+            Directory.CreateDirectory(wrapperDir);
+
+            // 1. Native ELF/Mach-O RSCode binary requires ELECTRON_RUN_AS_NODE=1 and "app/out/cli.js" argv[1]
+            string nativeRscode = Path.Combine(libDir, "rscode");
+            File.WriteAllBytes(nativeRscode, new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F', 0x02, 0x01 });
+
+            Assert.IsTrue(MonocleWorkspaceSync.RequiresRscodeNodeCliBootstrap(nativeRscode, nativeRscode));
+            System.Diagnostics.ProcessStartInfo installPsi = MonocleWorkspaceSync.BuildEditorCliStartInfo(
+                nativeRscode,
+                "--install-extension \"/tmp/monocle-vscode-0.9.0.vsix\" --force",
+                workingDirectory: null,
+                redirectOutput: true);
+            Assert.AreEqual(nativeRscode, installPsi.FileName);
+            Assert.AreEqual(
+                "\"app/out/cli.js\" --install-extension \"/tmp/monocle-vscode-0.9.0.vsix\" --force",
+                installPsi.Arguments);
+            CollectionAssert.Contains(installPsi.Environment.Keys, "ELECTRON_RUN_AS_NODE");
+            Assert.AreEqual("1", installPsi.Environment["ELECTRON_RUN_AS_NODE"]);
+
+            // Native Windows PE (rscode.exe) and macOS Mach-O (RSCode) executables also bootstrap CLI mode
+            string nativeRscodeExe = Path.Combine(libDir, "rscode.exe");
+            File.WriteAllBytes(nativeRscodeExe, new byte[] { (byte)'M', (byte)'Z', 0x90, 0x00 });
+            Assert.IsTrue(MonocleWorkspaceSync.RequiresRscodeNodeCliBootstrap(nativeRscodeExe, nativeRscodeExe));
+
+            string macMachORscode = Path.Combine(libDir, "rscode-insiders");
+            File.WriteAllBytes(macMachORscode, new byte[] { 0xCF, 0xFA, 0xED, 0xFE, 0x0C, 0x00 });
+            Assert.IsTrue(MonocleWorkspaceSync.RequiresRscodeNodeCliBootstrap(macMachORscode, macMachORscode));
+
+            // 2. Shell (#!) and Windows (.cmd) wrapper scripts already invoke cli.js — must NOT double-prepend
+            string shellWrapperRscode = Path.Combine(wrapperDir, "rscode");
+            File.WriteAllText(shellWrapperRscode, "#!/usr/bin/env bash\nexec /usr/lib/rscode/rscode \"$@\"\n", Encoding.UTF8);
+            Assert.IsFalse(MonocleWorkspaceSync.RequiresRscodeNodeCliBootstrap(shellWrapperRscode, shellWrapperRscode));
+            System.Diagnostics.ProcessStartInfo wrapperPsi = MonocleWorkspaceSync.BuildEditorCliStartInfo(
+                shellWrapperRscode,
+                "--install-extension \"/tmp/monocle.vsix\" --force",
+                workingDirectory: null,
+                redirectOutput: true);
+            Assert.AreEqual("--install-extension \"/tmp/monocle.vsix\" --force", wrapperPsi.Arguments);
+
+            string cmdWrapperRscode = Path.Combine(wrapperDir, "rscode.cmd");
+            File.WriteAllText(cmdWrapperRscode, "@echo off\r\n", Encoding.UTF8);
+            Assert.IsFalse(MonocleWorkspaceSync.RequiresRscodeNodeCliBootstrap(cmdWrapperRscode, cmdWrapperRscode));
+
+            // 3. Non-RSCode native binaries (e.g. code / zed) must never receive RSCode CLI bootstrap flags
+            string nativeCode = Path.Combine(libDir, "code");
+            File.WriteAllBytes(nativeCode, new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F', 0x02, 0x01 });
+            Assert.IsFalse(MonocleWorkspaceSync.RequiresRscodeNodeCliBootstrap(nativeCode, nativeCode));
+
+            // 4. PATH + symlink deduplication ensures configured "/usr/bin/rscode", physical "/usr/lib/rscode/rscode",
+            //    and bare "rscode" on PATH are never executed twice
+            string pathRscodeEntry = Path.Combine(binDir, "rscode");
+            bool createdSymlink = false;
+            if (!MonocleWorkspaceSync.IsWindows)
+            {
+                try
+                {
+                    using var ln = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "/bin/ln",
+                        Arguments = $"-s \"{nativeRscode}\" \"{pathRscodeEntry}\"",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    });
+                    createdSymlink = ln != null && ln.WaitForExit(3000) && ln.ExitCode == 0 && File.Exists(pathRscodeEntry);
+                }
+                catch
+                {
+                    createdSymlink = false;
+                }
+            }
+            if (!createdSymlink)
+            {
+                File.WriteAllBytes(pathRscodeEntry, new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F', 0x02, 0x01 });
+            }
+
+            var tried = new HashSet<string>(MonocleWorkspaceSync.PathStringComparer);
+            Assert.IsTrue(MonocleWorkspaceSync.TryRegisterTriedEditorBinary(tried, pathRscodeEntry, out string firstResolved, binDir));
+            Assert.AreEqual(MonocleWorkspaceSync.NormalizePath(pathRscodeEntry), firstResolved);
+
+            // Bare "rscode" resolved against PATH -> binDir/rscode must be skipped as already tried
+            Assert.IsFalse(MonocleWorkspaceSync.TryRegisterTriedEditorBinary(tried, "rscode", out _, binDir));
+
+            if (createdSymlink)
+            {
+                // Underlying symlink target libDir/rscode must also be skipped AND still recognize native RSCode CLI bootstrap
+                Assert.IsFalse(MonocleWorkspaceSync.TryRegisterTriedEditorBinary(tried, nativeRscode, out _, binDir));
+                Assert.IsTrue(MonocleWorkspaceSync.RequiresRscodeNodeCliBootstrap(pathRscodeEntry, firstResolved));
+            }
+        }
+
+        [Test]
         public void ShowLibraryFolder_TogglesGranularBinaryCacheExclusionsAcrossZedAndVsCodeIncludingDotVsCodeOverride()
         {
             // Seed VSTUC-style .vscode/settings.json hiding "Library/" and Zed settings hiding "**/Library/**"

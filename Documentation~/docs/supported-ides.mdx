@@ -83,7 +83,7 @@ Monocle routes from Unity's **External Script Editor** setting (**Edit > Prefere
 | **MCP & AI Rules** | `.vscode/mcp.json`, `.mcp.json`, `AGENTS.md` & `.agents/skills/` |
 | **Feature Guides** | **[VS Code & VSIX Usage Guides →](/docs/guides/vscode)** |
 
-1. **Select & Install:** Pick **RSCode** under **Edit > Preferences > External Tools**, run **Assets > Monocle > Install or Update IDE Extension** (or `rscode --install-extension Temp/monocle-vscode-<version>.vsix --force`), and reload RSCode.
+1. **Select & Install:** Pick **RSCode** under **Edit > Preferences > External Tools**, run **Assets > Monocle > Install or Update IDE Extension** (or `ELECTRON_RUN_AS_NODE=1 rscode app/out/cli.js --install-extension Temp/monocle-vscode-<version>.vsix --force`), and reload RSCode.
 2. **Install C# & Debugger:** Install **[DotRush](https://open-vsx.org/extension/nromanov/dotrush)** in RSCode. Monocle runs on RSCode's Bun extension host and injects `"type": "unity"` launch configs automatically for **`F5`** and **Debug Test**.
 3. **AI & MCP:** Ensure Node.js `18+` is on `PATH` for `.vscode/mcp.json` / `.mcp.json`.
 
