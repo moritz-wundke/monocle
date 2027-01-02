@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using MoritzWundke.Monocle.Editor.Ide.VsCode;
@@ -637,6 +638,47 @@ namespace MoritzWundke.Monocle.Editor.Tests
         }
 
         [Test]
+        public void BuildVsixArchive_BundlesExtensionPngIconAndVsixManifestIconAssets()
+        {
+            string projectRoot = Directory.GetCurrentDirectory();
+            string extSourceDir = MonocleWorkspaceSync.ResolveMonocleExtensionSourceDir(projectRoot);
+            Assert.IsFalse(string.IsNullOrEmpty(extSourceDir), "Expected live VSCodeExtension~ directory.");
+
+            string vsixPath = MonocleWorkspaceSync.BuildVsixArchive(_tempDir, extSourceDir, out string extVersion);
+            Assert.IsFalse(string.IsNullOrEmpty(extVersion));
+            Assert.IsTrue(File.Exists(vsixPath));
+
+            using (ZipArchive zip = ZipFile.OpenRead(vsixPath))
+            {
+                ZipArchiveEntry contentTypesEntry = zip.GetEntry("[Content_Types].xml");
+                Assert.IsNotNull(contentTypesEntry);
+                using (var ctReader = new StreamReader(contentTypesEntry.Open(), Encoding.UTF8))
+                {
+                    string ctXml = ctReader.ReadToEnd();
+                    StringAssert.Contains("Extension=\".png\" ContentType=\"image/png\"", ctXml);
+                }
+
+                ZipArchiveEntry manifestEntry = zip.GetEntry("extension.vsixmanifest");
+                Assert.IsNotNull(manifestEntry);
+                using (var mfReader = new StreamReader(manifestEntry.Open(), Encoding.UTF8))
+                {
+                    string mfXml = mfReader.ReadToEnd();
+                    StringAssert.Contains("<Icon>extension/icon.png</Icon>", mfXml);
+                    StringAssert.Contains(
+                        "<Asset Type=\"Microsoft.VisualStudio.Services.Icons.Default\" Path=\"extension/icon.png\" Addressable=\"true\" />",
+                        mfXml);
+                }
+
+                ZipArchiveEntry iconEntry = zip.GetEntry("extension/icon.png");
+                Assert.IsNotNull(iconEntry, "Expected extension/icon.png packaged inside VSIX.");
+                using Stream iconStream = iconEntry.Open();
+                byte[] header = new byte[8];
+                Assert.AreEqual(8, iconStream.Read(header, 0, 8));
+                CollectionAssert.AreEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, header);
+            }
+        }
+
+        [Test]
         public void ShowLibraryFolder_TogglesGranularBinaryCacheExclusionsAcrossZedAndVsCodeIncludingDotVsCodeOverride()
         {
             // Seed VSTUC-style .vscode/settings.json hiding "Library/" and Zed settings hiding "**/Library/**"
@@ -1071,6 +1113,95 @@ namespace MoritzWundke.Monocle.Editor.Tests
                         try { Directory.Delete(d, recursive: true); } catch { }
                     }
                 }
+            }
+        }
+
+        [Test]
+        public void DefaultSyncConfig_EnablesRegisterGitRepositoriesWithoutRemotesWhileRespectingExplicitOptOut()
+        {
+            Assert.IsTrue(new MonocleWorkspaceSync.SyncConfig().registerGitRepositoriesWithoutRemotes);
+
+            // 1. Fresh project creates ProjectSettings/Monocle.json with registerGitRepositoriesWithoutRemotes = true
+            MonocleWorkspaceSync.SyncConfig created = MonocleWorkspaceSync.LoadOrCreateConfig(_tempDir, createIfMissing: true);
+            Assert.IsTrue(created.registerGitRepositoriesWithoutRemotes);
+
+            string configPath = Path.Combine(_tempDir, "ProjectSettings", "Monocle.json");
+            Assert.IsTrue(File.Exists(configPath));
+            Dictionary<string, object> savedJson = MonocleWorkspaceSync.LoadExistingJsonObject(configPath);
+            Assert.AreEqual(true, savedJson["registerGitRepositoriesWithoutRemotes"]);
+
+            // 2. Legacy config omitting registerGitRepositoriesWithoutRemotes defaults to true
+            File.WriteAllText(
+                configPath,
+                "{\n  \"registerGitRepositories\": true\n}\n",
+                Encoding.UTF8);
+            MonocleWorkspaceSync.SyncConfig legacyLoaded = MonocleWorkspaceSync.LoadOrCreateConfig(_tempDir, createIfMissing: false);
+            Assert.IsTrue(legacyLoaded.registerGitRepositoriesWithoutRemotes);
+
+            // 3. Explicit opt-out in ProjectSettings/Monocle.json is preserved
+            File.WriteAllText(
+                configPath,
+                "{\n  \"registerGitRepositories\": true,\n  \"registerGitRepositoriesWithoutRemotes\": false\n}\n",
+                Encoding.UTF8);
+            MonocleWorkspaceSync.SyncConfig optOutLoaded = MonocleWorkspaceSync.LoadOrCreateConfig(_tempDir, createIfMissing: false);
+            Assert.IsFalse(optOutLoaded.registerGitRepositoriesWithoutRemotes);
+        }
+
+        [Test]
+        public void BridgeServer_EnsureBridgeHealthy_SelfHealsDeletedBridgeDiscoveryFileWithoutRestartingListener()
+        {
+            string tempBridgePath = Path.Combine(_tempDir, "Library", "Monocle", "bridge.json");
+            bool wasInitiallyRunning = MonocleBridgeServer.IsRunning;
+
+            try
+            {
+                if (!MonocleIdeRouter.IsEnabled)
+                {
+                    MonocleIdeRouter.SetRegisteredBackendsForTesting(new IMonocleIdeBackend[]
+                    {
+                        new VsCodeCompatibleBackend(),
+                        new RscodeBackend(),
+                        new ZedIdeBackend()
+                    });
+                    MonocleIdeRouter.EditorPathProviderOverride = () => "code";
+                    MonocleIdeRouter.SyncDispatcherOverride = _ => { };
+                    MonocleIdeRouter.RefreshActiveIde(triggerSync: false);
+                }
+
+                MonocleBridgeServer.BridgeFilePathOverrideForTesting = tempBridgePath;
+                Assert.IsFalse(File.Exists(tempBridgePath));
+
+                // 1. First EnsureBridgeHealthy call ensures listener is running and writes missing bridge.json
+                MonocleBridgeServer.EnsureBridgeHealthy();
+                Assert.IsTrue(MonocleBridgeServer.IsRunning);
+                Assert.IsTrue(File.Exists(tempBridgePath), "Expected EnsureBridgeHealthy to create missing bridge.json.");
+
+                Dictionary<string, object> firstMeta = MonocleWorkspaceSync.LoadExistingJsonObject(tempBridgePath);
+                Assert.AreEqual("listening", firstMeta["status"]);
+                Assert.AreEqual((long)MonocleBridgeServer.Port, Convert.ToInt64(firstMeta["port"]));
+                string firstToken = firstMeta["sessionToken"] as string;
+                Assert.IsFalse(string.IsNullOrEmpty(firstToken));
+
+                // 2. Simulate external deletion of bridge.json while Unity remains open -> self-heals same port & sessionToken
+                File.Delete(tempBridgePath);
+                Assert.IsFalse(File.Exists(tempBridgePath));
+
+                MonocleBridgeServer.EnsureBridgeHealthy();
+                Assert.IsTrue(File.Exists(tempBridgePath), "Expected EnsureBridgeHealthy to re-create deleted bridge.json.");
+
+                Dictionary<string, object> healedMeta = MonocleWorkspaceSync.LoadExistingJsonObject(tempBridgePath);
+                Assert.AreEqual("listening", healedMeta["status"]);
+                Assert.AreEqual((long)MonocleBridgeServer.Port, Convert.ToInt64(healedMeta["port"]));
+                Assert.AreEqual(firstToken, healedMeta["sessionToken"]);
+            }
+            finally
+            {
+                MonocleBridgeServer.BridgeFilePathOverrideForTesting = null;
+                if (!wasInitiallyRunning)
+                {
+                    MonocleIdeRouter.ResetToProductionState();
+                }
+                MonocleBridgeServer.EnsureBridgeHealthy();
             }
         }
 

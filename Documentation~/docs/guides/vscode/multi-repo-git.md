@@ -38,9 +38,9 @@ Right-click a Git-backed editable package (or click its inline **Source Control*
 | **Git: Pull / Push Repository** | Runs `git pull` or `git push` when a remote is configured. |
 | **Git: Open Terminal at Repository Root** | Opens a terminal at `gitRepoRoot`. |
 
-### Including Local Repositories Without Remotes
+### Local Repositories Without Remotes
 
-By default, Monocle skips opening writable package Git repositories that have no configured remote (`origin`, etc.). To include local-only repositories, set `"registerGitRepositoriesWithoutRemotes": true` in `ProjectSettings/Monocle.json` (or `"monocle.registerGitRepositoriesWithoutRemotes": true` in IDE settings).
+By default, Monocle includes writable package Git repositories even before a remote (`origin`, etc.) is configured (`"registerGitRepositoriesWithoutRemotes": true`). To exclude scratch local-only repositories from Source Control, set `"registerGitRepositoriesWithoutRemotes": false` in `ProjectSettings/Monocle.json` (or `"monocle.registerGitRepositoriesWithoutRemotes": false` in IDE settings).
 
 ---
 

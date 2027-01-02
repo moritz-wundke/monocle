@@ -141,7 +141,7 @@ namespace MoritzWundke.Monocle.Editor
             public bool includeUnityModules = false;
             public bool showLibraryFolder = true;
             public bool registerGitRepositories = true;
-            public bool registerGitRepositoriesWithoutRemotes = false;
+            public bool registerGitRepositoriesWithoutRemotes = true;
             public bool enforceReadOnlyPackages = true;
             public bool injectUnityAttachLaunchConfig = true;
             public bool enableLiveBridge = true;
@@ -997,6 +997,7 @@ namespace MoritzWundke.Monocle.Editor
                 Debug.LogWarning($"[Monocle] {missingCsprojWarnings} writable package(s) have .asmdef files missing from '{slnFileName}'. Enable 'Embedded packages' and 'Local packages' in Edit > Project Settings > Monocle (or Preferences > External Tools) and regenerate project files.");
             }
 
+            MonocleBridgeServer.ApplyBridgeSetting(config.enableLiveBridge);
             MonocleProjectStateInspector.RecordWorkspaceSynced(projectRoot, config);
         }
 
@@ -1608,13 +1609,16 @@ namespace MoritzWundke.Monocle.Editor
             return false;
         }
 
-        private static string BuildVsixArchive(string projectRoot, string extSourceDir, out string extVersion)
+        internal static string BuildVsixArchive(string projectRoot, string extSourceDir, out string extVersion)
         {
             string pkgJsonPath = Path.Combine(extSourceDir, "package.json");
             string name = "monocle-vscode";
             string publisher = "moritzwundke";
             string displayName = "Monocle";
             string description = "Super-powered Unity integration for modern code editors. Gives you a complete vision over your project.";
+            string engine = "^1.85.0";
+            string categoriesCsv = "Other,SCM Providers";
+            string iconRelPath = null;
             extVersion = "0.9.0";
 
             if (File.Exists(pkgJsonPath) &&
@@ -1625,6 +1629,46 @@ namespace MoritzWundke.Monocle.Editor
                 if (pkg.TryGetValue("displayName", out object dn) && dn is string dns && !string.IsNullOrWhiteSpace(dns)) displayName = dns;
                 if (pkg.TryGetValue("description", out object desc) && desc is string ds && !string.IsNullOrWhiteSpace(ds)) description = ds;
                 if (pkg.TryGetValue("version", out object v) && v is string vs && !string.IsNullOrWhiteSpace(vs)) extVersion = vs;
+                if (pkg.TryGetValue("engines", out object engObj) &&
+                    engObj is Dictionary<string, object> engDict &&
+                    engDict.TryGetValue("vscode", out object vsEng) &&
+                    vsEng is string vsEngStr &&
+                    !string.IsNullOrWhiteSpace(vsEngStr))
+                {
+                    engine = vsEngStr;
+                }
+
+                if (pkg.TryGetValue("categories", out object catObj) && catObj is List<object> catList)
+                {
+                    string[] cats = catList
+                        .OfType<string>()
+                        .Where(c => !string.IsNullOrWhiteSpace(c))
+                        .ToArray();
+                    if (cats.Length > 0)
+                    {
+                        categoriesCsv = string.Join(",", cats);
+                    }
+                }
+
+                if (pkg.TryGetValue("icon", out object ic) && ic is string iconRaw && !string.IsNullOrWhiteSpace(iconRaw))
+                {
+                    string normalizedIcon = iconRaw.Trim().Replace('\\', '/');
+                    while (normalizedIcon.StartsWith("./", StringComparison.Ordinal))
+                    {
+                        normalizedIcon = normalizedIcon.Substring(2);
+                    }
+
+                    normalizedIcon = normalizedIcon.TrimStart('/');
+                    if (!string.IsNullOrEmpty(normalizedIcon) &&
+                        !normalizedIcon.Contains("..", StringComparison.Ordinal))
+                    {
+                        string candidatePath = Path.Combine(extSourceDir, normalizedIcon.Replace('/', Path.DirectorySeparatorChar));
+                        if (File.Exists(candidatePath))
+                        {
+                            iconRelPath = normalizedIcon;
+                        }
+                    }
+                }
             }
 
             string tempDir = Path.Combine(projectRoot, "Temp");
@@ -1640,9 +1684,18 @@ namespace MoritzWundke.Monocle.Editor
                 "<Default Extension=\".md\" ContentType=\"text/markdown\"/>" +
                 "<Default Extension=\".html\" ContentType=\"text/html\"/>" +
                 "<Default Extension=\".css\" ContentType=\"text/css\"/>" +
+                "<Default Extension=\".png\" ContentType=\"image/png\"/>" +
                 "<Default Extension=\".svg\" ContentType=\"image/svg+xml\"/>" +
                 "<Default Extension=\".vsixmanifest\" ContentType=\"text/xml\"/>" +
                 "</Types>";
+
+            string vsixIconEntry = !string.IsNullOrEmpty(iconRelPath) ? "extension/" + iconRelPath : null;
+            string iconMetadataXml = vsixIconEntry != null
+                ? $"<Icon>{EscapeXml(vsixIconEntry)}</Icon>"
+                : string.Empty;
+            string iconAssetXml = vsixIconEntry != null
+                ? $"<Asset Type=\"Microsoft.VisualStudio.Services.Icons.Default\" Path=\"{EscapeXml(vsixIconEntry)}\" Addressable=\"true\" />"
+                : string.Empty;
 
             string manifestXml =
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
@@ -1651,12 +1704,16 @@ namespace MoritzWundke.Monocle.Editor
                 $"<Identity Language=\"en-US\" Id=\"{EscapeXml(name)}\" Version=\"{EscapeXml(extVersion)}\" Publisher=\"{EscapeXml(publisher)}\" />" +
                 $"<DisplayName>{EscapeXml(displayName)}</DisplayName>" +
                 $"<Description xml:space=\"preserve\">{EscapeXml(description)}</Description>" +
-                "<Categories>Other,SCM Providers</Categories>" +
-                "<Properties><Property Id=\"Microsoft.VisualStudio.Code.Engine\" Value=\"^1.85.0\" /></Properties>" +
+                $"<Categories>{EscapeXml(categoriesCsv)}</Categories>" +
+                iconMetadataXml +
+                $"<Properties><Property Id=\"Microsoft.VisualStudio.Code.Engine\" Value=\"{EscapeXml(engine)}\" /></Properties>" +
                 "</Metadata>" +
                 "<Installation><InstallationTarget Id=\"Microsoft.VisualStudio.Code\"/></Installation>" +
                 "<Dependencies/>" +
-                "<Assets><Asset Type=\"Microsoft.VisualStudio.Code.Manifest\" Path=\"extension/package.json\" Addressable=\"true\" /></Assets>" +
+                "<Assets>" +
+                "<Asset Type=\"Microsoft.VisualStudio.Code.Manifest\" Path=\"extension/package.json\" Addressable=\"true\" />" +
+                iconAssetXml +
+                "</Assets>" +
                 "</PackageManifest>";
 
             using (FileStream fs = new FileStream(vsixPath, FileMode.Create, FileAccess.Write))

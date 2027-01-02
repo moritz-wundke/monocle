@@ -42,7 +42,7 @@
     },
     "registerGitRepositoriesWithoutRemotes": {
       "type": "boolean",
-      "default": false,
+      "default": true,
       "description": "Include writable UPM Git repositories that have no configured remote."
     },
     "enforceReadOnlyPackages": {

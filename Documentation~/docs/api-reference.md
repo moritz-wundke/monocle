@@ -26,7 +26,7 @@ Click **Open Monocle.json** (or run **Assets > Monocle > Create or Edit Config**
   "includeUnityModules": false,
   "showLibraryFolder": true,
   "registerGitRepositories": true,
-  "registerGitRepositoriesWithoutRemotes": false,
+  "registerGitRepositoriesWithoutRemotes": true,
   "enforceReadOnlyPackages": true,
   "injectUnityAttachLaunchConfig": true,
   "enableLiveBridge": true,
@@ -98,7 +98,7 @@ Click **Open Monocle.json** (or run **Assets > Monocle > Create or Edit Config**
 | `includeUnityModules` | `bool` | `false` | Mount built-in engine module marker folders (`com.unity.modules.*`). Disabled by default because module markers contain no C# source. |
 | `showLibraryFolder` | `bool` | `true` | Reveal `Library/` (`Library/Monocle`, `Library/PackageCache`) in VS Code Explorer and Zed Project Panel while excluding binary caches (`Artifacts/`, `Bee/`, `ShaderCache/`, `Il2cppBuildCache/`, etc.) from search and watchers. |
 | `registerGitRepositories` | `bool` | `true` | Discover enclosing Git repositories of writable UPM packages and configure `git.openRepositoryInParentFolders` + headless Source Control registration. |
-| `registerGitRepositoriesWithoutRemotes` | `bool` | `false` | Include writable package Git repositories that have no configured remote. |
+| `registerGitRepositoriesWithoutRemotes` | `bool` | `true` | Include writable package Git repositories that have no configured remote. |
 | `enforceReadOnlyPackages` | `bool` | `true` | Configure `files.readonlyInclude` / `files.readonlyExclude` in `.code-workspace` and `read_only_files` in `.zed/settings.json`. |
 | `injectUnityAttachLaunchConfig` | `bool` | `true` | Add an `"Attach to Unity Editor"` launch/debug configuration to `.code-workspace` or `.zed/debug.json`. |
 | `enableLiveBridge` | `bool` | `true` | Start `MonocleBridgeServer` on `127.0.0.1` for background `AssetDatabase.Refresh()`, Play Mode controls, Console streaming, UPM `Client` calls, asset highlighting, and NUnit test runs. |
@@ -267,7 +267,7 @@ Configure in User Settings or `<ProjectName>.code-workspace` under `"settings"`:
 | `monocle.autoSwitch` | `boolean` | `true` | Upgrade a single-folder Unity window into `<ProjectName>.code-workspace` on startup. |
 | `monocle.watchManifest` | `boolean` | `true` | Watch `Packages/manifest.json` and refresh the tree when dependencies change while Unity is closed. |
 | `monocle.registerGitRepositories` | `boolean` | `true` | Open parent Git repositories of writable UPM packages headlessly in Source Control. |
-| `monocle.registerGitRepositoriesWithoutRemotes` | `boolean` | `false` | Include writable package Git repositories that have no configured remote. |
+| `monocle.registerGitRepositoriesWithoutRemotes` | `boolean` | `true` | Include writable package Git repositories that have no configured remote. |
 | `monocle.upmView.defaultLayout` | `"hierarchy" \| "source"` | `"hierarchy"` | Default grouping mode for **UPM Packages**. |
 | `monocle.upmView.showMetaFiles` | `boolean` | `false` | Show `.meta` files inside **UPM Packages / Unity Explorer**. |
 | `monocle.upmView.showProjectFolders` | `boolean` | `false` | Show `Assets/` and `ProjectSettings/` alongside `Packages` (**Unity Explorer Mode**). |

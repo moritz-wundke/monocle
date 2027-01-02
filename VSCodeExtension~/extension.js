@@ -1113,7 +1113,7 @@ async function activate(context) {
   // 5. Initialize Git bridge, load initial UPM + Assembly + YAML index, discover offline tests, and watch files
   await gitBridge.initialize();
   await reloadUpmModel();
-  unityTestController.rebuildOfflineTests();
+  await unityTestController.rebuildOfflineTests();
 
   setupUpmWatchers(
     context,
@@ -1122,7 +1122,8 @@ async function activate(context) {
     checkAndReloadIfChanged,
     () => asmdefIndex.rebuild(currentUnityRoot, treeProvider.getIndex()),
     maybeScheduleUnityAutoRefresh,
-    yamlUsageIndex
+    yamlUsageIndex,
+    unityBridge
   );
 }
 
@@ -1186,7 +1187,8 @@ function setupUpmWatchers(
   checkAndReloadIfChanged,
   rebuildAsmdefOnly,
   tryAutoRefreshUnity,
-  yamlUsageIndex
+  yamlUsageIndex,
+  unityBridge
 ) {
   let reloadTimer = null;
   const scheduleReload = (delayMs = 250) => {
@@ -1229,17 +1231,22 @@ function setupUpmWatchers(
     const yamlWatcher = vscode.workspace.createFileSystemWatcher(
       '**/*.{unity,prefab,asset,controller,overrideController}'
     );
+    const isTestingNow = () =>
+      Boolean(unityBridge && typeof unityBridge.isTestRunActive === 'function' && unityBridge.isTestRunActive());
     yamlWatcher.onDidChange((uri) => {
+      if (isTestingNow()) return;
       if (uri && uri.scheme === 'file' && isYamlAssetPath(uri.fsPath)) {
         yamlUsageIndex.refreshSingleFile(uri.fsPath);
       }
     }, null, context.subscriptions);
     yamlWatcher.onDidCreate((uri) => {
+      if (isTestingNow()) return;
       if (uri && uri.scheme === 'file' && isYamlAssetPath(uri.fsPath)) {
         yamlUsageIndex.refreshSingleFile(uri.fsPath);
       }
     }, null, context.subscriptions);
     yamlWatcher.onDidDelete((uri) => {
+      if (isTestingNow()) return;
       if (uri && uri.scheme === 'file') {
         yamlUsageIndex.removeSingleFile(uri.fsPath);
       }
@@ -1280,8 +1287,11 @@ function setupUpmWatchers(
       if (!nativeMonocleWatcher) {
         try {
           nativeMonocleWatcher = fs.watch(monocleDir, (_eventType, filename) => {
-            if (!filename || String(filename).includes('upm-packages.json')) {
+            if (filename && String(filename).includes('upm-packages.json')) {
               scheduleReload(150);
+            } else if (!filename && typeof checkAndReloadIfChanged === 'function') {
+              // Avoid full UPM/YAML/Git rebuilds when bridge.json is updated on platforms where fs.watch omits filename
+              checkAndReloadIfChanged();
             }
           });
           nativeMonocleWatcher.on('error', () => {

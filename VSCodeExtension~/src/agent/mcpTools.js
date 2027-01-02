@@ -1327,7 +1327,7 @@ class MonocleMcpRuntime {
       return this._bridge.discoverTests();
     }
 
-    const timeoutMs = Math.max(5000, Math.min(600000, Number(args.timeoutMs) || 120000));
+    const maxDurationMs = Math.max(5000, Math.min(3600000, Number(args.timeoutMs) || 1800000));
     const filterParams = {
       testMode: effectiveTestMode,
       testNames: effectiveTestNames,
@@ -1338,22 +1338,32 @@ class MonocleMcpRuntime {
 
     return new Promise((resolve, reject) => {
       const failures = [];
+      const startedAt = Date.now();
+      let lastAliveAt = startedAt;
       let targetRunId = null;
-      let timer = null;
+      let heartbeatTimer = null;
 
       const cleanup = () => {
-        if (timer) clearTimeout(timer);
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        this._bridge.removeListener('log', onActivity);
+        this._bridge.removeListener('testRunStarted', onActivity);
+        this._bridge.removeListener('testStarted', onActivity);
         this._bridge.removeListener('testFinished', onTestFinished);
         this._bridge.removeListener('testRunFinished', onRunFinished);
       };
 
+      const onActivity = () => {
+        lastAliveAt = Date.now();
+      };
+
       const onTestFinished = (data) => {
+        lastAliveAt = Date.now();
         if (targetRunId && data.runId && data.runId !== targetRunId) return;
         const status = String(data.status || '');
         if (status === 'Failed') {
           failures.push({
             fullName: data.fullName || data.name,
-            durationSeconds: data.duration,
+            durationMs: data.durationMs,
             message: data.message || '',
             stackTrace: data.stackTrace || ''
           });
@@ -1372,18 +1382,43 @@ class MonocleMcpRuntime {
           failed: data.failed,
           skipped: data.skipped,
           inconclusive: data.inconclusive,
-          durationSeconds: data.duration,
+          durationMs: data.durationMs,
           failures
         });
       };
 
+      this._bridge.on('log', onActivity);
+      this._bridge.on('testRunStarted', onActivity);
+      this._bridge.on('testStarted', onActivity);
       this._bridge.on('testFinished', onTestFinished);
       this._bridge.on('testRunFinished', onRunFinished);
 
-      timer = setTimeout(() => {
-        cleanup();
-        reject(new Error(`Unity test run timed out after ${timeoutMs}ms.`));
-      }, timeoutMs);
+      heartbeatTimer = setInterval(async () => {
+        const now = Date.now();
+        if (now - startedAt > maxDurationMs) {
+          cleanup();
+          reject(new Error(`Unity test run timed out after ${maxDurationMs}ms.`));
+          return;
+        }
+        const st = this._bridge.getStatus();
+        if (st === 'reloading' || st === 'connecting') {
+          lastAliveAt = now;
+          return;
+        }
+        if (this._bridge.isConnected()) {
+          try {
+            await this._bridge.ping(5000);
+            lastAliveAt = Date.now();
+            return;
+          } catch {
+            // Fall through to silence check
+          }
+        }
+        if (Date.now() - lastAliveAt >= 45000) {
+          cleanup();
+          reject(new Error('Lost connection to Unity Editor during test execution.'));
+        }
+      }, 10000);
 
       this._bridge
         .runTests(filterParams)

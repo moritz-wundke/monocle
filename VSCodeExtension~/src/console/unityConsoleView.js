@@ -1,12 +1,18 @@
-const vscode = require('vscode');
+let vscode = null;
+try {
+  vscode = require('vscode');
+} catch {
+  // Loaded outside VS Code host (e.g. Node.js automated tests)
+}
 const crypto = require('crypto');
 const {
   resolveUnityPathToFsPath,
-  tokenizeLineForStackLinks,
   extractPrimaryLogLocation
 } = require('./stackTraceParser');
 
 const MAX_CONSOLE_ENTRIES = 2000;
+const MAX_CONSOLE_TEXT_CHARS = 32768;
+const WEBVIEW_BATCH_FLUSH_MS = 45;
 
 class UnityConsoleViewProvider {
   /**
@@ -25,6 +31,10 @@ class UnityConsoleViewProvider {
     this._view = null;
     /** @type {Array<any>} */
     this._entries = [];
+    /** @type {Array<any>} */
+    this._pendingWebviewEntries = [];
+    this._webviewFlushTimer = null;
+    this._needsFullSyncOnVisible = false;
     this._wasPlaying = false;
 
     this._collapse = context.workspaceState.get('monocle.console.collapse', false);
@@ -40,7 +50,7 @@ class UnityConsoleViewProvider {
     this._onLog = (entry) => {
       const enriched = this._enrichEntry(entry);
       this._appendEntry(enriched);
-      this._postToWebview({ type: 'logAppended', entry: enriched });
+      this._enqueueWebviewLog(enriched);
     };
 
     this._onLogHistory = (entries) => {
@@ -59,12 +69,14 @@ class UnityConsoleViewProvider {
         }
       }
       if (added) {
+        this._clearPendingWebviewBatch();
         this._syncFullSnapshotToWebview();
       }
     };
 
     this._onLogCleared = () => {
       this._entries = [];
+      this._clearPendingWebviewBatch();
       this._postToWebview({ type: 'logsCleared' });
     };
 
@@ -72,6 +84,7 @@ class UnityConsoleViewProvider {
       // Clear-on-Play transition: false -> true
       if (state && state.isPlaying && !this._wasPlaying && this._clearOnPlay) {
         this._entries = [];
+        this._clearPendingWebviewBatch();
         this._postToWebview({ type: 'logsCleared' });
       }
       this._wasPlaying = Boolean(state && state.isPlaying);
@@ -89,20 +102,23 @@ class UnityConsoleViewProvider {
   }
 
   _enrichEntry(raw) {
-    const message = String(raw.message || '');
-    const stackTrace = String(raw.stackTrace || '');
-    const firstLine = message.split(/\r?\n/)[0] || '';
-    const primaryLoc = extractPrimaryLogLocation(message, stackTrace);
+    let message = String(raw.message || '');
+    let stackTrace = String(raw.stackTrace || '');
+    if (message.length > MAX_CONSOLE_TEXT_CHARS) {
+      message = message.slice(0, MAX_CONSOLE_TEXT_CHARS) + '\n... [truncated]';
+    }
+    if (stackTrace.length > MAX_CONSOLE_TEXT_CHARS) {
+      stackTrace = stackTrace.slice(0, MAX_CONSOLE_TEXT_CHARS) + '\n... [truncated]';
+    }
 
-    const tokenizedMessageLines = message
-      .split(/\r?\n/)
-      .map((l) => tokenizeLineForStackLinks(l));
-    const tokenizedStackLines = stackTrace
-      ? stackTrace
-          .split(/\r?\n/)
-          .filter((l) => l.trim().length > 0)
-          .map((l) => tokenizeLineForStackLinks(l))
-      : [];
+    const nlIdx = message.indexOf('\n');
+    const firstLine = (nlIdx >= 0 ? message.slice(0, nlIdx) : message).replace(/\r$/, '');
+
+    // Cap primary-location scan to top stack lines so 60-line NUnit traces during rapid test logging
+    // stay O(1) on the extension host thread; full stack link tokenization happens lazily in the webview on selection.
+    const cappedMsg = message.length > 2048 ? message.slice(0, 2048) : message;
+    const cappedStack = stackTrace.length > 4096 ? stackTrace.slice(0, 4096) : stackTrace;
+    const primaryLoc = extractPrimaryLogLocation(cappedMsg, cappedStack);
 
     return {
       id: raw.id || Date.now() + Math.random(),
@@ -112,10 +128,47 @@ class UnityConsoleViewProvider {
       firstLine,
       stackTrace,
       isPlayMode: Boolean(raw.isPlayMode),
-      primaryLoc,
-      tokenizedMessageLines,
-      tokenizedStackLines
+      primaryLoc
     };
+  }
+
+  _clearPendingWebviewBatch() {
+    this._pendingWebviewEntries = [];
+    if (this._webviewFlushTimer) {
+      clearTimeout(this._webviewFlushTimer);
+      this._webviewFlushTimer = null;
+    }
+  }
+
+  _enqueueWebviewLog(entry) {
+    if (!this._view || !this._view.webview) return;
+    if (this._view.visible === false) {
+      // Skip cross-process WebKitGTK/Electron postMessage traffic while Console tab is hidden;
+      // full snapshot syncs immediately when the user makes the Console view visible.
+      this._needsFullSyncOnVisible = true;
+      return;
+    }
+
+    this._pendingWebviewEntries.push(entry);
+    if (this._pendingWebviewEntries.length > MAX_CONSOLE_ENTRIES) {
+      this._pendingWebviewEntries.splice(
+        0,
+        this._pendingWebviewEntries.length - MAX_CONSOLE_ENTRIES
+      );
+    }
+
+    if (!this._webviewFlushTimer) {
+      this._webviewFlushTimer = setTimeout(() => {
+        this._webviewFlushTimer = null;
+        if (!this._view || !this._view.webview || this._pendingWebviewEntries.length === 0) {
+          this._pendingWebviewEntries = [];
+          return;
+        }
+        const batch = this._pendingWebviewEntries;
+        this._pendingWebviewEntries = [];
+        this._postToWebview({ type: 'logsAppended', entries: batch });
+      }, WEBVIEW_BATCH_FLUSH_MS);
+    }
   }
 
   _appendEntry(entry) {
@@ -127,6 +180,7 @@ class UnityConsoleViewProvider {
 
   async clearAll() {
     this._entries = [];
+    this._clearPendingWebviewBatch();
     this._postToWebview({ type: 'logsCleared' });
     if (this._bridge.isConnected()) {
       try {
@@ -197,8 +251,19 @@ class UnityConsoleViewProvider {
       }
     });
 
+    if (typeof webviewView.onDidChangeVisibility === 'function') {
+      webviewView.onDidChangeVisibility(() => {
+        if (webviewView.visible && this._needsFullSyncOnVisible) {
+          this._needsFullSyncOnVisible = false;
+          this._clearPendingWebviewBatch();
+          this._syncFullSnapshotToWebview();
+        }
+      });
+    }
+
     webviewView.onDidDispose(() => {
       if (this._view === webviewView) {
+        this._clearPendingWebviewBatch();
         this._view = null;
       }
     });
@@ -453,6 +518,181 @@ class UnityConsoleViewProvider {
   btnErr.addEventListener('click', () => { prefs.showError = !prefs.showError; savePrefs(); });
   searchInput.addEventListener('input', () => { filterQuery = searchInput.value.trim().toLowerCase(); render(); });
 
+  const COMPILER_DIAG_RE =
+    /((?:Assets|Packages|Library)[\\\\/][^\\s():]+\\.(?:cs|shader|compute|hlsl|cginc|uxml|uss|asmdef|asmref))\\((\\d+)(?:,(\\d+))?\\)/g;
+  const AT_PAREN_FRAME_RE =
+    /\\(at\\s+([^()\\r\\n]+?\\.(?:cs|shader|compute|hlsl|cginc)):(\\d+)\\)/g;
+  const IN_COLON_FRAME_RE =
+    /\\bin\\s+([^\\r\\n]+?\\.(?:cs|shader|compute|hlsl|cginc)):(\\d+)\\b/g;
+
+  function tokenizeLineLazy(lineText) {
+    const str = String(lineText || '');
+    if (!str) return [{ type: 'text', text: '' }];
+    const matches = [];
+    const collect = (regex, extractFn) => {
+      regex.lastIndex = 0;
+      let m;
+      while ((m = regex.exec(str)) !== null) {
+        const info = extractFn(m);
+        if (!info) continue;
+        const overlaps = matches.some((ex) => !(info.end <= ex.start || info.start >= ex.end));
+        if (!overlaps) matches.push(info);
+      }
+    };
+    collect(COMPILER_DIAG_RE, (m) => ({
+      start: m.index,
+      end: m.index + m[0].length,
+      linkText: m[0],
+      rawPath: m[1],
+      line: Number(m[2]) || 1,
+      column: Number(m[3]) || 1
+    }));
+    collect(AT_PAREN_FRAME_RE, (m) => {
+      const inner = m[1] + ':' + m[2];
+      const off = m[0].indexOf(inner);
+      const start = m.index + (off >= 0 ? off : 0);
+      return { start, end: start + inner.length, linkText: inner, rawPath: m[1], line: Number(m[2]) || 1, column: 1 };
+    });
+    collect(IN_COLON_FRAME_RE, (m) => {
+      const inner = m[1] + ':' + m[2];
+      const off = m[0].indexOf(inner);
+      const start = m.index + (off >= 0 ? off : 0);
+      return { start, end: start + inner.length, linkText: inner, rawPath: m[1].trim(), line: Number(m[2]) || 1, column: 1 };
+    });
+    if (matches.length === 0) return [{ type: 'text', text: str }];
+    matches.sort((a, b) => a.start - b.start);
+    const segs = [];
+    let cur = 0;
+    for (const hit of matches) {
+      if (hit.start > cur) segs.push({ type: 'text', text: str.slice(cur, hit.start) });
+      segs.push({ type: 'link', text: hit.linkText, rawPath: hit.rawPath, line: hit.line, column: hit.column });
+      cur = hit.end;
+    }
+    if (cur < str.length) segs.push({ type: 'text', text: str.slice(cur) });
+    return segs;
+  }
+
+  let rafScheduled = false;
+  let pendingIncrementalEntries = [];
+  let forceFullRender = false;
+  let infoCount = 0;
+  let warnCount = 0;
+  let errCount = 0;
+
+  function recomputeSeverityCounts() {
+    infoCount = 0;
+    warnCount = 0;
+    errCount = 0;
+    for (const e of entries) {
+      if (isErrorLevel(e.level)) errCount++;
+      else if (e.level === 'warning') warnCount++;
+      else infoCount++;
+    }
+    cntInfo.textContent = String(infoCount);
+    cntWarn.textContent = String(warnCount);
+    cntErr.textContent = String(errCount);
+  }
+
+  function adjustSeverityCount(lvl, delta) {
+    if (isErrorLevel(lvl)) errCount = Math.max(0, errCount + delta);
+    else if (lvl === 'warning') warnCount = Math.max(0, warnCount + delta);
+    else infoCount = Math.max(0, infoCount + delta);
+  }
+
+  function flushSeverityCountLabels() {
+    cntInfo.textContent = String(infoCount);
+    cntWarn.textContent = String(warnCount);
+    cntErr.textContent = String(errCount);
+  }
+
+  function matchesCurrentFilters(e) {
+    if (isErrorLevel(e.level) && !prefs.showError) return false;
+    if (e.level === 'warning' && !prefs.showWarning) return false;
+    if (e.level === 'info' && !prefs.showInfo) return false;
+    if (filterQuery) {
+      const hay = (e.message + '\\n' + e.stackTrace).toLowerCase();
+      if (!hay.includes(filterQuery)) return false;
+    }
+    return true;
+  }
+
+  function createLogRowElement(item) {
+    const row = document.createElement('div');
+    row.className = 'log-row ' + item.level + (item.key === selectedKey ? ' selected' : '');
+    row.dataset.key = item.key;
+
+    const sev = document.createElement('span');
+    sev.className = 'sev ' + item.level;
+    row.appendChild(sev);
+
+    const time = document.createElement('span');
+    time.className = 'time';
+    time.textContent = '[' + item.timestamp + ']';
+    row.appendChild(time);
+
+    const msg = document.createElement('span');
+    msg.className = 'msg';
+    msg.textContent = item.firstLine || '(empty message)';
+    row.appendChild(msg);
+
+    if (item.count > 1) {
+      const badge = document.createElement('span');
+      badge.className = 'count-badge';
+      badge.textContent = String(item.count);
+      row.appendChild(badge);
+    }
+
+    row.addEventListener('click', () => {
+      selectedKey = selectedKey === item.key ? null : item.key;
+      const prevSelected = elList.querySelector('.log-row.selected');
+      if (prevSelected) prevSelected.classList.remove('selected');
+      if (selectedKey === item.key) {
+        row.classList.add('selected');
+        renderDetail(item);
+      } else {
+        renderDetail(null);
+      }
+    });
+
+    row.addEventListener('dblclick', () => {
+      if (item.primaryLoc) {
+        vscode.postMessage({
+          type: 'openLocation',
+          rawPath: item.primaryLoc.rawPath,
+          line: item.primaryLoc.line,
+          column: item.primaryLoc.column || 1
+        });
+      }
+    });
+
+    return row;
+  }
+
+  function scheduleRender(full = true) {
+    if (full) {
+      forceFullRender = true;
+      pendingIncrementalEntries = [];
+    }
+    if (rafScheduled) return;
+    rafScheduled = true;
+    requestAnimationFrame(() => {
+      rafScheduled = false;
+      if (forceFullRender || prefs.collapse) {
+        forceFullRender = false;
+        pendingIncrementalEntries = [];
+        renderFull();
+      } else if (pendingIncrementalEntries.length > 0) {
+        const batch = pendingIncrementalEntries;
+        pendingIncrementalEntries = [];
+        appendIncremental(batch);
+      }
+    });
+  }
+
+  function render() {
+    scheduleRender(true);
+  }
+
   function isErrorLevel(lvl) {
     return lvl === 'error' || lvl === 'exception';
   }
@@ -501,7 +741,13 @@ class UnityConsoleViewProvider {
     const allMsgLines =
       item.tokenizedMessageLines && item.tokenizedMessageLines.length > 0
         ? item.tokenizedMessageLines
-        : [[{ type: 'text', text: item.message }]];
+        : String(item.message || '').split(/\\r?\\n/).map((l) => tokenizeLineLazy(l));
+    const stackLinesTokenized =
+      item.tokenizedStackLines && item.tokenizedStackLines.length > 0
+        ? item.tokenizedStackLines
+        : item.stackTrace
+          ? String(item.stackTrace).split(/\\r?\\n/).filter((l) => l.trim().length > 0).map((l) => tokenizeLineLazy(l))
+          : [];
 
     // Split leading headline/message lines from any embedded C# exception '  at ...' stack lines
     let embeddedStackStart = -1;
@@ -525,7 +771,7 @@ class UnityConsoleViewProvider {
 
     const combinedStackLines = [
       ...embeddedStackLines,
-      ...(item.tokenizedStackLines || [])
+      ...stackLinesTokenized
     ];
     if (combinedStackLines.length > 0) {
       const sep = document.createElement('div');
@@ -535,16 +781,41 @@ class UnityConsoleViewProvider {
     }
   }
 
-  function render() {
-    let infoCount = 0, warnCount = 0, errCount = 0;
-    for (const e of entries) {
-      if (isErrorLevel(e.level)) errCount++;
-      else if (e.level === 'warning') warnCount++;
-      else infoCount++;
+  function appendIncremental(batch) {
+    flushSeverityCountLabels();
+    const wasAtBottom = elList.scrollHeight - elList.scrollTop - elList.clientHeight < 28;
+    const emptyEl = elList.querySelector('.empty-state');
+
+    const frag = document.createDocumentFragment();
+    let appendedCount = 0;
+
+    for (const e of batch) {
+      if (!matchesCurrentFilters(e)) continue;
+      const item = { ...e, key: String(e.id), count: 1 };
+      frag.appendChild(createLogRowElement(item));
+      appendedCount++;
     }
-    cntInfo.textContent = String(infoCount);
-    cntWarn.textContent = String(warnCount);
-    cntErr.textContent = String(errCount);
+
+    if (appendedCount === 0) {
+      return;
+    }
+
+    if (emptyEl) {
+      emptyEl.remove();
+    }
+
+    elList.appendChild(frag);
+    while (elList.childElementCount > ${MAX_CONSOLE_ENTRIES}) {
+      elList.removeChild(elList.firstElementChild);
+    }
+
+    if (wasAtBottom) {
+      elList.scrollTop = elList.scrollHeight;
+    }
+  }
+
+  function renderFull() {
+    recomputeSeverityCounts();
 
     const wasAtBottom = elList.scrollHeight - elList.scrollTop - elList.clientHeight < 28;
 
@@ -552,14 +823,7 @@ class UnityConsoleViewProvider {
     const collapsedMap = new Map();
 
     for (const e of entries) {
-      if (isErrorLevel(e.level) && !prefs.showError) continue;
-      if (e.level === 'warning' && !prefs.showWarning) continue;
-      if (e.level === 'info' && !prefs.showInfo) continue;
-
-      if (filterQuery) {
-        const hay = (e.message + '\\n' + e.stackTrace).toLowerCase();
-        if (!hay.includes(filterQuery)) continue;
-      }
+      if (!matchesCurrentFilters(e)) continue;
 
       if (prefs.collapse) {
         const cKey = e.level + '|' + e.message + '|' + e.stackTrace;
@@ -593,48 +857,8 @@ class UnityConsoleViewProvider {
     const frag = document.createDocumentFragment();
 
     for (const item of visibleItems) {
-      const row = document.createElement('div');
-      row.className = 'log-row ' + item.level + (item.key === selectedKey ? ' selected' : '');
       if (item.key === selectedKey) activeSelectedObj = item;
-
-      const sev = document.createElement('span');
-      sev.className = 'sev ' + item.level;
-      row.appendChild(sev);
-
-      const time = document.createElement('span');
-      time.className = 'time';
-      time.textContent = '[' + item.timestamp + ']';
-      row.appendChild(time);
-
-      const msg = document.createElement('span');
-      msg.className = 'msg';
-      msg.textContent = item.firstLine || '(empty message)';
-      row.appendChild(msg);
-
-      if (item.count > 1) {
-        const badge = document.createElement('span');
-        badge.className = 'count-badge';
-        badge.textContent = String(item.count);
-        row.appendChild(badge);
-      }
-
-      row.addEventListener('click', () => {
-        selectedKey = selectedKey === item.key ? null : item.key;
-        render();
-      });
-
-      row.addEventListener('dblclick', () => {
-        if (item.primaryLoc) {
-          vscode.postMessage({
-            type: 'openLocation',
-            rawPath: item.primaryLoc.rawPath,
-            line: item.primaryLoc.line,
-            column: item.primaryLoc.column || 1
-          });
-        }
-      });
-
-      frag.appendChild(row);
+      frag.appendChild(createLogRowElement(item));
     }
 
     elList.appendChild(frag);
@@ -643,6 +867,22 @@ class UnityConsoleViewProvider {
     if (wasAtBottom) {
       elList.scrollTop = elList.scrollHeight;
     }
+  }
+
+  function ingestBatch(batch) {
+    if (!Array.isArray(batch) || batch.length === 0) return;
+    for (const entry of batch) {
+      entries.push(entry);
+      adjustSeverityCount(entry.level, 1);
+      if (entries.length > ${MAX_CONSOLE_ENTRIES}) {
+        const dropped = entries.shift();
+        if (dropped) adjustSeverityCount(dropped.level, -1);
+      }
+      if (!forceFullRender && !prefs.collapse) {
+        pendingIncrementalEntries.push(entry);
+      }
+    }
+    scheduleRender(prefs.collapse);
   }
 
   window.addEventListener('message', (event) => {
@@ -654,21 +894,26 @@ class UnityConsoleViewProvider {
       bridgeStatus = msg.status || 'offline';
       unityState = msg.state || {};
       syncToolbarState();
-      render();
+      forceFullRender = false;
+      pendingIncrementalEntries = [];
+      renderFull();
       elList.scrollTop = elList.scrollHeight;
+    } else if (msg.type === 'logsAppended') {
+      ingestBatch(msg.entries);
     } else if (msg.type === 'logAppended') {
-      entries.push(msg.entry);
-      if (entries.length > ${MAX_CONSOLE_ENTRIES}) entries.shift();
-      render();
+      ingestBatch([msg.entry]);
     } else if (msg.type === 'logsCleared') {
       entries = [];
       selectedKey = null;
-      render();
+      infoCount = 0;
+      warnCount = 0;
+      errCount = 0;
+      scheduleRender(true);
     } else if (msg.type === 'bridgeStatus') {
       bridgeStatus = msg.status || 'offline';
       unityState = msg.state || {};
       syncToolbarState();
-      if (entries.length === 0) render();
+      if (entries.length === 0) scheduleRender(true);
     }
   });
 
@@ -679,6 +924,7 @@ class UnityConsoleViewProvider {
   }
 
   dispose() {
+    this._clearPendingWebviewBatch();
     this._bridge.removeListener('log', this._onLog);
     this._bridge.removeListener('logHistory', this._onLogHistory);
     this._bridge.removeListener('logCleared', this._onLogCleared);

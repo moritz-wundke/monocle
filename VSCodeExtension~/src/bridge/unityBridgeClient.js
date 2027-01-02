@@ -29,6 +29,85 @@ function isProcessAlive(pid) {
   }
 }
 
+let _cachedPidNamespaceIsolated = null;
+let _pidNamespaceIsolatedTestOverride = null;
+
+function setPidNamespaceIsolatedOverrideForTesting(overrideValue) {
+  _pidNamespaceIsolatedTestOverride =
+    typeof overrideValue === 'boolean' ? overrideValue : null;
+}
+
+/**
+ * Pure evaluator for Linux PID/user-namespace isolation markers (`/.flatpak-info`,
+ * `/proc/self/uid_map`, `/proc/1/comm`). Inside Flatpak IDEs, bubblewrap (`bwrap`),
+ * `unshare --user --pid` AI agent sandboxes, or containers, `process.kill(hostPid, 0)`
+ * returns `ESRCH` even while the host Unity Editor is running.
+ *
+ * @param {{ platform?: string, hasFlatpakInfo?: boolean, comm1?: string, uidMap?: string }} snapshot
+ * @returns {boolean}
+ */
+function evaluatePidNamespaceIsolation(snapshot) {
+  if (!snapshot || snapshot.platform !== 'linux') return false;
+  if (snapshot.hasFlatpakInfo) return true;
+
+  if (typeof snapshot.uidMap === 'string' && snapshot.uidMap.trim()) {
+    const firstLine = snapshot.uidMap.trim().split(/\r?\n/)[0].trim();
+    const parts = firstLine.split(/\s+/);
+    if (parts.length >= 3) {
+      const mappedCount = Number(parts[2]);
+      if (Number.isFinite(mappedCount) && mappedCount > 0 && mappedCount < 65536) {
+        return true;
+      }
+    }
+  }
+
+  if (typeof snapshot.comm1 === 'string' && snapshot.comm1.trim()) {
+    const initName = snapshot.comm1.trim().toLowerCase();
+    if (initName !== 'systemd' && initName !== 'init') {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isPidNamespaceIsolated(snapshotOverride = null) {
+  if (snapshotOverride) {
+    return evaluatePidNamespaceIsolation(snapshotOverride);
+  }
+  if (typeof _pidNamespaceIsolatedTestOverride === 'boolean') {
+    return _pidNamespaceIsolatedTestOverride;
+  }
+  if (_cachedPidNamespaceIsolated !== null) {
+    return _cachedPidNamespaceIsolated;
+  }
+  if (process.platform !== 'linux') {
+    _cachedPidNamespaceIsolated = false;
+    return false;
+  }
+
+  let hasFlatpakInfo = false;
+  let comm1 = '';
+  let uidMap = '';
+  try {
+    hasFlatpakInfo = fs.existsSync('/.flatpak-info');
+  } catch {}
+  try {
+    comm1 = fs.readFileSync('/proc/1/comm', 'utf8').trim();
+  } catch {}
+  try {
+    uidMap = fs.readFileSync('/proc/self/uid_map', 'utf8').trim();
+  } catch {}
+
+  _cachedPidNamespaceIsolated = evaluatePidNamespaceIsolation({
+    platform: 'linux',
+    hasFlatpakInfo,
+    comm1,
+    uidMap
+  });
+  return _cachedPidNamespaceIsolated;
+}
+
 /**
  * Pure Node.js full-duplex NDJSON client for `MonocleBridgeServer` (`127.0.0.1:<ephemeralPort>`).
  * Handles token authentication, Domain Reload transitions (`reloading` -> instant reconnect),
@@ -68,8 +147,10 @@ class UnityBridgeClient extends EventEmitter {
       isCompiling: false,
       isUpdating: false,
       scriptCompilationFailed: false,
+      isRunningTests: false,
       hasTestFramework: false
     };
+    this._localTestRunActive = false;
 
     /** @type {net.Socket | null} */
     this._socket = null;
@@ -201,9 +282,13 @@ class UnityBridgeClient extends EventEmitter {
   _setStatus(nextStatus) {
     if (this._status === nextStatus) return;
     this._status = nextStatus;
+    if (nextStatus === 'offline') {
+      this._unityState.isRunningTests = false;
+    }
     this.emit('connectionChanged', {
       status: this._status,
-      state: this.getUnityState()
+      state: this.getUnityState(),
+      statusChanged: true
     });
   }
 
@@ -234,6 +319,10 @@ class UnityBridgeClient extends EventEmitter {
         typeof partial.scriptCompilationFailed === 'boolean'
           ? partial.scriptCompilationFailed
           : this._unityState.scriptCompilationFailed,
+      isRunningTests:
+        typeof partial.isRunningTests === 'boolean'
+          ? partial.isRunningTests
+          : this._unityState.isRunningTests,
       hasTestFramework:
         typeof partial.hasTestFramework === 'boolean'
           ? partial.hasTestFramework
@@ -242,8 +331,20 @@ class UnityBridgeClient extends EventEmitter {
     this.emit('state', this.getUnityState());
     this.emit('connectionChanged', {
       status: this._status,
-      state: this.getUnityState()
+      state: this.getUnityState(),
+      statusChanged: false
     });
+  }
+
+  isTestRunActive() {
+    return Boolean(this._localTestRunActive || this._unityState.isRunningTests);
+  }
+
+  setTestRunActive(active) {
+    this._localTestRunActive = Boolean(active);
+    if (!active) {
+      this._unityState.isRunningTests = false;
+    }
   }
 
   /**
@@ -291,8 +392,10 @@ class UnityBridgeClient extends EventEmitter {
       }
     }
 
-    // 2. Process liveness gate before opening sockets or retry loops
-    if (meta.pid && !isProcessAlive(Number(meta.pid))) {
+    // 2. Process liveness gate before opening sockets or retry loops.
+    //    Skip unlinking when running inside an isolated Linux PID/user namespace (e.g. Flatpak IDEs
+    //    or sandboxed AI agent CLI tools) where host Unity PIDs are not visible to `process.kill(pid, 0)`.
+    if (meta.pid && !isPidNamespaceIsolated() && !isProcessAlive(Number(meta.pid))) {
       tryUnlinkStaleBridgeFile(bridgePath);
       this._teardownSocket('Unity Editor process exited');
       this._setStatus('offline');
@@ -410,7 +513,7 @@ class UnityBridgeClient extends EventEmitter {
           latestMeta &&
           latestMatchesRoot &&
           (latestMeta.status === 'domainReload' || latestMeta.status === 'restart') &&
-          (!latestMeta.pid || isProcessAlive(Number(latestMeta.pid)))
+          (!latestMeta.pid || isPidNamespaceIsolated() || isProcessAlive(Number(latestMeta.pid)))
         ) {
           this._setStatus('reloading');
           this._scheduleReconnect(this._reloadRetryMs);
@@ -586,9 +689,19 @@ class UnityBridgeClient extends EventEmitter {
         break;
 
       case 'testRunStarted':
+        this._localTestRunActive = true;
+        this._unityState.isRunningTests = true;
+        this.emit(msg.event, data);
+        break;
+
       case 'testStarted':
       case 'testFinished':
+        this.emit(msg.event, data);
+        break;
+
       case 'testRunFinished':
+        this._localTestRunActive = false;
+        this._unityState.isRunningTests = false;
         this.emit(msg.event, data);
         break;
 
@@ -651,6 +764,10 @@ class UnityBridgeClient extends EventEmitter {
     });
   }
 
+  ping(timeoutMs = 5000) {
+    return this.request('ping', {}, timeoutMs);
+  }
+
   refreshAssets(force = false) {
     return this.request('refresh', { force });
   }
@@ -675,12 +792,12 @@ class UnityBridgeClient extends EventEmitter {
     return this.request('installAnalyzers', {}, 45000);
   }
 
-  discoverTests() {
-    return this.request('discoverTests', {}, 35000);
+  discoverTests(timeoutMs = 90000) {
+    return this.request('discoverTests', {}, timeoutMs);
   }
 
-  runTests(filterParams) {
-    return this.request('runTests', filterParams, 30000);
+  runTests(filterParams, timeoutMs = 120000) {
+    return this.request('runTests', filterParams, timeoutMs);
   }
 
   getConsoleLogs(filterParams = {}) {
@@ -726,12 +843,14 @@ class UnityBridgeClient extends EventEmitter {
    */
   scheduleAutoRefresh({ allowDuringPlayMode = false, delayMs = 450 } = {}) {
     if (this._disposed || !this.isConnected()) return;
+    if (this.isTestRunActive()) return;
     if (this._unityState.isPlaying && !allowDuringPlayMode) return;
 
     if (this._autoRefreshTimer) clearTimeout(this._autoRefreshTimer);
     this._autoRefreshTimer = setTimeout(() => {
       this._autoRefreshTimer = null;
       if (!this.isConnected()) return;
+      if (this.isTestRunActive()) return;
       if (this._unityState.isPlaying && !allowDuringPlayMode) return;
       this.refreshAssets(false).catch(() => {
         // Best-effort background refresh
@@ -754,6 +873,9 @@ class UnityBridgeClient extends EventEmitter {
 module.exports = {
   BRIDGE_REL_PATH,
   isProcessAlive,
+  evaluatePidNamespaceIsolation,
+  isPidNamespaceIsolated,
+  setPidNamespaceIsolatedOverrideForTesting,
   tryUnlinkStaleBridgeFile,
   UnityBridgeClient
 };

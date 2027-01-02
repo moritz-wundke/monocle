@@ -16,6 +16,7 @@ const {
 const {
   BRIDGE_REL_PATH,
   isProcessAlive,
+  isPidNamespaceIsolated,
   tryUnlinkStaleBridgeFile
 } = require('../bridge/unityBridgeClient');
 const { AsmdefIndex } = require('../asmdef/asmdefIndex');
@@ -177,7 +178,7 @@ function purgeStaleClonedBridgeMetadata(targetRoot, expectedHash) {
     }
   }
 
-  if (meta.pid && !isProcessAlive(Number(meta.pid))) {
+  if (meta.pid && !isPidNamespaceIsolated() && !isProcessAlive(Number(meta.pid))) {
     tryUnlinkStaleBridgeFile(bridgePath);
     return { existed: true, purged: true, reason: 'dead-pid' };
   }
