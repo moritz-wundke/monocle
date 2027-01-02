@@ -6,6 +6,7 @@
 - Lock external `file:` UPM packages shared across linked worktrees (`[SHARED-WT 🔒]`) via IDE read-only globs and `.monocle/topology.json` (`MONOCLE001`), configurable via `worktrees.sharedLocalPackagesPolicy`.
 - Integrate [`unity-worktree-cow`](https://github.com/Unity-Technologies/unity-worktree-cow) (`uwt`) with skill discovery, Windows Git Bash resolution, `UWT001`–`UWT004` diagnostics, one-click skill install, and Editor-coordinated `uwt seed` (saves open scenes, waits for `Temp/UnityLockfile` release, updates `.git/uwt/golden`, and reopens Unity).
 - Add worktree create/switch/remove commands in VS Code, 8 `[Monocle] Worktrees:` tasks in `.zed/tasks.json`, a conditional `[CoW]` status bar item, and automatic Cursor (`.cursor/worktrees.json`) and Claude Code (`WorktreeCreate`) hooks.
+- Fix Unity 6.5+ `UAC0005` compiler warnings in `MonocleIdeRouter` and `MonocleCsprojGeneratorBridge` by querying `CurrentAssemblies.GetLoadedAssemblies()`, and capture simulated plugin crash warnings during EditMode tests.
 
 ## [0.8.0] - 2026-12-26
 - Replace hardcoded `.code-workspace` sync with an extensible `IMonocleIdeBackend` plugin architecture so built-in modules (VS Code, RSCode, Zed) and third-party UPM packages can register IDE support.
